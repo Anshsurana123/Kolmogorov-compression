@@ -353,13 +353,35 @@ class _KolCompiler:
             self._free_tmp(t_rhs)
             return
 
+        if isinstance(node, ast.IfExp):
+            else_lbl = self._new_label("ifexp_else")
+            end_lbl = self._new_label("ifexp_end")
+            t_cond = self._alloc_tmp(line)
+            self._compile_expr_into(node.test, t_cond)
+            self.ir.append(_Jump(Op.JZ, t_cond, else_lbl))
+            self._free_tmp(t_cond)
+            self._compile_expr_into(node.body, dst)
+            self.ir.append(_Jump(Op.JMP, None, end_lbl))
+            self.ir.append(_Label(else_lbl))
+            self._compile_expr_into(node.orelse, dst)
+            self.ir.append(_Label(end_lbl))
+            return
+
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             fn = node.func.id
             if fn in ("FX", "fx"):
                 if len(node.args) != 1:
                     raise KolCompileError("FX(x) expects exactly 1 argument", line=line)
-                val = self._eval_const_number(node.args[0], line)
-                self._emit_load_imm(dst, int(round(val * FX_ONE)))
+                try:
+                    val = self._eval_const_number(node.args[0], line)
+                    self._emit_load_imm(dst, int(round(val * FX_ONE)))
+                except KolCompileError:
+                    # Runtime integer -> I32F32 conversion (`x << 32`)!
+                    self._compile_expr_into(node.args[0], dst)
+                    t_sh = self._alloc_tmp(line)
+                    self._emit_load_imm(t_sh, 32)
+                    self._emit_raw(bytes([Op.SHL, dst, dst, t_sh]))
+                    self._free_tmp(t_sh)
                 return
             if fn in ("fx_sin", "fx_cos", "fx_sqrt"):
                 if len(node.args) != 1:

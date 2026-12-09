@@ -15,8 +15,9 @@ venv/
 .env.*
 !.env.example
 
-# Generated temporary datasets / large binaries (regenerate via benchmarks/ scripts)
+# Generated temporary datasets / large binaries / LLM HTTP cache
 benchmarks/data/
+evidence/traces/cache/
 *.kol.tmp
 
 # OS / Editor noise

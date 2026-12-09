@@ -143,10 +143,13 @@ def run_llm_detective_channel(
     arr = np.frombuffer(ch_bytes, dtype=dtype)
     n = int(arr.size)
 
-    # Compact stratified sample dossier
+    # Compact stratified sample dossier (include explicit (i, val) pairs at 5 quantiles so regime breaks pop out!)
     mid = n // 2
+    q1, q3 = n // 4, (3 * n) // 4
     head_s = [int(x) for x in arr[:24]]
-    mid_s = [int(x) for x in arr[max(0, mid - 4) : min(n, mid + 4)]]
+    q1_s = [int(x) for x in arr[max(0, q1 - 2) : min(n, q1 + 4)]]
+    mid_s = [int(x) for x in arr[max(0, mid - 4) : min(n, mid + 6)]]
+    q3_s = [int(x) for x in arr[max(0, q3 - 2) : min(n, q3 + 4)]]
     tail_s = [int(x) for x in arr[max(0, n - 8) :]]
 
     dossier: dict = {
@@ -156,9 +159,11 @@ def run_llm_detective_channel(
         "num_prior_channels": len(prior_bytes),
         "phase1_classical_target_bytes": baseline_bytes,
         "phase1_classical_desc": baseline_desc,
-        "head_24": head_s,
-        "mid_8": mid_s,
-        "tail_8": tail_s,
+        "head_i0_23": head_s,
+        f"q1_i{max(0, q1-2)}": q1_s,
+        f"mid_i{max(0, mid-4)}": mid_s,
+        f"q3_i{max(0, q3-2)}": q3_s,
+        f"tail_i{max(0, n-8)}": tail_s,
     }
     if elem_width == 4:
         prof = profile_i32_channel(ch_index, arr.astype("<i4"))
@@ -277,14 +282,16 @@ def run_llm_detective_channel(
         if st.get("codec") == "EXACT_ZERO":
             break
 
-        # Build Error Microscope feedback for next round!
+        # Build Error Microscope feedback for next round (keep original dossier + previous code in context!)
         user_prompt = (
             f"ROUND {r+1} ERROR MICROSCOPE — Your previous recipe scored {st['total_bytes']} B "
             f"(prog={st['prog_bytes']} B, res={st['residual_bytes']} B, codec={st['codec']}; "
             f"best to beat: {best_total} B).\n"
+            f"Previous code:\n```kollang\n{src}\n```\n"
             f"Polished theta: {tr.theta_opt}\n"
             f"Residual Diagnostics:\n```json\n{json.dumps(err_diag, indent=2)}\n```\n"
-            f"Refine the KolLang program to reduce total MDL bytes (fix any drift, add missing harmonic/branch/term)."
+            f"Original Channel Dossier (reference):\n```json\n{json.dumps(dossier)}\n```\n"
+            f"Refine the KolLang program to reduce total MDL bytes (fix any regime jump, bitwise pattern, modulo, or drift)."
         )
 
     if trace_log_path is not None:

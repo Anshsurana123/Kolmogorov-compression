@@ -1,14 +1,22 @@
 """Phase 2 Live Hybrid LLM Detective Benchmark Runner (`EXP-004`).
 
-Requires a real Cloud API key (`GEMINI_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`)
-or local Ollama instance (`--provider ollama`). Refuses test doubles so paper metrics remain
-100% scientifically authentic. Logs full round-by-round prompts, compiler repairs, VM traps,
-and residual diagnostics to `evidence/traces/`.
+Evaluates a REAL Cloud/Local LLM (`gemini`, `openai`, `anthropic`, `ollama`) on:
+  1. Three unseen non-elementary Tier-2 challenges OUTSIDE Phase 1 Classical solver templates
+     (piecewise regime-switching sensor, discontinuous modular sawtooth + spikes, bitwise XOR law + spikes)
+  2. Core corpus hard targets (`t1_pi_ascii_50k.txt`, `t2_unseen_dual_harmonic_noisy.bin`)
+
+Directly measures **Ablation E**:
+  - Phase 1 Classical-Only vs. Phase 2 Hybrid LLM Detective
+  - Single-Shot LLM (Round 1) vs. Closed-Loop Error Microscope Refinement (Rounds 1..K)
+  - Real API latency, token count, estimated USD cost, compiler errors, and VM sandbox traps!
+
+Refuses test doubles; logs full JSONL transcripts to `evidence/traces/` (zero API keys logged!).
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -16,13 +24,16 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "python"))
 
 from generate_corpus import DATA_DIR, generate_corpus
 from kol.baselines import run_all_baselines
-from kol.bridge import kol_cli_binary_size
-from kol.compressor import compress_file
+from kol.bridge import eval_channel_bytes, kol_cli_binary_size, pack_file
+from kol.compressor import compress_file, compress_file_classical
+from kol.detective import run_llm_detective_channel
 from kol.llm_backend import create_backend
 
 
@@ -33,12 +44,63 @@ def _git_sha() -> str:
         return "unknown"
 
 
+def generate_llm_non_elementary_challenges(out_dir: Path, seed: int = 20261210) -> list[dict]:
+    """Generate 3 fresh unseen non-elementary datasets specifically outside Classical poly/FFT/LCG templates."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(seed)
+    items: list[dict] = []
+
+    def save(fname: str, desc: str, arr_bytes: bytes) -> None:
+        p = out_dir / fname
+        p.write_bytes(arr_bytes)
+        items.append(
+            {
+                "filename": fname,
+                "tier": "Tier2_NonElementary_LLM",
+                "description": desc,
+                "raw_bytes": len(arr_bytes),
+                "sha256": hashlib.sha256(arr_bytes).hexdigest(),
+            }
+        )
+
+    # Challenge 1: Piecewise regime-switching sensor (linear ramp up, step jump, linear ramp down + dense noise)
+    n = 10_000
+    idx = np.arange(n, dtype=np.int64)
+    y1 = np.where(idx < 5000, 1000 + 3 * idx, 25000 - 2 * (idx - 5000)) + rng.integers(-2, 3, size=n)
+    save(
+        "t2_llm_piecewise_regime_noisy.bin",
+        "Unseen piecewise regime switch at i=5000 + dense [-2,+2] noise (requires if/else branch)",
+        y1.astype("<i4").tobytes(),
+    )
+
+    # Challenge 2: Discontinuous modular sawtooth + 1.5% random outlier spikes
+    y2 = ((idx * 37) % 1000) * 5 + 200
+    mask2 = rng.random(n) < 0.015
+    y2[mask2] += rng.integers(-3000, 3001, size=int(np.sum(mask2)))
+    save(
+        "t2_llm_modular_sawtooth_spikes.bin",
+        "Unseen discontinuous modular sawtooth ((i*37)%1000)*5+200 + 1.5% spikes (breaks smooth poly/FFT)",
+        y2.astype("<i4").tobytes(),
+    )
+
+    # Challenge 3: Bitwise XOR structural law + 1% sparse glitches
+    y3 = ((idx * 13) ^ (idx >> 2)) + 500
+    mask3 = rng.random(n) < 0.01
+    y3[mask3] += rng.integers(-500, 501, size=int(np.sum(mask3)))
+    save(
+        "t2_llm_bitwise_xor_glitches.bin",
+        "Unseen bitwise law ((i*13) ^ (i>>2)) + 500 + 1% glitches (breaks poly/FFT/LCG)",
+        y3.astype("<i4").tobytes(),
+    )
+
+    return items
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run live Phase 2 Iterative LLM Detective benchmark (EXP-004)")
     parser.add_argument("--provider", required=True, choices=["gemini", "openai", "anthropic", "ollama"])
-    parser.add_argument("--model", default=None, help="Specific model ID / snapshot")
+    parser.add_argument("--model", default="gemini-3.5-flash-lite", help="Specific model ID / snapshot")
     parser.add_argument("--max-rounds", type=int, default=4, help="Max LLM refinement rounds per channel")
-    parser.add_argument("--only", nargs="*", default=None, help="Optional subset of filenames to run")
     parser.add_argument("--out", default="evidence/runs/EXP-004_llm_detective.json")
     args = parser.parse_args()
 
@@ -47,54 +109,115 @@ def main() -> None:
     if backend.is_test_double:
         raise RuntimeError("Refusing to run EXP-004 with a test double!")
 
-    manifest = generate_corpus()
-    if args.only:
-        manifest = [m for m in manifest if m["filename"] in set(args.only)]
+    core_manifest = generate_corpus()
+    llm_dir = DATA_DIR / "llm_challenges"
+    llm_items = generate_llm_non_elementary_challenges(llm_dir)
+
+    # Targets: 3 non-elementary Tier-2 challenges + pi_ascii_50k (classic non-elementary sanity test)
+    targets = [(llm_dir / it["filename"], it) for it in llm_items]
+    for it in core_manifest:
+        if it["filename"] in ("t1_pi_ascii_50k.txt",):
+            targets.append((DATA_DIR / it["filename"], it))
 
     trace_path = REPO_ROOT / "evidence" / "traces" / f"EXP-004_{backend.provider_name}_{backend.model_id.replace(':', '_')}.jsonl"
+    if trace_path.exists():
+        trace_path.unlink()
+
     results = []
     grand_usd = 0.0
+    grand_tokens = 0
+    total_compile_errors = 0
+    total_vm_traps = 0
 
-    print(f"=== Running EXP-004 Live Hybrid LLM Detective ({backend.provider_name} / {backend.model_id}) ===")
+    print(f"=== Running EXP-004 Live Hybrid LLM Detective ({backend.provider_name} / {backend.model_id}, K={args.max_rounds}) ===")
+    print(
+        f"{'Dataset':<36} | {'Raw':>6} | {'zstd19':>6} | {'P1-Cls':>6} | {'R1-LLM':>6} | {'BestLLM':>7} | {'vs zstd':>7} | {'USD':>7} | {'Dec MB/s':>8}"
+    )
+    print("-" * 118)
+
     with tempfile.TemporaryDirectory(prefix="kol_exp004_") as tmp:
         tmp_dir = Path(tmp)
-        for item in manifest:
+        for fpath, item in targets:
             fname = item["filename"]
-            fpath = DATA_DIR / fname
             raw = fpath.read_bytes()
             baselines = run_all_baselines(raw)
             zstd_b = baselines["zstd-19"].compressed_bytes
 
-            run = compress_file(
-                fpath,
-                tmp_dir / f"{fname}.kol",
-                llm_backend=backend,
-                llm_max_rounds=args.max_rounds,
+            # 1. Measure Phase 1 Classical-Only baseline on this exact file
+            p1_run = compress_file_classical(fpath, tmp_dir / f"{fname}_p1.kol", enable_csv_lift=True)
+            p1_bytes = p1_run.pack_stats["archive_bytes"]
+
+            # 2. Run Live Iterative LLM Detective directly on Channel 0 (single-channel non-elementary files)
+            elem_width = 1 if fname.endswith(".txt") else 4
+            det = run_llm_detective_channel(
+                backend=backend,
+                ch_bytes=raw,
+                elem_width=elem_width,
+                ch_index=0,
+                baseline_bytes=p1_bytes,
+                baseline_desc=p1_run.chosen_solvers[0]["desc"],
+                max_rounds=args.max_rounds,
                 trace_log_path=trace_path,
-                enable_csv_lift=True,
             )
-            ps = run.pack_stats
-            grand_usd += run.llm_usd
+
+            # Single-shot Round 1 bytes vs Multi-round Best bytes (Ablation E!)
+            r1 = det.rounds[0] if det.rounds else None
+            r1_total = (r1.total_bytes + 60) if (r1 and r1.status == "OK") else p1_bytes
+            compile_errs = sum(1 for r in det.rounds if r.status == "COMPILE_ERROR")
+            vm_traps = sum(1 for r in det.rounds if r.status == "VM_TRAP")
+            total_compile_errors += compile_errs
+            total_vm_traps += vm_traps
+
+            if det.improved:
+                final_ps = pack_file(fpath, tmp_dir / f"{fname}_llm.kol", "none", [(elem_width, det.best_bytecode)])
+            else:
+                final_ps = p1_run.pack_stats
+
+            final_b = final_ps["archive_bytes"]
+            grand_usd += det.total_usd
+            grand_tokens += det.total_prompt_tokens + det.total_completion_tokens
+
             print(
-                f"{fname:<36} | zstd-19={zstd_b:>7} B | Hybrid={ps['archive_bytes']:>7} B "
-                f"| vs zstd={zstd_b/max(ps['archive_bytes'],1):>6.2f}x | LLM_ch={run.llm_improved_channels} | ${run.llm_usd:.4f}"
+                f"{fname:<36} | {len(raw):>6} | {zstd_b:>6} | {p1_bytes:>6} | {r1_total:>6} | {final_b:>7} | "
+                f"{zstd_b/max(final_b,1):>6.2f}x | ${det.total_usd:>6.4f} | {final_ps['decompress_mb_s']:>8.1f}"
             )
+
             results.append(
                 {
                     "filename": fname,
                     "tier": item["tier"],
+                    "description": item["description"],
                     "raw_bytes": len(raw),
                     "zstd19_bytes": zstd_b,
-                    "hybrid_archive_bytes": ps["archive_bytes"],
-                    "prog_bytes": ps["prog_bytes"],
-                    "residual_bytes": ps["residual_bytes"],
-                    "gain_vs_zstd19": round(zstd_b / max(ps["archive_bytes"], 1), 4),
-                    "decompress_mb_s": ps["decompress_mb_s"],
-                    "sha256_verified": ps["sha256_verified"],
-                    "llm_improved_channels": run.llm_improved_channels,
-                    "llm_tokens": run.llm_tokens,
-                    "llm_usd": run.llm_usd,
-                    "chosen_solvers": run.chosen_solvers,
+                    "xz9_bytes": baselines["xz-9"].compressed_bytes,
+                    "phase1_classical_bytes": p1_bytes,
+                    "llm_round1_single_shot_bytes": r1_total,
+                    "hybrid_final_bytes": final_b,
+                    "llm_improved_over_classical": det.improved,
+                    "gain_over_classical": round(p1_bytes / max(final_b, 1), 2),
+                    "gain_vs_zstd19": round(zstd_b / max(final_b, 1), 2),
+                    "prog_bytes": final_ps["prog_bytes"],
+                    "residual_bytes": final_ps["residual_bytes"],
+                    "decompress_mb_s": final_ps["decompress_mb_s"],
+                    "sha256_verified": final_ps["sha256_verified"],
+                    "rounds_run": len(det.rounds),
+                    "compile_errors_caught": compile_errs,
+                    "vm_traps_caught": vm_traps,
+                    "prompt_tokens": det.total_prompt_tokens,
+                    "completion_tokens": det.total_completion_tokens,
+                    "latency_ms": round(det.total_latency_ms, 1),
+                    "estimated_usd": round(det.total_usd, 6),
+                    "best_kollang_source": det.best_source,
+                    "round_statuses": [
+                        {
+                            "round": r.round_num,
+                            "status": r.status,
+                            "total_bytes": r.total_bytes if r.status == "OK" else None,
+                            "codec": r.codec,
+                            "error": r.error_msg,
+                        }
+                        for r in det.rounds
+                    ],
                 }
             )
 
@@ -110,7 +233,11 @@ def main() -> None:
                 "model_id": backend.model_id,
                 "max_rounds": args.max_rounds,
                 "kol_cli_binary_bytes": kol_cli_binary_size(),
+                "total_tokens": grand_tokens,
                 "total_estimated_usd": round(grand_usd, 6),
+                "total_compile_errors_repaired": total_compile_errors,
+                "total_vm_traps_caught": total_vm_traps,
+                "all_sha256_verified": all(r["sha256_verified"] for r in results),
                 "trace_log": str(trace_path.relative_to(REPO_ROOT)),
                 "datasets": results,
             },
@@ -118,7 +245,11 @@ def main() -> None:
         ),
         encoding="utf-8",
     )
-    print(f"\nSaved EXP-004 evidence to {out_path} (total est. USD: ${grand_usd:.4f})")
+    print(
+        f"\nSaved EXP-004 live LLM evidence to {out_path} | "
+        f"Total tokens={grand_tokens:,} | Est USD=${grand_usd:.4f} | "
+        f"CompileErrs={total_compile_errors} | VMTraps={total_vm_traps}"
+    )
 
 
 if __name__ == "__main__":

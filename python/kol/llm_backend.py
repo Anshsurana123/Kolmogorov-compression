@@ -85,25 +85,41 @@ class SynthesizerBackend(ABC):
         return resp
 
 
-def _post_json(url: str, headers: dict[str, str], body: dict, timeout_s: int = 90) -> dict:
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json", **headers},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", errors="replace")[:400]
-        raise RuntimeError(f"HTTP {e.code} from {url}: {detail}") from e
+def _post_json(url: str, headers: dict[str, str], body: dict, timeout_s: int = 90, max_retries: int = 4) -> dict:
+    payload_bytes = json.dumps(body).encode("utf-8")
+    safe_url = url.split("?")[0]
+    last_err: Optional[Exception] = None
+    for attempt in range(max_retries + 1):
+        req = urllib.request.Request(
+            url,
+            data=payload_bytes,
+            headers={"Content-Type": "application/json", **headers},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", errors="replace")[:400]
+            last_err = RuntimeError(f"HTTP {e.code} from {safe_url}: {detail}")
+            if e.code in (429, 500, 502, 503, 504) and attempt < max_retries:
+                time.sleep(2.0 * (2**attempt))
+                continue
+            raise last_err from e
+        except urllib.error.URLError as e:
+            last_err = RuntimeError(f"Network error calling {safe_url}: {e.reason}")
+            if attempt < max_retries:
+                time.sleep(2.0 * (2**attempt))
+                continue
+            raise last_err from e
+    assert last_err is not None
+    raise last_err
 
 
 class GeminiBackend(SynthesizerBackend):
     provider_name = "gemini"
 
-    def __init__(self, model_id: str = "gemini-2.5-flash", cache_dir: Optional[Path] = None) -> None:
+    def __init__(self, model_id: str = "gemini-3.5-flash-lite", cache_dir: Optional[Path] = None) -> None:
         super().__init__(model_id=model_id, cache_dir=cache_dir)
         self.api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
         if not self.api_key:
@@ -112,22 +128,27 @@ class GeminiBackend(SynthesizerBackend):
     def _call_raw(self, system_prompt: str, user_prompt: str, temperature: float) -> LLMResponse:
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self.model_id}:generateContent?key={self.api_key}"
+            f"{self.model_id}:generateContent"
         )
+        headers = {"x-goog-api-key": self.api_key}
         payload = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-            "generationConfig": {"temperature": temperature, "maxOutputTokens": 2048},
+            "generationConfig": {
+                "temperature": temperature,
+                "maxOutputTokens": 4096,
+            },
         }
         t0 = time.perf_counter()
-        data = _post_json(url, {}, payload)
+        data = _post_json(url, headers, payload)
         dt_ms = (time.perf_counter() - t0) * 1000.0
-        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        parts = data["candidates"][0]["content"]["parts"]
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
         usage = data.get("usageMetadata", {})
         pt = int(usage.get("promptTokenCount", 0))
         ct = int(usage.get("candidatesTokenCount", 0))
-        # Rough conservative pricing estimate for flash-tier models (updated in logs per snapshot)
-        usd = (pt * 0.15 + ct * 0.60) / 1_000_000.0
+        # Flash-Lite conservative pricing estimate ($0.10/M input, $0.40/M output)
+        usd = (pt * 0.10 + ct * 0.40) / 1_000_000.0
         return LLMResponse(text, self.provider_name, self.model_id, pt, ct, round(dt_ms, 2), round(usd, 6))
 
 
@@ -250,7 +271,7 @@ class ScriptedTestBackend(SynthesizerBackend):
 def create_backend(provider: str, model_id: Optional[str] = None, cache_dir: Optional[Path] = None) -> SynthesizerBackend:
     p = provider.lower().strip()
     if p == "gemini":
-        return GeminiBackend(model_id=model_id or "gemini-2.5-flash", cache_dir=cache_dir)
+        return GeminiBackend(model_id=model_id or "gemini-3.5-flash-lite", cache_dir=cache_dir)
     if p == "openai":
         return OpenAICompatBackend(model_id=model_id or "gpt-4o-mini", cache_dir=cache_dir)
     if p == "anthropic":
