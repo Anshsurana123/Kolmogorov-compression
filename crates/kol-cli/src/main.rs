@@ -10,7 +10,30 @@ use kol_core::archive::{
     decompress, encode_raw_fallback, encode_with_recipes, ArchiveError, ArchiveMode, ChannelSpec,
     DecompressLimits, LiftMode, HEADER_SIZE,
 };
+use kol_core::residual::encode_best_residual;
 use kol_core::vm::{execute_vm, Opcode, ProgramBuilder, VmError, VmLimits, FX_ONE};
+
+fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    if trimmed.len() % 2 != 0 {
+        return Err("odd hex length".to_string());
+    }
+    let bytes = trimmed.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for i in (0..bytes.len()).step_by(2) {
+        let hi = (bytes[i] as char)
+            .to_digit(16)
+            .ok_or_else(|| "invalid hex char".to_string())?;
+        let lo = (bytes[i + 1] as char)
+            .to_digit(16)
+            .ok_or_else(|| "invalid hex char".to_string())?;
+        out.push(((hi << 4) | lo) as u8);
+    }
+    Ok(out)
+}
 
 fn hex_digest(bytes: &[u8; 32]) -> String {
     let mut s = String::with_capacity(64);
@@ -543,6 +566,230 @@ fn cmd_decompress(in_path: &str, out_path: &str) {
     }
 }
 
+fn cmd_predict(target_bytes: usize, hex_code: &str, out_path: &str, prior_paths: &[String]) {
+    let bytecode = decode_hex(hex_code).unwrap_or_else(|e| {
+        eprintln!("Invalid hex bytecode: {}", e);
+        process::exit(1);
+    });
+    let mut prior = Vec::with_capacity(prior_paths.len());
+    for p in prior_paths {
+        prior.push(fs::read(p).unwrap_or_else(|e| {
+            eprintln!("Failed to read prior channel {}: {}", p, e);
+            process::exit(1);
+        }));
+    }
+    let limits = VmLimits::default_for_output(target_bytes);
+    match execute_vm(&bytecode, target_bytes, &prior, limits) {
+        Ok(outcome) => {
+            fs::write(out_path, &outcome.output).unwrap_or_else(|e| {
+                eprintln!("Failed to write prediction {}: {}", out_path, e);
+                process::exit(1);
+            });
+            println!("{{\"ok\":true,\"fuel_used\":{},\"bytes\":{}}}", outcome.fuel_used, outcome.output.len());
+        }
+        Err(e) => {
+            println!("{{\"ok\":false,\"error\":\"Vm({:?})\"}}", e);
+            process::exit(1);
+        }
+    }
+}
+
+fn cmd_eval_channel(
+    ch_path: &str,
+    elem_width: u8,
+    hex_code: &str,
+    prior_paths: &[String],
+) {
+    let target = fs::read(ch_path).unwrap_or_else(|e| {
+        eprintln!("Failed to read channel {}: {}", ch_path, e);
+        process::exit(1);
+    });
+    let bytecode = decode_hex(hex_code).unwrap_or_else(|e| {
+        eprintln!("Invalid hex bytecode: {}", e);
+        process::exit(1);
+    });
+    let mut prior = Vec::with_capacity(prior_paths.len());
+    for p in prior_paths {
+        prior.push(fs::read(p).unwrap_or_else(|e| {
+            eprintln!("Failed to read prior channel {}: {}", p, e);
+            process::exit(1);
+        }));
+    }
+
+    let vm_limits = VmLimits::default_for_output(target.len());
+    match execute_vm(&bytecode, target.len(), &prior, vm_limits) {
+        Ok(outcome) => match encode_best_residual(&target, &outcome.output, elem_width) {
+            Ok((codec, res_payload)) => {
+                let mut exact_matches = 0usize;
+                let w = elem_width as usize;
+                let count = target.len() / w;
+                for i in 0..count {
+                    let off = i * w;
+                    if target[off..off + w] == outcome.output[off..off + w] {
+                        exact_matches += 1;
+                    }
+                }
+                let exact_pct = if count > 0 {
+                    (exact_matches as f64 * 100.0) / (count as f64)
+                } else {
+                    100.0
+                };
+                println!(
+                    "{{\"ok\":true,\"prog_bytes\":{},\"residual_bytes\":{},\"total_bytes\":{},\"codec\":\"{}\",\"fuel_used\":{},\"exact_match_pct\":{:.2}}}",
+                    bytecode.len(),
+                    res_payload.len(),
+                    bytecode.len() + res_payload.len(),
+                    codec.name(),
+                    outcome.fuel_used,
+                    exact_pct
+                );
+            }
+            Err(e) => {
+                println!("{{\"ok\":false,\"error\":\"Residual({:?})\"}}", e);
+            }
+        },
+        Err(e) => {
+            println!("{{\"ok\":false,\"error\":\"Vm({:?})\"}}", e);
+        }
+    }
+}
+
+/// Pack `<in.bin>` into `<out.kol>` using a `.kplan` text spec:
+///   Line 1: `lift=none` or `lift=stride`
+///   Lines 2+: `ch <elem_width> <hex_bytecode>`
+/// Verifies round-trip SHA-256 bit-exactness and prints JSON stats.
+fn cmd_pack(in_path: &str, out_path: &str, plan_path: &str) {
+    let raw = fs::read(in_path).unwrap_or_else(|e| {
+        eprintln!("Failed to read {}: {}", in_path, e);
+        process::exit(1);
+    });
+    let plan_text = fs::read_to_string(plan_path).unwrap_or_else(|e| {
+        eprintln!("Failed to read plan {}: {}", plan_path, e);
+        process::exit(1);
+    });
+
+    let mut lift = LiftMode::None;
+    let mut specs = Vec::new();
+    for line in plan_text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(val) = line.strip_prefix("lift=") {
+            lift = match val.trim() {
+                "none" => LiftMode::None,
+                "stride" => LiftMode::FixedStride,
+                other => {
+                    eprintln!("Unknown lift mode: {}", other);
+                    process::exit(2);
+                }
+            };
+        } else if let Some(rest) = line.strip_prefix("ch ") {
+            let mut parts = rest.split_whitespace();
+            let width: u8 = parts
+                .next()
+                .and_then(|w| w.parse().ok())
+                .unwrap_or_else(|| {
+                    eprintln!("Invalid elem_width in plan line: {}", line);
+                    process::exit(2);
+                });
+            let hex = parts.next().unwrap_or("");
+            let bytecode = decode_hex(hex).unwrap_or_else(|e| {
+                eprintln!("Invalid hex in plan: {}", e);
+                process::exit(2);
+            });
+            specs.push(ChannelSpec {
+                elem_width: width,
+                bytecode,
+            });
+        }
+    }
+
+    let limits = DecompressLimits::default();
+    let (archive, summary) = if specs.is_empty() {
+        let fb = encode_raw_fallback(&raw);
+        let digest = kol_core::archive::sha256_bytes(&raw);
+        let s = kol_core::archive::ArchiveSummary {
+            version: kol_core::archive::FORMAT_VERSION,
+            mode: ArchiveMode::RawFallback,
+            lift: LiftMode::None,
+            num_channels: 1,
+            original_size: raw.len() as u64,
+            archive_size: fb.len(),
+            sha256: digest,
+            total_prog_bytes: 0,
+            total_residual_bytes: raw.len(),
+            channels: Vec::new(),
+        };
+        (fb, s)
+    } else {
+        encode_with_recipes(&raw, lift, &specs, limits).unwrap_or_else(|e| {
+            eprintln!("Pack failed: {:?}", e);
+            process::exit(1);
+        })
+    };
+
+    // Mandatory round-trip bit-exact verification + zero-AI decode timing!
+    let (decoded, _) = decompress(&archive, limits).unwrap_or_else(|e| {
+        eprintln!("Round-trip verification failed: {:?}", e);
+        process::exit(1);
+    });
+    if decoded != raw {
+        eprintln!("CRITICAL: Bit-exact mismatch after decompress!");
+        process::exit(1);
+    }
+
+    let iters = 10u32;
+    let t0 = Instant::now();
+    for _ in 0..iters {
+        let (d, _) = decompress(&archive, limits).unwrap();
+        std::hint::black_box(d);
+    }
+    let dec_s = t0.elapsed().as_secs_f64() / (iters as f64);
+    let dec_ms = dec_s * 1000.0;
+    let dec_mb_s = (raw.len() as f64 / (1024.0 * 1024.0)) / dec_s.max(1e-9);
+
+    if let Some(parent) = Path::new(out_path).parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = fs::create_dir_all(parent);
+        }
+    }
+    fs::write(out_path, &archive).unwrap_or_else(|e| {
+        eprintln!("Failed to write {}: {}", out_path, e);
+        process::exit(1);
+    });
+
+    let codecs = if summary.channels.is_empty() {
+        "RAW_PASSTHROUGH".to_string()
+    } else {
+        summary
+            .channels
+            .iter()
+            .map(|c| c.residual_codec.name())
+            .collect::<Vec<_>>()
+            .join("+")
+    };
+    let mode_str = match summary.mode {
+        ArchiveMode::RawFallback => "RAW_FALLBACK",
+        ArchiveMode::ProgramResidual => "PROGRAM_RESIDUAL",
+    };
+
+    println!(
+        "{{\"ok\":true,\"raw_bytes\":{},\"archive_bytes\":{},\"header_bytes\":{},\"prog_bytes\":{},\"residual_bytes\":{},\"mode\":\"{}\",\"num_channels\":{},\"codecs\":\"{}\",\"decompress_ms\":{:.4},\"decompress_mb_s\":{:.2},\"sha256\":\"{}\",\"sha256_verified\":true}}",
+        raw.len(),
+        archive.len(),
+        HEADER_SIZE,
+        summary.total_prog_bytes,
+        summary.total_residual_bytes,
+        mode_str,
+        summary.num_channels,
+        codecs,
+        dec_ms,
+        dec_mb_s,
+        hex_digest(&summary.sha256)
+    );
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     match args.get(1).map(|s| s.as_str()) {
@@ -556,11 +803,31 @@ fn main() {
         }
         Some("inspect") if args.len() == 3 => cmd_inspect(&args[2]),
         Some("decompress") if args.len() == 4 => cmd_decompress(&args[2], &args[3]),
+        Some("pack") if args.len() == 5 => cmd_pack(&args[2], &args[3], &args[4]),
+        Some("eval-channel") if args.len() >= 5 => {
+            let width: u8 = args[3].parse().unwrap_or_else(|_| {
+                eprintln!("Invalid elem_width");
+                process::exit(2);
+            });
+            let prior = args[5..].to_vec();
+            cmd_eval_channel(&args[2], width, &args[4], &prior);
+        }
+        Some("predict") if args.len() >= 5 => {
+            let target_bytes: usize = args[2].parse().unwrap_or_else(|_| {
+                eprintln!("Invalid target_bytes");
+                process::exit(2);
+            });
+            let prior = args[5..].to_vec();
+            cmd_predict(target_bytes, &args[3], &args[4], &prior);
+        }
         _ => {
             eprintln!("Usage:");
             eprintln!("  kol-cli selftest [--out <path.json>]");
             eprintln!("  kol-cli inspect <archive.kol>");
             eprintln!("  kol-cli decompress <archive.kol> <output.bin>");
+            eprintln!("  kol-cli pack <input.bin> <output.kol> <plan.kplan>");
+            eprintln!("  kol-cli eval-channel <channel.bin> <elem_width> <hex_bytecode> [prior_ch0.bin ...]");
+            eprintln!("  kol-cli predict <target_bytes> <hex_bytecode> <out_pred.bin> [prior_ch0.bin ...]");
             process::exit(2);
         }
     }

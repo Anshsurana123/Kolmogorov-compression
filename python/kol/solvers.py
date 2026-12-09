@@ -93,38 +93,70 @@ def solve_poly_ransac_l1(arr: np.ndarray) -> list[SolverCandidate]:
         )
     )
 
-    # 3. Robust quadratic via median second-difference + soft_l1 polish (integer scaled)
-    d2 = np.diff(d1)
-    d2_med = float(np.median(d2))
-    if abs(d2_med) > 1e-6 or n >= 16:
-        sample_idx = _head_tail_indices(n, 2048)
-        xs = sample_idx.astype(np.float64)
-        ys = f[sample_idx]
-        p0 = np.array([float(intercept_int), slope_f, 0.5 * d2_med], dtype=np.float64)
+    # 3. True 3-Point Deterministic RANSAC Quadratic + Normalized-Domain soft_l1 Polish!
+    #    Normalizing u = x / N eliminates the 10^8 Jacobian ill-conditioning of unnormalized x^2.
+    sample_idx = _head_tail_indices(n, 2048)
+    xs = sample_idx.astype(np.float64)
+    ys = f[sample_idx]
+    n_f = float(max(n - 1, 1))
+    us = xs / n_f  # u in [0, 1], condition number ~ 1!
 
-        def res_fn(p: np.ndarray) -> np.ndarray:
-            return (p[0] + p[1] * xs + p[2] * xs * xs) - ys
-
-        opt = least_squares(res_fn, p0, loss="soft_l1", f_scale=2.0, max_nfev=80)
-        c0_f, c1_f, c2_f = opt.x
-        # Pick smallest safe integer scale D in {1, 10, 100, 1000} that avoids i64 overflow
-        for scale in (1, 10, 100, 1000):
-            c2_i = int(round(c2_f * scale))
-            c1_i = int(round(c1_f * scale))
-            c0_i = int(round(c0_f * scale))
-            if c2_i == 0 and scale > 1:
+    rng = np.random.default_rng(0)
+    best_mad = float("inf")
+    best_q_u = np.array([float(intercept_int), slope_f * n_f, 0.0], dtype=np.float64)
+    # 40 deterministic spread triples spanning [0..N/3], [N/3..2N/3], [2N/3..N]
+    m_s = sample_idx.size
+    if m_s >= 12:
+        for _ in range(40):
+            i0 = int(rng.integers(0, m_s // 3))
+            i1 = int(rng.integers(m_s // 3, (2 * m_s) // 3))
+            i2 = int(rng.integers((2 * m_s) // 3, m_s))
+            u0, u1, u2 = us[i0], us[i1], us[i2]
+            V = np.array([[1.0, u0, u0 * u0], [1.0, u1, u1 * u1], [1.0, u2, u2 * u2]])
+            if abs(float(np.linalg.det(V))) < 1e-9:
                 continue
-            max_mag = abs(c2_i) * (n * n) + abs(c1_i) * n + abs(c0_i)
-            if max_mag < (1 << 61):
-                cands.append(
-                    SolverCandidate(
-                        f"poly_quad_s{scale}",
-                        f"y[i] = ({c2_i}*i^2 + {c1_i}*i + {c0_i}) / {scale}",
-                        4,
-                        emit_poly_i32(c0_i, c1_i, c2_i, scale),
-                    )
-                )
-                break
+            coef_u = np.linalg.solve(V, np.array([ys[i0], ys[i1], ys[i2]]))
+            pred_u = coef_u[0] + coef_u[1] * us + coef_u[2] * us * us
+            mad = float(np.median(np.abs(ys - pred_u)))
+            if mad < best_mad:
+                best_mad = mad
+                best_q_u = coef_u
+
+    def res_fn_u(p: np.ndarray) -> np.ndarray:
+        return (p[0] + p[1] * us + p[2] * us * us) - ys
+
+    opt = least_squares(res_fn_u, best_q_u, loss="soft_l1", f_scale=2.0, x_scale="jac", max_nfev=120)
+    c0_f = float(opt.x[0])
+    c1_f = float(opt.x[1]) / n_f
+    c2_f = float(opt.x[2]) / (n_f * n_f)
+
+    # Test clean integer scales D in {1, 10, 100, 1000, 10000} and keep the lowest-MAD safe scale!
+    best_quad_cand: Optional[tuple[float, SolverCandidate]] = None
+    xs_i64 = sample_idx.astype(np.int64)
+    ys_i64 = arr[sample_idx].astype(np.int64)
+    for scale in (1, 10, 100, 1000, 10000):
+        c2_i = int(round(c2_f * scale))
+        c1_i = int(round(c1_f * scale))
+        c0_i = int(round(c0_f * scale))
+        if c2_i == 0 and scale > 1:
+            continue
+        max_mag = abs(c2_i) * (n * n) + abs(c1_i) * n + abs(c0_i)
+        if max_mag >= (1 << 61):
+            continue
+        # KolVM DIV uses truncating integer division toward zero!
+        num = c2_i * xs_i64 * xs_i64 + c1_i * xs_i64 + c0_i
+        pred_trunc = np.trunc(num / float(scale)).astype(np.int64)
+        mad_i = float(np.median(np.abs(ys_i64 - pred_trunc)))
+        cand = SolverCandidate(
+            f"poly_quad_ransac_s{scale}",
+            f"y[i] = ({c2_i}*i^2 + {c1_i}*i + {c0_i}) / {scale}",
+            4,
+            emit_poly_i32(c0_i, c1_i, c2_i, scale),
+        )
+        if best_quad_cand is None or mad_i < best_quad_cand[0]:
+            best_quad_cand = (mad_i, cand)
+    if best_quad_cand is not None:
+        cands.append(best_quad_cand[1])
 
     return cands
 
@@ -145,19 +177,22 @@ def solve_poly_l2_naive(arr: np.ndarray) -> SolverCandidate:
 
 
 def _fft_dominant_harmonic(signal: np.ndarray) -> Optional[tuple[float, float, float, float]]:
-    """Return `(amp, omega, phi, snr)` of the strongest spectral peak using Hann-windowed FFT
-    followed by exact 1D Variable-Projection frequency refinement (eliminates phase local minima!).
+    """Return `(amp, omega, phi, snr)` of the strongest spectral peak using full-length 4x zero-padded
+    Hann-windowed FFT + strictly main-lobe 1D Variable-Projection refinement.
+
+    Zero-padding the full signal eliminates 1-cycle phase-aliasing sidelobes over long N (e.g. 25,000)!
     """
     n = signal.size
-    win_n = min(n, 16384)
+    win_n = min(n, 65536)
     raw_w = signal[:win_n].astype(np.float64)
     w_centered = raw_w - float(np.mean(raw_w))
     if float(np.std(w_centered)) < 1e-6:
         return None
 
-    # Hann window suppresses sidelobe leakage between harmonics by ~31 dB!
+    # 4x zero-padded Hann-windowed FFT locks peak inside +/- 0.125 of a full-length bin!
     hann = np.hanning(win_n)
-    fft_vals = np.fft.rfft(w_centered * hann)
+    n_fft = 1 << (win_n * 4 - 1).bit_length()
+    fft_vals = np.fft.rfft(w_centered * hann, n=n_fft)
     mags = np.abs(fft_vals)
     mags[0] = 0.0
     if mags.size < 4:
@@ -168,10 +203,11 @@ def _fft_dominant_harmonic(signal: np.ndarray) -> Optional[tuple[float, float, f
     if snr < 6.0 or peak_k == 0:
         return None
 
-    # Coarse frequency bracket (+/- 1.5 FFT bins) refined via Variable Projection on head+tail!
-    bin_w = 2.0 * math.pi / float(win_n)
-    w_lo = max(1e-7, (peak_k - 1.5) * bin_w)
-    w_hi = min(math.pi - 1e-6, (peak_k + 1.5) * bin_w)
+    omega_fft = 2.0 * math.pi * float(peak_k) / float(n_fft)
+    # Main-lobe bracket strictly within +/- 0.65 * (2*pi / N) -> cannot jump onto adjacent sidelobe!
+    half_lobe = 0.65 * (2.0 * math.pi / float(max(n, win_n)))
+    w_lo = max(1e-7, omega_fft - half_lobe)
+    w_hi = min(math.pi - 1e-6, omega_fft + half_lobe)
 
     idx_vp = _head_tail_indices(n, 2048)
     xs_vp = idx_vp.astype(np.float64)
@@ -179,26 +215,18 @@ def _fft_dominant_harmonic(signal: np.ndarray) -> Optional[tuple[float, float, f
     ones = np.ones_like(xs_vp)
 
     def vp_loss(w_cand: float) -> float:
-        # Linear least squares in [1, sin(w*x), cos(w*x)] for exact global phase & amplitude!
         A = np.column_stack([ones, np.sin(w_cand * xs_vp), np.cos(w_cand * xs_vp)])
         coef, *_ = np.linalg.lstsq(A, ys_vp, rcond=None)
-        err = A @ coef - ys_vp
-        return float(np.mean(np.abs(err)))  # L1 loss ignores outlier spikes!
+        return float(np.mean(np.abs(A @ coef - ys_vp)))
 
-    # Coarse 17-point grid across the bracket before golden-section polish (never misses narrow sinc lobe!)
-    grid_w = np.linspace(w_lo, w_hi, 17)
-    grid_losses = [vp_loss(float(gw)) for gw in grid_w]
-    best_g = int(np.argmin(grid_losses))
-    sub_lo = float(grid_w[max(0, best_g - 1)])
-    sub_hi = float(grid_w[min(len(grid_w) - 1, best_g + 1)])
-    res = minimize_scalar(vp_loss, bounds=(sub_lo, sub_hi), method="bounded", options={"xatol": 1e-8})
+    res = minimize_scalar(vp_loss, bounds=(w_lo, w_hi), method="bounded", options={"xatol": 1e-9})
     omega = float(res.x)
 
     A = np.column_stack([ones, np.sin(omega * xs_vp), np.cos(omega * xs_vp)])
     coef, *_ = np.linalg.lstsq(A, ys_vp, rcond=None)
     a_sin, a_cos = float(coef[1]), float(coef[2])
     amp = math.hypot(a_sin, a_cos)
-    phi = math.atan2(a_cos, a_sin)  # a_sin*sin(wx) + a_cos*cos(wx) = amp*sin(wx + phi)
+    phi = math.atan2(a_cos, a_sin)
     return (amp, omega, phi, snr)
 
 

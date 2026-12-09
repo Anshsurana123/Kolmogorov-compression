@@ -11,6 +11,7 @@ Writes immutable evidence JSON to `evidence/runs/EXP-001_phase1_baselines.json`.
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
 import sys
@@ -147,11 +148,16 @@ def run_ablations() -> dict:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--exp-id", default="EXP-001")
+    parser.add_argument("--out", default="evidence/runs/EXP-001_phase1_baselines.json")
+    args = parser.parse_args()
+
     manifest = generate_corpus()
     cli_bytes = kol_cli_binary_size()
     results = []
 
-    print("=== Running EXP-001: Phase 1 Automated Classical KolVM vs. Standard Baselines ===")
+    print(f"=== Running {args.exp_id}: Phase 1 Automated Classical KolVM vs. Standard Baselines ===")
     print(f"Git SHA: {_git_sha()} | C_cli_native: {cli_bytes:,} B ({cli_bytes/1024:.2f} KB)\n")
     print(
         f"{'Dataset':<36} | {'Raw(B)':>7} | {'gzip-9':>7} | {'xz-9':>7} | {'br-11':>7} | {'zstd-19':>7} | {'Kol-P1':>7} | {'vs zstd':>8} | {'Dec MB/s':>8}"
@@ -214,10 +220,10 @@ def main() -> None:
     print("\nRunning Phase 1 Built-In Ablations (A: L1 vs L2, B: Residual Boosting, C: Causal Channels)...")
     ablations = run_ablations()
 
-    out_path = REPO_ROOT / "evidence" / "runs" / "EXP-001_phase1_baselines.json"
+    out_path = REPO_ROOT / args.out
     out_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
-        "experiment_id": "EXP-001",
+        "experiment_id": args.exp_id,
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "git_sha": _git_sha(),
         "kol_cli_binary_bytes": cli_bytes,
