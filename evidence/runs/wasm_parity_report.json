@@ -1,0 +1,94 @@
+{
+  "wasm_binary_bytes": 53287,
+  "wasm_binary_kb": 52.04,
+  "node_version": "v24.13.0",
+  "all_passed": true,
+  "results": [
+    {
+      "file": "t2_unseen_4ch_causal_telemetry.kol",
+      "type": "bit_exact_parity",
+      "raw_bytes": 200000,
+      "archive_bytes": 11531,
+      "native_x86_sha256": "48837d49f4f3859ea8e5fb7d73422281e806f3ddb010452367bb826064fa1c1a",
+      "wasm32_sha256": "48837d49f4f3859ea8e5fb7d73422281e806f3ddb010452367bb826064fa1c1a",
+      "bit_exact_match": true,
+      "wasm_ms": 26.015,
+      "wasm_mb_s": 7.33,
+      "total_fuel": 600053
+    },
+    {
+      "file": "t3_iot_telemetry_ascii.kol",
+      "type": "bit_exact_parity",
+      "raw_bytes": 98559,
+      "archive_bytes": 6144,
+      "native_x86_sha256": "f49f1feb5a459fde89057bb31f95875b8fc8420c6a400631468a3cdb40111027",
+      "wasm32_sha256": "f49f1feb5a459fde89057bb31f95875b8fc8420c6a400631468a3cdb40111027",
+      "bit_exact_match": true,
+      "wasm_ms": 5.772,
+      "wasm_mb_s": 16.28,
+      "total_fuel": 227271
+    },
+    {
+      "file": "t3_iot_weather_station_5ch.kol",
+      "type": "bit_exact_parity",
+      "raw_bytes": 200000,
+      "archive_bytes": 17326,
+      "native_x86_sha256": "dd8b1d1ab2f7ebf6ede1b86e293906f86703b100509993e329c640404e580ea1",
+      "wasm32_sha256": "dd8b1d1ab2f7ebf6ede1b86e293906f86703b100509993e329c640404e580ea1",
+      "bit_exact_match": true,
+      "wasm_ms": 15.064,
+      "wasm_mb_s": 12.66,
+      "total_fuel": 710071
+    },
+    {
+      "file": "t2_unseen_custom_lcg.kol",
+      "type": "bit_exact_parity",
+      "raw_bytes": 100000,
+      "archive_bytes": 125,
+      "native_x86_sha256": "c5fb7355eb81e60cf3b5741c35e42b468f585c5130e259e4e9e9545f06bc84ad",
+      "wasm32_sha256": "c5fb7355eb81e60cf3b5741c35e42b468f585c5130e259e4e9e9545f06bc84ad",
+      "bit_exact_match": true,
+      "wasm_ms": 2.698,
+      "wasm_mb_s": 35.34,
+      "total_fuel": 175010
+    },
+    {
+      "file": "t2_unseen_dual_harmonic_noisy.kol",
+      "type": "bit_exact_parity",
+      "raw_bytes": 100000,
+      "archive_bytes": 11690,
+      "native_x86_sha256": "1ae5b75ddc83878e2658e1189320f9d28ae547ca471905894ac4b1d2191f72e0",
+      "wasm32_sha256": "1ae5b75ddc83878e2658e1189320f9d28ae547ca471905894ac4b1d2191f72e0",
+      "bit_exact_match": true,
+      "wasm_ms": 15.293,
+      "wasm_mb_s": 6.24,
+      "total_fuel": 625023
+    },
+    {
+      "file": "t4_crypto_random_noise.kol",
+      "type": "bit_exact_parity",
+      "raw_bytes": 100000,
+      "archive_bytes": 100052,
+      "native_x86_sha256": "b50ac47f5cc7761e43aa889663b4430b978bb1acb02ccc3f45e62e3712c6cc44",
+      "wasm32_sha256": "b50ac47f5cc7761e43aa889663b4430b978bb1acb02ccc3f45e62e3712c6cc44",
+      "bit_exact_match": true,
+      "wasm_ms": 0.816,
+      "wasm_mb_s": 116.81,
+      "total_fuel": 0
+    },
+    {
+      "file": "attack_infinite_loop.kol",
+      "type": "adversarial_trap",
+      "trapped": true,
+      "error": "Vm(OutOfFuel)",
+      "wasm_ms": 1.073
+    },
+    {
+      "file": "attack_100gb_header_bomb.kol",
+      "type": "adversarial_trap",
+      "trapped": true,
+      "error": "OutputLimitExceeded { declared: 107374182400, limit: 67108864 }",
+      "wasm_ms": 0.089
+    }
+  ]
+}

@@ -1,0 +1,237 @@
+[
+  {
+    "title": "Tier 2: Unseen 4-Ch Causal Telemetry (200 KB)",
+    "kol_file": "t2_unseen_4ch_causal_telemetry.kol",
+    "original_name": "t2_unseen_4ch_causal_telemetry.bin",
+    "is_attack": false,
+    "raw_bytes": 200000,
+    "zstd19_bytes": 60010,
+    "archive_bytes": 11531,
+    "expected_sha256": "48837d49f4f3859ea8e5fb7d73422281e806f3ddb010452367bb826064fa1c1a",
+    "lift_mode": "stride",
+    "solvers": [
+      {
+        "ch": 0,
+        "solver": "poly_linear_ransac",
+        "desc": "y[i] = 50*i + 1730000000",
+        "prog_bytes": 49,
+        "residual_bytes": 1953,
+        "codec": "MOD_ZIGZAG_RANS"
+      },
+      {
+        "ch": 1,
+        "solver": "harmonic_L1",
+        "desc": "1-harmonic CORDIC (w1=0.01930, A1=419.9, off=3300)",
+        "prog_bytes": 106,
+        "residual_bytes": 3963,
+        "codec": "MOD_ZIGZAG_RANS"
+      },
+      {
+        "ch": 2,
+        "solver": "harmonic_L1",
+        "desc": "1-harmonic CORDIC (w1=0.00770, A1=309.9, off=1200)",
+        "prog_bytes": 106,
+        "residual_bytes": 3971,
+        "codec": "MOD_ZIGZAG_RANS"
+      },
+      {
+        "ch": 3,
+        "solver": "causal_bi_ch1_ch2_s10000",
+        "desc": "ch_out = (10*ch[1]*ch[2] + 1*ch[1] + 3*ch[2] + 242314) / 10000",
+        "prog_bytes": 91,
+        "residual_bytes": 1208,
+        "codec": "MOD_ZIGZAG_RANS"
+      }
+    ]
+  },
+  {
+    "title": "Tier 3: Human-Readable IoT CSV (98.5 KB)",
+    "kol_file": "t3_iot_telemetry_ascii.kol",
+    "original_name": "t3_iot_telemetry_ascii.csv",
+    "is_attack": false,
+    "raw_bytes": 98559,
+    "zstd19_bytes": 19383,
+    "archive_bytes": 6144,
+    "expected_sha256": "f49f1feb5a459fde89057bb31f95875b8fc8420c6a400631468a3cdb40111027",
+    "lift_mode": "csv",
+    "solvers": [
+      {
+        "ch": 0,
+        "solver": "lcg_u32",
+        "desc": "LCG: x0=1733000000, a=1, c=60 (mod 2^32)",
+        "prog_bytes": 61,
+        "residual_bytes": 0,
+        "codec": "EXACT_ZERO"
+      },
+      {
+        "ch": 1,
+        "solver": "harmonic_boost_L2",
+        "desc": "2-layer boosted CORDIC harmonics",
+        "prog_bytes": 184,
+        "residual_bytes": 1533,
+        "codec": "MOD_ZIGZAG_RANS"
+      },
+      {
+        "ch": 2,
+        "solver": "harmonic_L1",
+        "desc": "1-harmonic CORDIC (w1=0.00436, A1=1399.9, off=6000)",
+        "prog_bytes": 107,
+        "residual_bytes": 1980,
+        "codec": "MOD_ZIGZAG_RANS"
+      },
+      {
+        "ch": 3,
+        "solver": "causal_bi_ch1_ch2_s10000",
+        "desc": "ch_out = (0*ch[1]*ch[2] + 9499*ch[1] + 2000*ch[2] + -20008082) / 10000",
+        "prog_bytes": 83,
+        "residual_bytes": 976,
+        "codec": "MOD_ZIGZAG_RANS"
+      },
+      {
+        "ch": 4,
+        "solver": "causal_bi_ch1_ch2_s10000",
+        "desc": "ch_out = (1*ch[1]*ch[2] + 10000*ch[1] + 0*ch[2] + -11335) / 10000",
+        "prog_bytes": 85,
+        "residual_bytes": 1000,
+        "codec": "MOD_ZIGZAG_RANS"
+      }
+    ]
+  },
+  {
+    "title": "Tier 3: 5-Ch Weather Station Binary (200 KB)",
+    "kol_file": "t3_iot_weather_station_5ch.kol",
+    "original_name": "t3_iot_weather_station_5ch.bin",
+    "is_attack": false,
+    "raw_bytes": 200000,
+    "zstd19_bytes": 62203,
+    "archive_bytes": 17326,
+    "expected_sha256": "dd8b1d1ab2f7ebf6ede1b86e293906f86703b100509993e329c640404e580ea1",
+    "lift_mode": "stride",
+    "solvers": [
+      {
+        "ch": 0,
+        "solver": "lcg_u32",
+        "desc": "LCG: x0=1733000000, a=1, c=60 (mod 2^32)",
+        "prog_bytes": 61,
+        "residual_bytes": 0,
+        "codec": "EXACT_ZERO"
+      },
+      {
+        "ch": 1,
+        "solver": "harmonic_boost_L2",
+        "desc": "2-layer boosted CORDIC harmonics",
+        "prog_bytes": 184,
+        "residual_bytes": 4646,
+        "codec": "MOD_ZIGZAG_RANS"
+      },
+      {
+        "ch": 2,
+        "solver": "harmonic_L1",
+        "desc": "1-harmonic CORDIC (w1=0.00436, A1=1400.1, off=6000)",
+        "prog_bytes": 107,
+        "residual_bytes": 5945,
+        "codec": "MOD_ZIGZAG_RANS"
+      },
+      {
+        "ch": 3,
+        "solver": "causal_bi_ch1_ch2_s100",
+        "desc": "ch_out = (0*ch[1]*ch[2] + 95*ch[1] + 20*ch[2] + -199809) / 100",
+        "prog_bytes": 79,
+        "residual_bytes": 3042,
+        "codec": "MOD_ZIGZAG_RANS"
+      },
+      {
+        "ch": 4,
+        "solver": "causal_bi_ch1_ch2_s10000",
+        "desc": "ch_out = (1*ch[1]*ch[2] + 9998*ch[1] + 0*ch[2] + -7231) / 10000",
+        "prog_bytes": 84,
+        "residual_bytes": 3086,
+        "codec": "MOD_ZIGZAG_RANS"
+      }
+    ]
+  },
+  {
+    "title": "Tier 2: Unseen LCG PRNG (100 KB)",
+    "kol_file": "t2_unseen_custom_lcg.kol",
+    "original_name": "t2_unseen_custom_lcg.bin",
+    "is_attack": false,
+    "raw_bytes": 100000,
+    "zstd19_bytes": 100012,
+    "archive_bytes": 125,
+    "expected_sha256": "c5fb7355eb81e60cf3b5741c35e42b468f585c5130e259e4e9e9545f06bc84ad",
+    "lift_mode": "none",
+    "solvers": [
+      {
+        "ch": 0,
+        "solver": "lcg_u32",
+        "desc": "LCG: x0=193699064, a=1151401, c=298419 (mod 2^32)",
+        "prog_bytes": 66,
+        "residual_bytes": 0,
+        "codec": "EXACT_ZERO"
+      }
+    ]
+  },
+  {
+    "title": "Tier 2: Noisy Dual Harmonic Wave (100 KB)",
+    "kol_file": "t2_unseen_dual_harmonic_noisy.kol",
+    "original_name": "t2_unseen_dual_harmonic_noisy.bin",
+    "is_attack": false,
+    "raw_bytes": 100000,
+    "zstd19_bytes": 31279,
+    "archive_bytes": 11690,
+    "expected_sha256": "1ae5b75ddc83878e2658e1189320f9d28ae547ca471905894ac4b1d2191f72e0",
+    "lift_mode": "none",
+    "solvers": [
+      {
+        "ch": 0,
+        "solver": "harmonic_boost_L2",
+        "desc": "2-layer boosted CORDIC harmonics",
+        "prog_bytes": 187,
+        "residual_bytes": 11442,
+        "codec": "MOD_ZIGZAG_RANS"
+      }
+    ]
+  },
+  {
+    "title": "Tier 4: Honest Negative Control \u2014 Crypto Noise (100 KB)",
+    "kol_file": "t4_crypto_random_noise.kol",
+    "original_name": "t4_crypto_random_noise.bin",
+    "is_attack": false,
+    "raw_bytes": 100000,
+    "zstd19_bytes": 100012,
+    "archive_bytes": 100052,
+    "expected_sha256": "b50ac47f5cc7761e43aa889663b4430b978bb1acb02ccc3f45e62e3712c6cc44",
+    "lift_mode": "none",
+    "solvers": [
+      {
+        "ch": 0,
+        "solver": "early_exit_fallback",
+        "desc": "high_entropy_flat_spectrum(H0=7.9982,snr=3.6)"
+      }
+    ]
+  },
+  {
+    "title": "ATTACK: Infinite-Loop Halting Bomb (.kol)",
+    "kol_file": "attack_infinite_loop.kol",
+    "original_name": "malicious.bin",
+    "is_attack": true,
+    "raw_bytes": 64,
+    "zstd19_bytes": 64,
+    "archive_bytes": 59,
+    "expected_sha256": "",
+    "lift_mode": "none",
+    "solvers": []
+  },
+  {
+    "title": "ATTACK: Forged 100 GB Zip-Bomb Header (.kol)",
+    "kol_file": "attack_100gb_header_bomb.kol",
+    "original_name": "bomb.bin",
+    "is_attack": true,
+    "raw_bytes": 107374182400,
+    "zstd19_bytes": 0,
+    "archive_bytes": 52,
+    "expected_sha256": "",
+    "lift_mode": "none",
+    "solvers": []
+  }
+]

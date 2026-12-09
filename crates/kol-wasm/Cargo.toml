@@ -1,0 +1,11 @@
+[package]
+name = "kol-wasm"
+version = "0.1.0"
+edition = "2021"
+description = "Minimal zero-dependency no_std WebAssembly build of the zero-AI KolVM decompressor"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+kol-core = { path = "../kol-core" }

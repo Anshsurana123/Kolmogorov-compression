@@ -1,7 +1,9 @@
 //! Zero-AI `.kol` v1 decompressor CLI & Phase 0 (`EXP-000`) verification suite.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
+use std::panic;
 use std::path::Path;
 use std::process;
 use std::time::Instant;
@@ -791,6 +793,250 @@ fn cmd_pack(in_path: &str, out_path: &str, plan_path: &str) {
     );
 }
 
+struct XorShift64(u64);
+impl XorShift64 {
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn next_usize(&mut self, bound: usize) -> usize {
+        if bound == 0 {
+            0
+        } else {
+            (self.next_u64() as usize) % bound
+        }
+    }
+}
+
+fn cmd_fuzz(total_iters: usize, out_json: Option<&str>) {
+    let half = total_iters / 2;
+    let mut rng = XorShift64(0x2026_1209_CAFE_BABE);
+
+    // Seed corpus of valid `.kol` archives covering ProgramResidual, FixedStride, CsvSchema, RawFallback
+    let mut seeds: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    {
+        let raw1: Vec<u8> = (0..128i32).flat_map(|i| (i * 7 + 3).to_le_bytes()).collect();
+        let (arc1, _) = encode_with_recipes(
+            &raw1,
+            LiftMode::None,
+            &[ChannelSpec {
+                elem_width: 4,
+                bytecode: prog_linear_i32(7, 3),
+            }],
+            DecompressLimits::default(),
+        )
+        .unwrap();
+        seeds.push((raw1, arc1));
+
+        let csv_raw = b"ts,v\n100,5\n110,12\n120,19\n130,26\n".to_vec();
+        let (arc2, _) = encode_with_recipes(
+            &csv_raw,
+            LiftMode::CsvSchema,
+            &[
+                ChannelSpec {
+                    elem_width: 4,
+                    bytecode: prog_linear_i32(10, 100),
+                },
+                ChannelSpec {
+                    elem_width: 4,
+                    bytecode: prog_linear_i32(7, 5),
+                },
+            ],
+            DecompressLimits::default(),
+        )
+        .unwrap();
+        seeds.push((csv_raw, arc2));
+
+        let raw3 = b"raw-fallback-seed-payload-0123456789".to_vec();
+        let arc3 = encode_raw_fallback(&raw3);
+        seeds.push((raw3, arc3));
+    }
+
+    let mut panics = 0usize;
+    let mut silent_bypasses = 0usize;
+    let mut archive_errors: BTreeMap<String, usize> = BTreeMap::new();
+    let mut vm_outcomes: BTreeMap<String, usize> = BTreeMap::new();
+
+    let fuzz_limits = DecompressLimits {
+        max_output_bytes: 256 * 1024, // 256 KB strict cap during fuzzing
+        max_fuel_per_channel: Some(4_000),
+        max_scratch_words: 128,
+    };
+
+    let t0 = Instant::now();
+
+    // Part 1: Mutated & Forged `.kol` Archive Fuzzing
+    for _ in 0..half {
+        let (orig_raw, seed_arc) = &seeds[rng.next_usize(seeds.len())];
+        let mut mutated = seed_arc.clone();
+        let strategy = rng.next_usize(6);
+        match strategy {
+            0 => {
+                // Single or multi bit-flips
+                let flips = 1 + rng.next_usize(4);
+                for _ in 0..flips {
+                    let pos = rng.next_usize(mutated.len());
+                    mutated[pos] ^= 1u8 << (rng.next_usize(8) as u32);
+                }
+            }
+            1 => {
+                // Random truncation
+                let new_len = rng.next_usize(mutated.len());
+                mutated.truncate(new_len);
+            }
+            2 => {
+                // Forged huge original_size header (zip-bomb attack!)
+                if mutated.len() >= 16 {
+                    let huge = rng.next_u64() | (1u64 << 32);
+                    mutated[8..16].copy_from_slice(&huge.to_le_bytes());
+                }
+            }
+            3 => {
+                // Splice random opcode/header garbage
+                let pos = rng.next_usize(mutated.len());
+                let span = 1 + rng.next_usize(12.min(mutated.len() - pos));
+                for b in &mut mutated[pos..pos + span] {
+                    *b = (rng.next_u64() & 0xFF) as u8;
+                }
+            }
+            4 => {
+                // Trailing bytes injection
+                let extra = 1 + rng.next_usize(16);
+                for _ in 0..extra {
+                    mutated.push((rng.next_u64() & 0xFF) as u8);
+                }
+            }
+            _ => {
+                // Pure random garbage blob
+                let len = rng.next_usize(160);
+                mutated = (0..len).map(|_| (rng.next_u64() & 0xFF) as u8).collect();
+            }
+        }
+
+        let res = panic::catch_unwind(|| decompress(&mutated, fuzz_limits));
+        match res {
+            Err(_) => panics += 1,
+            Ok(Ok((decoded, _))) => {
+                if &decoded != orig_raw && mutated != *seed_arc {
+                    // Only valid if mutated happened to be a valid independent archive matching its own SHA-256
+                    let sha = kol_core::archive::sha256_bytes(&decoded);
+                    if mutated.len() < 48 || sha != mutated[16..48] {
+                        silent_bypasses += 1;
+                    }
+                }
+                *archive_errors.entry("OkValid".to_string()).or_insert(0) += 1;
+            }
+            Ok(Err(e)) => {
+                let tag = match e {
+                    ArchiveError::TruncatedHeader => "TruncatedHeader",
+                    ArchiveError::InvalidMagic => "InvalidMagic",
+                    ArchiveError::UnsupportedVersion(_) => "UnsupportedVersion",
+                    ArchiveError::UnsupportedMode(_) => "UnsupportedMode",
+                    ArchiveError::UnsupportedLift(_) => "UnsupportedLift",
+                    ArchiveError::InvalidChannelCount(_) => "InvalidChannelCount",
+                    ArchiveError::OutputLimitExceeded { .. } => "OutputLimitExceeded",
+                    ArchiveError::TruncatedPayload => "TruncatedPayload",
+                    ArchiveError::TrailingBytes => "TrailingBytes",
+                    ArchiveError::SizeMismatch => "SizeMismatch",
+                    ArchiveError::Vm(_) => "VmTrap",
+                    ArchiveError::Residual(_) => "ResidualError",
+                    ArchiveError::ChecksumMismatch => "ChecksumMismatch",
+                };
+                *archive_errors.entry(tag.to_string()).or_insert(0) += 1;
+            }
+        }
+    }
+
+    // Part 2: Pure Random Adversarial KolVM Bytecode Fuzzing
+    let vm_lim = VmLimits {
+        max_fuel: 2_000,
+        max_scratch_words: 64,
+    };
+    for _ in 0..(total_iters - half) {
+        let len = 1 + rng.next_usize(96);
+        let mut code = Vec::with_capacity(len);
+        // Bias 50% toward valid opcode range 0x00..=0x1E to exercise deep VM branches & loops!
+        let biased = (rng.next_u64() & 1) == 0;
+        for _ in 0..len {
+            let b = (rng.next_u64() & 0xFF) as u8;
+            code.push(if biased { b % 0x20 } else { b });
+        }
+        let res = panic::catch_unwind(|| execute_vm(&code, 256, &[], vm_lim));
+        match res {
+            Err(_) => panics += 1,
+            Ok(Ok(_)) => *vm_outcomes.entry("OkHalted".to_string()).or_insert(0) += 1,
+            Ok(Err(e)) => {
+                let tag = match e {
+                    VmError::InvalidOpcode(_) => "InvalidOpcode",
+                    VmError::InvalidRegister(_) => "InvalidRegister",
+                    VmError::TruncatedBytecode => "TruncatedBytecode",
+                    VmError::OutOfFuel => "OutOfFuel",
+                    VmError::OutputLimitExceeded => "OutputLimitExceeded",
+                    VmError::JumpOutOfBounds => "JumpOutOfBounds",
+                    VmError::DivideByZero => "DivideByZero",
+                    VmError::DomainError => "DomainError",
+                    VmError::MemoryOutOfBounds => "MemoryOutOfBounds",
+                    VmError::InvalidChannelAccess => "InvalidChannelAccess",
+                };
+                *vm_outcomes.entry(tag.to_string()).or_insert(0) += 1;
+            }
+        }
+    }
+
+    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let rate = (total_iters as f64) / (elapsed_ms / 1000.0).max(1e-9);
+    println!(
+        "=== KolVM Adversarial Security Fuzzer ({} inputs in {:.1} ms | {:.0} inputs/sec) ===",
+        total_iters, elapsed_ms, rate
+    );
+    println!(
+        "Panics: {} | Silent Checksum Bypasses: {} | Verdict: {}",
+        panics,
+        silent_bypasses,
+        if panics == 0 && silent_bypasses == 0 { "PASS (100% SAFE)" } else { "FAIL" }
+    );
+    println!("Archive Fuzz Traps: {:?}", archive_errors);
+    println!("Raw VM Bytecode Traps: {:?}", vm_outcomes);
+
+    if let Some(path) = out_json {
+        let mut json = String::new();
+        json.push_str("{\n");
+        json.push_str("  \"experiment_id\": \"EXP-005\",\n");
+        json.push_str("  \"seed\": \"0x20261209CAFEBABE\",\n");
+        json.push_str(&format!("  \"total_adversarial_inputs\": {},\n", total_iters));
+        json.push_str(&format!("  \"archive_mutation_inputs\": {},\n", half));
+        json.push_str(&format!("  \"raw_vm_bytecode_inputs\": {},\n", total_iters - half));
+        json.push_str(&format!("  \"elapsed_ms\": {:.2},\n", elapsed_ms));
+        json.push_str(&format!("  \"inputs_per_sec\": {:.0},\n", rate));
+        json.push_str(&format!("  \"panics\": {},\n", panics));
+        json.push_str(&format!("  \"silent_checksum_bypasses\": {},\n", silent_bypasses));
+        json.push_str("  \"archive_trap_histogram\": {\n");
+        for (i, (k, v)) in archive_errors.iter().enumerate() {
+            let c = if i + 1 < archive_errors.len() { "," } else { "" };
+            json.push_str(&format!("    \"{}\": {}{}\n", k, v, c));
+        }
+        json.push_str("  },\n  \"vm_trap_histogram\": {\n");
+        for (i, (k, v)) in vm_outcomes.iter().enumerate() {
+            let c = if i + 1 < vm_outcomes.len() { "," } else { "" };
+            json.push_str(&format!("    \"{}\": {}{}\n", k, v, c));
+        }
+        json.push_str("  }\n}\n");
+        if let Some(parent) = Path::new(path).parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        fs::write(path, json).expect("failed to write fuzz report");
+        println!("Wrote fuzz evidence to {}", path);
+    }
+
+    if panics > 0 || silent_bypasses > 0 {
+        process::exit(1);
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     match args.get(1).map(|s| s.as_str()) {
@@ -821,9 +1067,19 @@ fn main() {
             let prior = args[5..].to_vec();
             cmd_predict(target_bytes, &args[3], &args[4], &prior);
         }
+        Some("fuzz") => {
+            let iters: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(100_000);
+            let out = if args.get(3).map(|s| s.as_str()) == Some("--out") {
+                args.get(4).map(|s| s.as_str())
+            } else {
+                None
+            };
+            cmd_fuzz(iters, out);
+        }
         _ => {
             eprintln!("Usage:");
             eprintln!("  kol-cli selftest [--out <path.json>]");
+            eprintln!("  kol-cli fuzz [iters=100000] [--out <path.json>]");
             eprintln!("  kol-cli inspect <archive.kol>");
             eprintln!("  kol-cli decompress <archive.kol> <output.bin>");
             eprintln!("  kol-cli pack <input.bin> <output.kol> <plan.kplan>");

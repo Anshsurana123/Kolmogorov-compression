@@ -1,0 +1,38 @@
+{
+  "experiment_id": "EXP-005",
+  "seed": "0x20261209CAFEBABE",
+  "total_adversarial_inputs": 100000,
+  "archive_mutation_inputs": 50000,
+  "raw_vm_bytecode_inputs": 50000,
+  "elapsed_ms": 73.46,
+  "inputs_per_sec": 1361370,
+  "panics": 0,
+  "silent_checksum_bypasses": 0,
+  "archive_trap_histogram": {
+    "ChecksumMismatch": 9368,
+    "InvalidChannelCount": 262,
+    "InvalidMagic": 6822,
+    "OkValid": 189,
+    "OutputLimitExceeded": 10082,
+    "ResidualError": 209,
+    "SizeMismatch": 298,
+    "TrailingBytes": 2888,
+    "TruncatedHeader": 7465,
+    "TruncatedPayload": 9626,
+    "UnsupportedLift": 245,
+    "UnsupportedMode": 290,
+    "UnsupportedVersion": 295,
+    "VmTrap": 1961
+  },
+  "vm_trap_histogram": {
+    "DivideByZero": 323,
+    "InvalidChannelAccess": 493,
+    "InvalidOpcode": 22906,
+    "InvalidRegister": 23865,
+    "JumpOutOfBounds": 722,
+    "MemoryOutOfBounds": 1,
+    "OkHalted": 1123,
+    "OutOfFuel": 48,
+    "TruncatedBytecode": 519
+  }
+}

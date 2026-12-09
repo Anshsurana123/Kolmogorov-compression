@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/kol-core", "crates/kol-cli"]
+members = ["crates/kol-core", "crates/kol-cli", "crates/kol-wasm"]
 resolver = "2"
 
 [profile.release]
