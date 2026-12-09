@@ -9,9 +9,9 @@ An asymmetric lossless compression research project grounded in **Two-Part Minim
 ---
 
 ## Project Status
-* **Current Phase:** Phase 0 — Deterministic `KolVM` v0.1, `.kol` v1 binary format, `#![no_std]` residual codecs, and adversarial sandbox tests.
-* **Completed:** Prior art deep research (`LITERATURE.md`), architecture blueprint (`PROPOSED_SOLUTION.md`), ADRs (`DECISIONS.md`), binary spec (`spec/FORMAT.md`), `KolVM` v0.1 & Phase 0 proof-of-life (`EXP-000`).
-* **Experimental / In Progress:** Phase 1 (Structural Channel Lifter, Deterministic Microscope, Classical Non-AI Solvers, 4-Tier Benchmark Suite) and Phase 2 (`KolLang` compiler + Iterative LLM Detective Loop).
+* **Current Phase:** Phase 1 Complete (`EXP-002`, commit `3db3246`) → Preparing Phase 2 (`KolLang` Compiler + Iterative LLM Detective Loop).
+* **Completed:** Prior art deep research (`LITERATURE.md`), architecture blueprint (`PROPOSED_SOLUTION.md`), ADRs (`DECISIONS.md`), binary spec (`spec/FORMAT.md`), `#![no_std]` Rust `KolVM` v0.1 (`EXP-000`), and Automated Phase 1 Zero-AI Pipeline (`Microscope`, `Lifter`, `Classical Solvers` with RANSAC/L1 + Symbolic Residual Boosting + Cross-Channel Causal Discovery, 12-file 4-tier benchmark & 3 ablations in `EXP-001`/`EXP-002`).
+* **Experimental / In Progress:** Phase 2 (`KolLang` parser/compiler, pluggable Cloud/Local LLM Iterative MDL Detective Loop, ASCII CSV lifting, optional `MODE_ZSTD_FALLBACK`) and Phase 4 (randomized fuzzing + WebAssembly "Kolmogorov X-Ray" browser demo).
 
 ---
 
@@ -35,12 +35,18 @@ An asymmetric lossless compression research project grounded in **Two-Part Minim
 
 ---
 
-## Quickstart (Phase 0 — Rust Core)
+## Quickstart (Phase 0 Rust Core + Phase 1 Automated Pipeline & Benchmarks)
 
 ```bash
-# Run all deterministic VM, residual codec, round-trip, and security/zip-bomb tests
-cargo test
+# 1. Build release Rust zero-AI decompressor & verify all 11 VM + security tests
+cargo test --workspace && cargo build --release -p kol-cli
 
-# Run Phase 0 proof-of-life benchmark and emit JSON evidence
+# 2. Run Phase 0 proof-of-life selftest (EXP-000)
 cargo run --release -p kol-cli -- selftest
+
+# 3. Sync Python env, run Phase 1 pytest suite, and reproduce EXP-002 4-tier benchmarks + paper figures
+uv sync
+uv run pytest -v
+uv run python benchmarks/run_exp001.py --exp-id EXP-002 --out evidence/runs/EXP-002_phase1_fixed_solvers.json
+uv run python benchmarks/plot_exp001.py --input evidence/runs/EXP-002_phase1_fixed_solvers.json
 ```

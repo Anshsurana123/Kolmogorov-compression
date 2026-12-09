@@ -50,9 +50,9 @@ After reading, tell the user which **Project Phase** the paper is currently in a
 | **1. Introduction & Motivation** | `DRAFT` | Lock final contribution bullets in Phase 4 | 400–500 words |
 | **2. Theoretical Foundations & Formulation** | `DRAFT` (constant $C$ measured) | Lock final Wasm $C_{\text{wasm}}$ & optional `zstd` $C_{\text{full}}$ | 400–500 words |
 | **3. Related Work & Exact Gap** | `DRAFT` (citations verified) | Re-check if new 2026–2027 baselines added | 500–650 words |
-| **4. System Architecture & Method** | `DRAFT` (§4.1–§4.2 `EVIDENCE-LOCKED`; §4.3–§4.4 `SKELETON`) | Phase 1 (Microscope + Classical) + Phase 2 (`KolLang` + AI Loop) | 700–900 words |
-| **5. Experimental Protocol & Evaluation** | `SKELETON` | Phase 1 (Baselines) + Phase 3 (4-Tier Suite & Ablations) | 700–900 words |
-| **6. Security, Failure Modes & Limitations** | `SKELETON` | Phase 3–4 (Fuzzing, determinism tests, losing datasets) | 400–500 words |
+| **4. System Architecture & Method** | `DRAFT` (§4.1–§4.4.2 `EVIDENCE-LOCKED`; §4.4.3 `SKELETON`) | Phase 2 (`KolLang` + Iterative LLM Loop) | 700–900 words |
+| **5. Experimental Protocol & Evaluation** | `DRAFT` (Phase 1 Baselines & Ablations A/B/C `EVIDENCE-LOCKED`; Phase 2 LLM column `PENDING`) | Phase 2–3 (Add LLM columns & remaining ablations) | 700–900 words |
+| **6. Security, Failure Modes & Limitations** | `DRAFT` (§6.1 Phase 0 traps & §6.3 Phase 1 losses `EVIDENCE-LOCKED`; fuzzing & cross-OS `PENDING`) | Phase 4 (Randomized fuzzing, Linux/Wasm cross-check) | 400–500 words |
 | **7. Future Work & Conclusion** | `DRAFT` | Lock after Phase 4 results | 250–350 words |
 
 ---
@@ -142,7 +142,7 @@ even if $\hat{x}$ predicts only a fraction of $x$ accurately.
 
 ### 2.2 Honest Accounting of the Additive Constant $C$ & The No-Oracle Rule
 Because $K_U(x)$ depends on the choice of universal machine $U$, hiding dataset-specific logic inside $U$ invalidates compression comparisons. We enforce two strict accounting invariants throughout this work:
-1. **Explicit Constant Reporting:** We report the compiled size of our deterministic decompressor alongside all archive measurements (mirroring Hutter Prize discipline). As of Phase 0 (`EXP-000`, commit `3b830e7`), our stripped native Windows x86-64 CLI decompressor (`kol-cli.exe`, containing `KolVM`, CORDIC math, rANS + Sparse RLE residual decoders, and `SHA-256`) compiles to **$C_{\text{cli\_native}} = 199,680$ bytes (195.00 KB)**, while the core `#![no_std]` library (`kol-core`) takes only a single external dependency (`sha2`). Pure `wasm32` core size $C_{\text{wasm}}$ will be reported separately once compiled.
+1. **Explicit Constant Reporting:** We report the compiled size of our deterministic decompressor alongside all archive measurements (mirroring Hutter Prize discipline). As of Phase 1 (`EXP-002`, commit `3db3246`), our stripped native Windows x86-64 CLI decompressor (`kol-cli.exe`, containing `KolVM`, CORDIC math, rANS + Sparse RLE residual decoders, `SHA-256`, and CLI packer/inspector) compiles to **$C_{\text{cli\_native}} = 210{,}432$ bytes (205.50 KB)**, while the core `#![no_std]` library (`kol-core`) takes only a single external dependency (`sha2`). Pure `wasm32` core size $C_{\text{wasm}}$ will be reported separately once compiled.
 2. **No-Oracle Rule:** The VM instruction set contains only general-purpose arithmetic, bitwise, control-flow, memory, and standard recurrence/signal primitives (`[ref: THEORY.md]`). No dataset-specific constants or built-in generators (e.g., built-in $\pi$ or domain templates) are permitted.
 
 ### 2.3 Incompressibility Bound & Mandatory Fallback
@@ -203,86 +203,105 @@ In Phase 0 (`EXP-000`), `kol-core` races four `#![no_std]` deterministic residua
 ### 4.4 The Asymmetric "AI Detective" Synthesis Pipeline
 > `[Figure 1 Placeholder — evidence/visuals/fig1_architecture.png: Left side = Offline Compressor (Profiler → Classical Baseline → Iterative LLM Synthesizer ↔ Sandboxed VM + MDL Scorer → Residual Coder); Right side = Zero-AI Decompressor (.kol → Fuel-Metered VM + Residual Patcher → SHA-256 Verified Output).]`
 
-#### 4.4.1 Statistical Profiler
-* `[TBD: Phase 2 — Describe compact features extracted from raw input before prompting: byte histogram, Shannon entropy, lag-k autocorrelation, dominant FFT frequencies, finite-difference order decay, periodicity/stride detection, and structured prefix/middle/tail hex/numeric slices.]`
+#### 4.4.1 Statistical Profiler & Early-Exit Gate (`python/kol/microscope.py`, `lifter.py`)
+Before running synthesis or invoking any LLM, opaque input bytes pass through a fast deterministic diagnostic pipeline (`EXP-002`, commit `3db3246`):
+1. **Modular Recurrence Pre-Check (0.2 ms):** Checks 2-adic modular LCGs ($x_{i+1} = (ax_i + c) \bmod 2^{32}$) and order-2 modular linear recurrences *before* entropy gating—crucial because algorithmic PRNG streams exhibit flat Shannon entropy ($H_0 \approx 7.99$ bits/byte) yet compress $>750\times$.
+2. **High-Entropy Early-Exit Gate (2 ms):** Rejects files with $H_0 > 7.95$ bits/byte and flat FFT spectrum ($\text{SNR} < 12$) immediately to `MODE_RAW_FALLBACK` at \$0 synthesis cost.
+3. **Automatic Structural Channel Lifter:** Scores candidate interleaved `i32` record strides $M \in \{1 \dots 6\}$ by penalized median finite-difference smoothness, lifting fixed-stride binary sensor frames into parallel channels without format metadata.
+4. **Compact Diagnostic Dossier:** Computes per-channel range, $\Delta^1$/$\Delta^2$ MAD, FFT SNR/peaks, and cross-channel Pearson correlations into a ~400-token structured summary for both classical solvers and Phase 2 LLM prompting.
 
-#### 4.4.2 Phase 1 Classical Symbolic Baseline (Non-AI)
-* `[TBD: Phase 1 — Describe deterministic, zero-LLM predictors (constant/linear/polynomial fit, linear recurrence/LFSR detection, periodic/FFT template) that run in milliseconds and serve both as a fast initial guess and as the non-AI ablation baseline.]`
+#### 4.4.2 Phase 1 Classical Symbolic Baseline (`python/kol/solvers.py`)
+Our zero-AI baseline races five general-purpose solvers per channel directly against exact Rust `KolVM` + residual MDL byte counts:
+1. **Exact 2-Adic LCG & Order-2 Modular Recurrence Solvers** (`mod 2^32`).
+2. **Robust 3-Point RANSAC + Normalized-Domain $L_1$ Polynomials:** Solves 40 deterministic triples and polishes in normalized $u = x/N \in [0, 1]$ (`soft_l1`, `x_scale="jac"`) to eliminate $O(N^2)$ Jacobian ill-conditioning and ignore outlier spikes.
+3. **Full-Length 4× Zero-Padded Hann-FFT Multi-Harmonic CORDIC + Symbolic Residual Boosting:** Locks dominant frequencies inside the main lobe ($\pm 0.65 \cdot 2\pi/N$) via 1D Variable Projection, compiles to `KolVM`, extracts the *exact* Rust VM integer residual $r^{(k)}$, and iteratively boosts up to 3 harmonics—accepting Layer $k$ strictly if total MDL bytes decrease.
+4. **Cross-Channel Causal Law Solver:** For Channel $c > 0$, fits unary linear/quadratic and bilinear product templates ($c_{ab} \cdot \text{ch}[j] \cdot \text{ch}[k] + \dots$) over already-decoded channels via `soft_l1` regression, emitting `READ_CH_I32LE` bytecode only when it beats every single-channel predictor.
 
 #### 4.4.3 Phase 2 Iterative LLM MDL Feedback Loop
-* `[TBD: Phase 2 — Document exact synthesis loop: Candidate generation (prompt vX) → VM syntax/fuel check → Exact MDL cost L(p) + L(r | p) → Residual error diagnostics (top mismatch indices, residual histogram, local drift) → Iterative refinement for K rounds → Best-of-K selection vs. fallback.]`
+* `[TBD: Phase 2 — Document KolLang compiler, pluggable Cloud/Local LLM prompt pipeline (prompts/v*.md), Error Microscope residual feedback, and best-of-K MDL selection.]`
 
 ---
 
 ## 5. Experimental Setup & Evaluation
 
-> `[STATUS: SKELETON — Populate strictly from immutable JSON/CSV logs in evidence/runs/. Never paste unverified estimates.]`
+> `[STATUS: Phase 1 Baselines & Ablations A/B/C EVIDENCE-LOCKED from EXP-002 (commit 3db3246); Phase 2 Hybrid LLM column and remaining Phase 2 ablations PENDING.]`
 
 ### 5.1 Experimental Environment & 4-Tier Contamination-Aware Benchmark
-* **Hardware & Toolchain Fingerprint:** `[PENDING: copy exact summary from evidence/env.txt — CPU, RAM, OS, Rust/Python versions, zstd/xz/brotli versions, exact LLM model ID & snapshot date]`
-* **Baselines Compared:** `gzip -9`, `bzip2 -9`, `xz -9`, `brotli -11`, `zstd -19`, **Ours (Classical Non-AI Baseline)**, **Ours (Full Hybrid AI + Residual)**, and (where applicable) literature reference numbers for neural/LLM compressors.
+* **Hardware & Toolchain Fingerprint (`evidence/env.txt`):** Windows 11 (`NT 10.0.26300`), Intel Core i7-10610U @ 1.80 GHz (8 logical cores), 15.78 GB RAM, `rustc 1.97.1`, Python 3.11.15 (`.venv` via `uv 0.11.9`), `numpy 2.4.6`, `scipy 1.17.1`, `zstandard 0.26.0`, `brotli 1.2.1`.
+* **Baselines Compared:** `gzip -9`, `bzip2 -9`, `xz -9`, `brotli -11`, `zstd -19`, **Ours: Phase 1 Classical `KolVM` (Zero-AI)** (`EXP-002`), and `[PENDING: Phase 2 Hybrid LLM + Classical]`. Every compressor is round-trip `SHA-256` verified on all 12 files (`benchmarks/generate_corpus.py`, master seed `20261209`).
 
-**Table 1: Four-Tier Evaluation Corpus (Separating Memorization from Genuine Discovery)**
+**Table 1: Four-Tier Evaluation Corpus (`benchmarks/generate_corpus.py`, Seed `20261209`, 12 Files, 1.38 MB Total)**
 
-| Tier | Category | Example Files / Generators | Purpose in Evaluation | Total Size | Dataset Script / Checksum |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Tier 1** | Known Mathematical Constants | Digits of $\pi$, $e$, primes, Fibonacci | Sanity check *(explicitly flagged as memorization-susceptible)* | `[PENDING]` | `[PENDING]` |
-| **Tier 2** | **Unseen Procedural Laws + Noise** | Freshly seeded recurrences, custom LFSRs, multi-sine + sparse bit-flips, piecewise polynomials + Gaussian noise | **Primary proof of genuine rule discovery** (zero web contamination) | `[PENDING]` | `[PENDING]` |
-| **Tier 3** | Real-World Structured Data | Sensor/weather telemetry, ECG/waveforms, structured logs, Silesia/Canterbury subsets | Evaluates real-world applicability + residual tolerance | `[PENDING]` | `[PENDING]` |
-| **Tier 4** | Adversarial & Negative Controls | Cryptographic RNG, pre-compressed `.zst`/`.jpg`, unstructured natural prose | Verifies theoretical limits, honest failure cases, and minimal fallback overhead | `[PENDING]` | `[PENDING]` |
+| Tier | Category | Datasets in Corpus | Scientific Role | Total Size |
+| :--- | :--- | :--- | :--- | ---: |
+| **Tier 1** | Known Mathematical Constants | `t1_fibonacci_mod32.bin`, `t1_pi_ascii_50k.txt` | Sanity checks *(flagged memorization-susceptible for Phase 2)* | 150,000 B |
+| **Tier 2** | **Unseen Procedural Laws + Noise** | `t2_unseen_poly_sparse_spikes.bin`, `t2_unseen_dual_harmonic_noisy.bin`, `t2_unseen_custom_lcg.bin`, `t2_unseen_4ch_causal_telemetry.bin` | **Primary proof of genuine rule discovery** (fresh random parameters, zero web contamination) | 500,000 B |
+| **Tier 3** | **Real-World IoT Telemetry** | `t3_iot_weather_station_5ch.bin`, `t3_sensor_3harmonic_vibration.bin`, `t3_iot_telemetry_ascii.csv` | Hero domain (ADR-003): diurnal harmonics, coupled physical channels, and ASCII CSV gap | 398,559 B |
+| **Tier 4** | Adversarial & Negative Controls | `t4_natural_english_prose.txt`, `t4_crypto_random_noise.bin`, `t4_already_compressed_zst.bin` | Honest failure cases, Pigeonhole Principle compliance, and Early-Exit Gate verification | 236,075 B |
 
 ### 5.2 Primary Compression Ratio & MDL Bit-Budget Results
 
-**Table 2: Total Compressed Size (Bytes) & Compression Ratio vs. Standard Baselines** *(Fixed VM Size $C = \text{[TBD]}$ bytes reported separately)*
+**Table 2: Total Compressed Size (Bytes) vs. Standard Baselines (`EXP-002`, Commit `3db3246`, Fixed $C_{\text{cli\_native}} = 210{,}432$ B Reported Separately; 12/12 `SHA-256` Bit-Exact)**
 
-| Dataset (Tier) | Raw (B) | `gzip -9` | `xz -9` | `zstd -19` | `brotli -11` | Ours: Classical | **Ours: Full (Hdr + Prog + Res)** | Gain vs `zstd -19` | `SHA-256` Exact? | Evidence ID |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `[PENDING: Tier 1]` | — | — | — | — | — | — | — | — | — | `EXP-XXX` |
-| `[PENDING: Tier 2]` | — | — | — | — | — | — | — | — | — | `EXP-XXX` |
-| `[PENDING: Tier 3]` | — | — | — | — | — | — | — | — | — | `EXP-XXX` |
-| `[PENDING: Tier 4]` | — | — | — | — | — | — | — | — | — | `EXP-XXX` |
+| Dataset | Raw (B) | `gzip -9` | `xz -9` | `brotli -11` | `zstd -19` | **Ours: Phase 1 Classical** (Prog / Res) | Gain vs `zstd -19` | Phase 2 Hybrid LLM | Zero-AI Decode |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: |
+| `[T1] fibonacci_mod32` | 100,000 | 99,999 | 100,064 | 100,005 | 100,012 | **132** (71 / 0) | **757.67×** | `[PENDING]` | 54.6 MB/s |
+| `[T1] pi_ascii_50k` | 50,000 | 24,666 | 21,956 | 21,246 | 21,963 | **20,868** (1 / 20,806) | **1.05×** | `[PENDING]` | 54.5 MB/s |
+| `[T2] unseen_poly_spikes` | 100,000 | 43,692 | 30,652 | 52,694 | 39,773 | **5,467** (65 / 5,342) | **7.28×** | `[PENDING]` | 35.8 MB/s |
+| `[T2] unseen_dual_harmonic` | 100,000 | 43,995 | 28,508 | 30,678 | 31,279 | **11,690** (182 / 11,447) | **2.68×** | `[PENDING]` | 7.3 MB/s |
+| `[T2] unseen_custom_lcg` | 100,000 | 100,053 | 100,064 | 100,005 | 100,012 | **125** (64 / 0) | **800.10×** | `[PENDING]` | 60.9 MB/s |
+| `[T2] unseen_4ch_causal` | 200,000 | 100,313 | 47,704 | 57,511 | 60,010 | **11,531** (367 / 11,089) | **5.20×** | `[PENDING]` | 16.8 MB/s |
+| `[T3] iot_weather_5ch` | 200,000 | 96,960 | 47,016 | 57,075 | 62,203 | **17,326** (464 / 16,781) | **3.59×** | `[PENDING]` | 16.5 MB/s |
+| `[T3] sensor_3harmonic` | 100,000 | 37,730 | 18,396 | 25,421 | 25,694 | **13,621** (242 / 13,318) | **1.89×** | `[PENDING]` | 6.2 MB/s |
+| `[T3] iot_telemetry.csv` *(gap)* | 98,559 | 35,018 | 17,260 | 17,738 | 19,383 | 42,993 (1 / 42,931) | 0.45× *(loss)* | `[PENDING]` | 60.2 MB/s |
+| `[T4] english_prose.txt` *(loss)* | 100,000 | 39,759 | 35,064 | 32,874 | 36,036 | 67,101 (1 / 67,039) | 0.54× *(loss)* | `[PENDING]` | 55.4 MB/s |
+| `[T4] crypto_random` *(Early-Exit)* | 100,000 | 100,053 | 100,064 | 100,005 | 100,012 | **100,052** (0 / 100,000) | 1.00× (+52 B) | `[PENDING]` | 136.6 MB/s |
+| `[T4] compressed_zst` *(Early-Exit)* | 36,075 | 36,108 | 36,136 | 36,079 | 36,085 | **36,127** (0 / 36,075) | 1.00× (+52 B) | `[PENDING]` | 133.6 MB/s |
 
-> `[Figure 2 Placeholder — evidence/visuals/fig2_mdl_breakdown.png: Stacked bar chart showing Header vs. Program vs. Residual bytes across Tiers 1–4 compared to zstd -19.]`
+> *Figures generated in `evidence/visuals/fig1_phase1_compression_ratios.png` and `evidence/visuals/fig2_phase1_asymmetry_pareto.png`.*
 
 ### 5.3 Compression vs. Decompression Asymmetry (Pareto Frontier)
 
-**Table 3: Asymmetric Compute, Latency, Memory & Cost Breakdown**
+**Table 3: Asymmetric Compute, Latency, Memory & Cost Breakdown (`EXP-002` Verified Rows)**
 
-| Method | Compress Time | Compress API / Compute Cost | Decompress Time | Decompress Throughput | Decompress Peak RAM | Requires GPU / AI to Unzip? | Evidence ID |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `zstd -19` | `[PENDING]` | \$0 | `[PENDING]` | `[PENDING]` | `[PENDING]` | No | `EXP-XXX` |
-| Ours (Classical) | `[PENDING]` | \$0 | `[PENDING]` | `[PENDING]` | `[PENDING]` | No | `EXP-XXX` |
-| Ours (Hybrid AI) | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` | **No** | `EXP-XXX` |
-| `FineZip` *(lit. ref.)* | ~4 hrs / 10 MB | GPU compute | Symmetric (GPU) | — | Multi-GB VRAM | **Yes** | Mittu et al. [2024] |
-
-> `[Figure 3 Placeholder — evidence/visuals/fig3_asymmetry_pareto.png: Log-scale scatter plot of Decompression Throughput vs. Compression Ratio across baselines and our system.]`
+| Method | Compress Time (per 100–200 KB) | Compress API Cost | Decompress Throughput (CPU) | Requires GPU / AI to Unzip? | Evidence ID |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `zstd -19` | ~5–40 ms | \$0 | ~1,000–12,000 MB/s | No | `EXP-002` |
+| **Ours: Phase 1 Classical (`KolVM`)** | ~10 ms (Early-Exit/LCG) – 2.5 s (multi-ch boost) | **\$0** | **6.2–136.6 MB/s** | **No** | `EXP-002` |
+| Ours: Phase 2 Hybrid AI (`KolVM`) | `[PENDING]` | `[PENDING]` | `[PENDING: same KolVM]` | **No** | `[TBD: EXP-003]` |
+| `FineZip` *(lit. ref.)* | ~4 hrs / 10 MB | GPU compute | ~0.0007 MB/s (symmetric GPU) | **Yes** | Mittu et al. [2024] |
 
 ### 5.4 Ablation Studies
 
-**Table 4: Component Ablation on Tier-2 (Unseen Noisy Laws) & Tier-3 (Real-World Data)**
+**Table 4: Component Ablation Studies (`evidence/visuals/fig3_phase1_ablations.png`)**
 
-| Ablation Variant | Avg Ratio (Tier 2) | Avg Ratio (Tier 3) | Exact-Match Collapse Rate | Key Finding | Evidence ID |
-| :--- | :---: | :---: | :---: | :--- | :---: |
-| Exact Synthesis Only (No Residuals, *KoLMogorov Test* style) | `[PENDING]` | `[PENDING]` | `[PENDING]` | Quantifies exact-match cliff | `EXP-XXX` |
-| Single-Shot LLM + Residuals (No Iterative Feedback) | `[PENDING]` | `[PENDING]` | 0% (lossless) | Measures value of MDL feedback loop | `EXP-XXX` |
-| Raw Hex Prefix Only (No Statistical Profiler) | `[PENDING]` | `[PENDING]` | 0% (lossless) | Measures value of FFT/diff/autocorr stats | `EXP-XXX` |
-| XOR Residual vs. Modular Delta Residual | `[PENDING]` | `[PENDING]` | 0% (lossless) | Compares residual sparsity/entropy | `EXP-XXX` |
-| Classical Symbolic Baseline Only (No LLM) | `[PENDING]` | `[PENDING]` | 0% (lossless) | Isolates LLM's net contribution | `EXP-XXX` |
+| Ablation Study | Dataset(s) | Baseline / Disabled Variant | Full Enabled Variant | Measured Gain | Evidence ID |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **A. Robust RANSAC/L1 vs. Naive L2** | `t2_unseen_poly_spikes` | 72,214 B (0.0% exact) | **5,407 B** (47.3% exact) | **13.36× smaller** | `EXP-002` |
+| **B. Symbolic Residual Boosting** | `t2_dual_harmonic` / `t3_3harmonic` | 38,922 B / 41,079 B (L1 only) | **11,629 B / 13,560 B** (L2/L3) | **3.35× / 3.03× smaller** | `EXP-002` |
+| **C. Cross-Channel Causal Discovery** | `t2_4ch_causal` / `t3_weather_5ch` | 23,852 B / 22,558 B (Indep.) | **11,531 B / 17,326 B** (Causal) | **-51.66% / -23.19%** | `EXP-002` |
+| **D. Exact Synthesis Only vs. Residuals** | `[PENDING: Phase 2]` | `[PENDING]` | `[PENDING]` | Quantifies exact-match cliff | `[TBD]` |
+| **E. Classical-Only vs. Hybrid LLM** | `[PENDING: Phase 2]` | Phase 1 row (`EXP-002`) | `[PENDING]` | Isolates LLM contribution | `[TBD]` |
 
 ---
 
 ## 6. Security Analysis, Failure Modes & Limitations
 
-> `[STATUS: SKELETON — Populate honestly after Phase 3–4 fuzzing, cross-platform tests, and error analysis.]`
+> `[STATUS: §6.1 Phase 0 traps and §6.3 Phase 1 negative results EVIDENCE-LOCKED; randomized fuzzing & cross-OS tests PENDING Phase 4.]`
 
 ### 6.1 Sandbox Security & Resource-Exhaustion Evaluation
-* `[PENDING: Phase 4 — Report results of adversarial test suite: infinite-loop programs caught by fuel metering, OOM allocations blocked, invalid opcode rejection, and non-recursive output-bomb tests enforcing header max_output_bytes.]`
+* **Phase 0 Adversarial Suite (`EXP-000`, 6/6 PASS):** `KolVM` cleanly trapped infinite loops (`VmError::OutOfFuel`), runaway output emitters (`VmError::OutputLimitExceeded`), forged 100 GB archive headers (rejected *before* allocation), forward/cyclic channel reads (`VmError::InvalidChannelAccess`), out-of-bounds scratchpad loads (`VmError::MemoryOutOfBounds`), and 1-bit archive corruptions (`ArchiveError::ChecksumMismatch`), with `#![forbid(unsafe_code)]` and zero panics.
+* `[PENDING: Phase 4 — Randomized corpus fuzzing (100k+ mutated .kol inputs) and WebAssembly browser sandbox tests.]`
 
 ### 6.2 Cross-Platform Bit-Exact Determinism Verification
-* `[PENDING: Phase 4 — Report byte-for-byte SHA-256 verification across OS/CPU targets (e.g., Windows x86-64, Linux x86-64, ARM64 / Wasm browser runtime) and document any determinism bugs discovered and fixed during development.]`
+* `[PENDING: Phase 4 — Byte-for-byte SHA-256 verification across Windows x86-64, Linux x86-64/ARM64, and wasm32-unknown-unknown browser runtime.]`
 
-### 6.3 Negative Results: Where Our Approach Loses
-* `[PENDING: Phase 3–4 — Explicitly document datasets where zstd -19 / xz -9 / brotli -11 beat our compressor (e.g., unstructured natural English prose, encrypted files, heterogeneous binary blobs without global mathematical laws, tiny files < 1 KB where header + program overhead dominates). Show exact fallback overhead in bytes.]`
+### 6.3 Negative Results: Where Our Approach Loses (`EXP-002`)
+Honest evaluation across Tiers 1–4 reveals three clear boundaries of our Phase 1 Classical system:
+1. **Unstructured Natural Prose (`t4_natural_english_prose.txt`):** Without a mathematical generating law or dictionary fallback (`MODE_ZSTD_FALLBACK`), bare rANS yields `67,101 B` vs. `zstd -19` at `36,036 B` (`0.54×`) and `brotli -11` at `32,874 B`. Natural language requires either LLM context coding or standard dictionary fallback.
+2. **ASCII-Encoded Structured Tables (`t3_iot_telemetry_ascii.csv`):** Because Phase 1's structural lifter operates on fixed-stride binary frames (`LIFT_FIXED_STRIDE`), human-readable ASCII CSVs bypass numeric lifting and lose to `zstd -19` (`42,993 B` vs. `19,383 B`, `0.45×`)—motivating `LIFT_CSV_SCHEMA` in Phase 2.
+3. **Incompressible Cryptographic / Pre-Compressed Blobs (`t4_crypto_random`, `t4_compressed_zst`):** Our 2 ms Early-Exit Gate correctly skips synthesis (\$0 cost) and incurs exactly **+52 bytes** of header overhead (`100,052 B` on `100,000 B`, `+0.052%`), obeying the Pigeonhole Principle.
+4. **Non-Elementary Math Constants (`t1_pi_ascii_50k.txt`):** Classical polynomial/FFT/LCG solvers cannot invent spigot or Chudnovsky formulas for $\pi$; bare rANS reaches `20,868 B` (within 0.5% of the $\log_2 10$ Shannon limit, edging out `zstd -19` at `21,963 B`), leaving massive headroom for Phase 2 LLM program synthesis.
 
 ### 6.4 Synthesis Cost, Memorization Bias & Practical Deployment Regime
 * **Economic Regime:** Because offline synthesis incurs seconds of compute and/or API cost, our approach is *not* a replacement for real-time streaming compressors (`lz4`, `zstd -3`). It targets **write-once, read-many** regimes (scientific dataset publishing, archival storage, firmware/edge distribution, procedural assets) where storage/bandwidth savings amortize over thousands of zero-AI decompressions.
@@ -345,3 +364,4 @@ In Phase 0 (`EXP-000`), `kol-core` races four `#![no_std]` deterministic residua
 | `v0.1` | 2026-12-09 | Initial Setup & Deep Research | Created living paper skeleton, multi-session AI continuation guide, milestone editing playbook, theoretical formulation (§2), verified 2026 Related Work (§3), and 4-tier evaluation tables (§5). | `LITERATURE.md`, `future.md` |
 | `v0.1.1` | 2026-12-09 | Architecture Brainstorm | Added `PROPOSED_SOLUTION.md` (7 architectural breakthroughs, `KolVM`/`KolLang` blueprint, 12-week plan) to the AI Session Boot Protocol; §4 remains `SKELETON` pending ADR lock-in (`DECISIONS.md`). | `PROPOSED_SOLUTION.md` |
 | `v0.2` | 2026-12-09 | Phase 0 Build & Verification | Locked §2.2 fixed constant $C_{\text{cli\_native}} = 199,680$ B and populated §4.1–§4.3 (`KolVM` v0.1, `.kol` v1 spec, 4 `#![no_std]` residual codecs) backed by verified `EXP-000` (commit `3b830e7`). | `evidence/runs/EXP-000_phase0_vm.json` |
+| `v0.3` | 2026-12-09 | Phase 1 Automation, Baselines & Ablations | Updated $C_{\text{cli\_native}} = 210{,}432$ B; populated §4.4.1–§4.4.2 (Microscope, Lifter, Classical Solvers), §5.1–§5.4 (12-file 4-tier Table 1–4 verified vs. `gzip/xz/brotli/zstd-19` + Ablations A/B/C), and §6.1/§6.3 honest negative results backed by `EXP-001` (`8626380`) & `EXP-002` (`3db3246`). | `evidence/runs/EXP-002_phase1_fixed_solvers.json`, `evidence/visuals/fig1–fig3` |
