@@ -1,0 +1,1204 @@
+{
+  "experiment_id": "EXP-001",
+  "timestamp_utc": "2026-12-09T13:49:20.640955+00:00",
+  "git_sha": "fe2efbb",
+  "kol_cli_binary_bytes": 210432,
+  "corpus_size": 12,
+  "all_sha256_verified": true,
+  "datasets": [
+    {
+      "filename": "t1_fibonacci_mod32.bin",
+      "tier": "Tier1_KnownMath",
+      "description": "First 25,000 Fibonacci numbers mod 2^32 (little-endian u32)",
+      "raw_bytes": 100000,
+      "sha256": "d21e77b5a135ed04db053f0925a356d5bb8bcb7e50360804d646917d21c9758d",
+      "baselines": {
+        "gzip-9": {
+          "name": "gzip-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 99999,
+          "ratio": 1.0,
+          "compress_ms": 4.41,
+          "decompress_ms": 0.4024,
+          "decompress_mb_s": 237.01,
+          "sha256_verified": true
+        },
+        "bzip2-9": {
+          "name": "bzip2-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 100817,
+          "ratio": 0.9919,
+          "compress_ms": 11.53,
+          "decompress_ms": 4.8915,
+          "decompress_mb_s": 19.5,
+          "sha256_verified": true
+        },
+        "xz-9": {
+          "name": "xz-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 100064,
+          "ratio": 0.9994,
+          "compress_ms": 49.607,
+          "decompress_ms": 0.1,
+          "decompress_mb_s": 953.77,
+          "sha256_verified": true
+        },
+        "brotli-11": {
+          "name": "brotli-11",
+          "raw_bytes": 100000,
+          "compressed_bytes": 100005,
+          "ratio": 1.0,
+          "compress_ms": 71.545,
+          "decompress_ms": 0.017,
+          "decompress_mb_s": 5609.85,
+          "sha256_verified": true
+        },
+        "zstd-19": {
+          "name": "zstd-19",
+          "raw_bytes": 100000,
+          "compressed_bytes": 100012,
+          "ratio": 0.9999,
+          "compress_ms": 9.409,
+          "decompress_ms": 0.0033,
+          "decompress_mb_s": 28638.87,
+          "sha256_verified": true
+        }
+      },
+      "kol_classical": {
+        "archive_bytes": 132,
+        "header_bytes": 52,
+        "prog_bytes": 73,
+        "residual_bytes": 0,
+        "mode": "PROGRAM_RESIDUAL",
+        "lift_mode": "none",
+        "num_channels": 1,
+        "codecs": "EXACT_ZERO",
+        "ratio": 757.5758,
+        "gain_vs_zstd19": 757.6667,
+        "compress_ms": 69.516,
+        "decompress_ms": 1.7366,
+        "decompress_mb_s": 54.92,
+        "early_exited": false,
+        "sha256_verified": true,
+        "chosen_solvers": [
+          {
+            "ch": 0,
+            "solver": "rec2_u32",
+            "desc": "Rec2: x[n]=1*x[n-1]+1*x[n-2]+0 (mod 2^32)",
+            "prog_bytes": 73,
+            "residual_bytes": 0,
+            "codec": "EXACT_ZERO"
+          }
+        ]
+      }
+    },
+    {
+      "filename": "t1_pi_ascii_50k.txt",
+      "tier": "Tier1_KnownMath",
+      "description": "First 50,000 ASCII digits of pi (Phase 1 Classical control; Phase 2 target)",
+      "raw_bytes": 50000,
+      "sha256": "5c45a0a0d475ca9dcaceb9ab8a22e5a452a4d44dd64a47b230e476ba92aceffb",
+      "baselines": {
+        "gzip-9": {
+          "name": "gzip-9",
+          "raw_bytes": 50000,
+          "compressed_bytes": 24666,
+          "ratio": 2.0271,
+          "compress_ms": 3.434,
+          "decompress_ms": 0.2106,
+          "decompress_mb_s": 226.4,
+          "sha256_verified": true
+        },
+        "bzip2-9": {
+          "name": "bzip2-9",
+          "raw_bytes": 50000,
+          "compressed_bytes": 21637,
+          "ratio": 2.3109,
+          "compress_ms": 3.788,
+          "decompress_ms": 1.6284,
+          "decompress_mb_s": 29.28,
+          "sha256_verified": true
+        },
+        "xz-9": {
+          "name": "xz-9",
+          "raw_bytes": 50000,
+          "compressed_bytes": 21956,
+          "ratio": 2.2773,
+          "compress_ms": 30.501,
+          "decompress_ms": 1.7724,
+          "decompress_mb_s": 26.9,
+          "sha256_verified": true
+        },
+        "brotli-11": {
+          "name": "brotli-11",
+          "raw_bytes": 50000,
+          "compressed_bytes": 21246,
+          "ratio": 2.3534,
+          "compress_ms": 39.031,
+          "decompress_ms": 0.3124,
+          "decompress_mb_s": 152.63,
+          "sha256_verified": true
+        },
+        "zstd-19": {
+          "name": "zstd-19",
+          "raw_bytes": 50000,
+          "compressed_bytes": 21963,
+          "ratio": 2.2766,
+          "compress_ms": 11.204,
+          "decompress_ms": 0.038,
+          "decompress_mb_s": 1253.52,
+          "sha256_verified": true
+        }
+      },
+      "kol_classical": {
+        "archive_bytes": 20868,
+        "header_bytes": 52,
+        "prog_bytes": 1,
+        "residual_bytes": 20806,
+        "mode": "PROGRAM_RESIDUAL",
+        "lift_mode": "none",
+        "num_channels": 1,
+        "codecs": "MOD_ZIGZAG_RANS",
+        "ratio": 2.396,
+        "gain_vs_zstd19": 1.0525,
+        "compress_ms": 31.232,
+        "decompress_ms": 0.8503,
+        "decompress_mb_s": 56.08,
+        "early_exited": false,
+        "sha256_verified": true,
+        "chosen_solvers": [
+          {
+            "ch": 0,
+            "solver": "byte_rans_or_raw_fallback",
+            "desc": "ASCII/unaligned -> rANS or RAW"
+          }
+        ]
+      }
+    },
+    {
+      "filename": "t2_unseen_poly_sparse_spikes.bin",
+      "tier": "Tier2_UnseenNoisy",
+      "description": "Unseen scaled quadratic + 1.5% large random spikes (tests RANSAC/L1 vs L2)",
+      "raw_bytes": 100000,
+      "sha256": "fe7de0ca9cc6f063d16016ce5d16beb01b62ff380e307a6af3af509d4e9d9ccb",
+      "baselines": {
+        "gzip-9": {
+          "name": "gzip-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 43692,
+          "ratio": 2.2887,
+          "compress_ms": 5.223,
+          "decompress_ms": 0.4305,
+          "decompress_mb_s": 221.53,
+          "sha256_verified": true
+        },
+        "bzip2-9": {
+          "name": "bzip2-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 63055,
+          "ratio": 1.5859,
+          "compress_ms": 9.405,
+          "decompress_ms": 3.7873,
+          "decompress_mb_s": 25.18,
+          "sha256_verified": true
+        },
+        "xz-9": {
+          "name": "xz-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 30652,
+          "ratio": 3.2624,
+          "compress_ms": 40.136,
+          "decompress_ms": 2.266,
+          "decompress_mb_s": 42.09,
+          "sha256_verified": true
+        },
+        "brotli-11": {
+          "name": "brotli-11",
+          "raw_bytes": 100000,
+          "compressed_bytes": 52694,
+          "ratio": 1.8977,
+          "compress_ms": 731.106,
+          "decompress_ms": 0.723,
+          "decompress_mb_s": 131.9,
+          "sha256_verified": true
+        },
+        "zstd-19": {
+          "name": "zstd-19",
+          "raw_bytes": 100000,
+          "compressed_bytes": 39773,
+          "ratio": 2.5143,
+          "compress_ms": 19.358,
+          "decompress_ms": 0.3831,
+          "decompress_mb_s": 248.92,
+          "sha256_verified": true
+        }
+      },
+      "kol_classical": {
+        "archive_bytes": 66583,
+        "header_bytes": 52,
+        "prog_bytes": 47,
+        "residual_bytes": 66475,
+        "mode": "PROGRAM_RESIDUAL",
+        "lift_mode": "none",
+        "num_channels": 1,
+        "codecs": "MOD_ZIGZAG_RANS",
+        "ratio": 1.5019,
+        "gain_vs_zstd19": 0.5973,
+        "compress_ms": 963.067,
+        "decompress_ms": 2.385,
+        "decompress_mb_s": 39.99,
+        "early_exited": false,
+        "sha256_verified": true,
+        "chosen_solvers": [
+          {
+            "ch": 0,
+            "solver": "poly_linear_ransac",
+            "desc": "y[i] = 50*i + -234054",
+            "prog_bytes": 47,
+            "residual_bytes": 66475,
+            "codec": "MOD_ZIGZAG_RANS"
+          }
+        ]
+      }
+    },
+    {
+      "filename": "t2_unseen_dual_harmonic_noisy.bin",
+      "tier": "Tier2_UnseenNoisy",
+      "description": "Unseen 2-harmonic wave + drift + dense Laplace(scale=2.2) noise (tests Residual Boosting)",
+      "raw_bytes": 100000,
+      "sha256": "1ae5b75ddc83878e2658e1189320f9d28ae547ca471905894ac4b1d2191f72e0",
+      "baselines": {
+        "gzip-9": {
+          "name": "gzip-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 43995,
+          "ratio": 2.273,
+          "compress_ms": 16.331,
+          "decompress_ms": 0.4201,
+          "decompress_mb_s": 226.98,
+          "sha256_verified": true
+        },
+        "bzip2-9": {
+          "name": "bzip2-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 30369,
+          "ratio": 3.2928,
+          "compress_ms": 6.532,
+          "decompress_ms": 2.6819,
+          "decompress_mb_s": 35.56,
+          "sha256_verified": true
+        },
+        "xz-9": {
+          "name": "xz-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 28508,
+          "ratio": 3.5078,
+          "compress_ms": 44.958,
+          "decompress_ms": 2.1587,
+          "decompress_mb_s": 44.18,
+          "sha256_verified": true
+        },
+        "brotli-11": {
+          "name": "brotli-11",
+          "raw_bytes": 100000,
+          "compressed_bytes": 30678,
+          "ratio": 3.2597,
+          "compress_ms": 156.6,
+          "decompress_ms": 0.3919,
+          "decompress_mb_s": 243.37,
+          "sha256_verified": true
+        },
+        "zstd-19": {
+          "name": "zstd-19",
+          "raw_bytes": 100000,
+          "compressed_bytes": 31279,
+          "ratio": 3.197,
+          "compress_ms": 24.887,
+          "decompress_ms": 0.3787,
+          "decompress_mb_s": 251.81,
+          "sha256_verified": true
+        }
+      },
+      "kol_classical": {
+        "archive_bytes": 38983,
+        "header_bytes": 52,
+        "prog_bytes": 120,
+        "residual_bytes": 38802,
+        "mode": "PROGRAM_RESIDUAL",
+        "lift_mode": "none",
+        "num_channels": 1,
+        "codecs": "MOD_ZIGZAG_RANS",
+        "ratio": 2.5652,
+        "gain_vs_zstd19": 0.8024,
+        "compress_ms": 293.783,
+        "decompress_ms": 7.0104,
+        "decompress_mb_s": 13.6,
+        "early_exited": false,
+        "sha256_verified": true,
+        "chosen_solvers": [
+          {
+            "ch": 0,
+            "solver": "harmonic_L1",
+            "desc": "1-harmonic CORDIC (w1=0.02230, A1=1851.9, off=4994)",
+            "prog_bytes": 120,
+            "residual_bytes": 38802,
+            "codec": "MOD_ZIGZAG_RANS"
+          }
+        ]
+      }
+    },
+    {
+      "filename": "t2_unseen_custom_lcg.bin",
+      "tier": "Tier2_UnseenNoisy",
+      "description": "Unseen full-period LCG mod 2^32 (H0 ~ 7.99 bits/byte; incompressible to dictionary codecs)",
+      "raw_bytes": 100000,
+      "sha256": "c5fb7355eb81e60cf3b5741c35e42b468f585c5130e259e4e9e9545f06bc84ad",
+      "baselines": {
+        "gzip-9": {
+          "name": "gzip-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 100053,
+          "ratio": 0.9995,
+          "compress_ms": 3.092,
+          "decompress_ms": 0.0764,
+          "decompress_mb_s": 1248.26,
+          "sha256_verified": true
+        },
+        "bzip2-9": {
+          "name": "bzip2-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 100827,
+          "ratio": 0.9918,
+          "compress_ms": 10.303,
+          "decompress_ms": 4.4534,
+          "decompress_mb_s": 21.41,
+          "sha256_verified": true
+        },
+        "xz-9": {
+          "name": "xz-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 100064,
+          "ratio": 0.9994,
+          "compress_ms": 40.584,
+          "decompress_ms": 0.0916,
+          "decompress_mb_s": 1040.9,
+          "sha256_verified": true
+        },
+        "brotli-11": {
+          "name": "brotli-11",
+          "raw_bytes": 100000,
+          "compressed_bytes": 100005,
+          "ratio": 1.0,
+          "compress_ms": 30.873,
+          "decompress_ms": 0.0174,
+          "decompress_mb_s": 5465.18,
+          "sha256_verified": true
+        },
+        "zstd-19": {
+          "name": "zstd-19",
+          "raw_bytes": 100000,
+          "compressed_bytes": 100012,
+          "ratio": 0.9999,
+          "compress_ms": 7.846,
+          "decompress_ms": 0.0031,
+          "decompress_mb_s": 31268.01,
+          "sha256_verified": true
+        }
+      },
+      "kol_classical": {
+        "archive_bytes": 125,
+        "header_bytes": 52,
+        "prog_bytes": 66,
+        "residual_bytes": 0,
+        "mode": "PROGRAM_RESIDUAL",
+        "lift_mode": "none",
+        "num_channels": 1,
+        "codecs": "EXACT_ZERO",
+        "ratio": 800.0,
+        "gain_vs_zstd19": 800.096,
+        "compress_ms": 63.251,
+        "decompress_ms": 1.4767,
+        "decompress_mb_s": 64.58,
+        "early_exited": false,
+        "sha256_verified": true,
+        "chosen_solvers": [
+          {
+            "ch": 0,
+            "solver": "lcg_u32",
+            "desc": "LCG: x0=193699064, a=1151401, c=298419 (mod 2^32)",
+            "prog_bytes": 66,
+            "residual_bytes": 0,
+            "codec": "EXACT_ZERO"
+          }
+        ]
+      }
+    },
+    {
+      "filename": "t2_unseen_4ch_causal_telemetry.bin",
+      "tier": "Tier2_UnseenNoisy",
+      "description": "Unseen 4-ch IoT frame (ts, V, I, P=V*I/1000+25+1% spikes) testing Cross-Channel Causal Laws",
+      "raw_bytes": 200000,
+      "sha256": "48837d49f4f3859ea8e5fb7d73422281e806f3ddb010452367bb826064fa1c1a",
+      "baselines": {
+        "gzip-9": {
+          "name": "gzip-9",
+          "raw_bytes": 200000,
+          "compressed_bytes": 100313,
+          "ratio": 1.9938,
+          "compress_ms": 32.113,
+          "decompress_ms": 0.987,
+          "decompress_mb_s": 193.24,
+          "sha256_verified": true
+        },
+        "bzip2-9": {
+          "name": "bzip2-9",
+          "raw_bytes": 200000,
+          "compressed_bytes": 86011,
+          "ratio": 2.3253,
+          "compress_ms": 13.432,
+          "decompress_ms": 6.2128,
+          "decompress_mb_s": 30.7,
+          "sha256_verified": true
+        },
+        "xz-9": {
+          "name": "xz-9",
+          "raw_bytes": 200000,
+          "compressed_bytes": 47704,
+          "ratio": 4.1925,
+          "compress_ms": 66.295,
+          "decompress_ms": 3.7079,
+          "decompress_mb_s": 51.44,
+          "sha256_verified": true
+        },
+        "brotli-11": {
+          "name": "brotli-11",
+          "raw_bytes": 200000,
+          "compressed_bytes": 57511,
+          "ratio": 3.4776,
+          "compress_ms": 437.222,
+          "decompress_ms": 0.9877,
+          "decompress_mb_s": 193.11,
+          "sha256_verified": true
+        },
+        "zstd-19": {
+          "name": "zstd-19",
+          "raw_bytes": 200000,
+          "compressed_bytes": 60010,
+          "ratio": 3.3328,
+          "compress_ms": 61.502,
+          "decompress_ms": 0.8119,
+          "decompress_mb_s": 234.93,
+          "sha256_verified": true
+        }
+      },
+      "kol_classical": {
+        "archive_bytes": 11531,
+        "header_bytes": 52,
+        "prog_bytes": 352,
+        "residual_bytes": 11095,
+        "mode": "PROGRAM_RESIDUAL",
+        "lift_mode": "stride",
+        "num_channels": 4,
+        "codecs": "MOD_ZIGZAG_RANS+MOD_ZIGZAG_RANS+MOD_ZIGZAG_RANS+MOD_ZIGZAG_RANS",
+        "ratio": 17.3445,
+        "gain_vs_zstd19": 5.2042,
+        "compress_ms": 1685.196,
+        "decompress_ms": 10.1933,
+        "decompress_mb_s": 18.71,
+        "early_exited": false,
+        "sha256_verified": true,
+        "chosen_solvers": [
+          {
+            "ch": 0,
+            "solver": "poly_linear_ransac",
+            "desc": "y[i] = 50*i + 1730000000",
+            "prog_bytes": 49,
+            "residual_bytes": 1953,
+            "codec": "MOD_ZIGZAG_RANS"
+          },
+          {
+            "ch": 1,
+            "solver": "harmonic_L1",
+            "desc": "1-harmonic CORDIC (w1=0.01930, A1=419.9, off=3300)",
+            "prog_bytes": 106,
+            "residual_bytes": 3963,
+            "codec": "MOD_ZIGZAG_RANS"
+          },
+          {
+            "ch": 2,
+            "solver": "harmonic_L1",
+            "desc": "1-harmonic CORDIC (w1=0.00770, A1=309.9, off=1200)",
+            "prog_bytes": 106,
+            "residual_bytes": 3971,
+            "codec": "MOD_ZIGZAG_RANS"
+          },
+          {
+            "ch": 3,
+            "solver": "causal_bi_ch1_ch2_s10000",
+            "desc": "ch_out = (10*ch[1]*ch[2] + 1*ch[1] + 3*ch[2] + 242314) / 10000",
+            "prog_bytes": 91,
+            "residual_bytes": 1208,
+            "codec": "MOD_ZIGZAG_RANS"
+          }
+        ]
+      }
+    },
+    {
+      "filename": "t3_iot_weather_station_5ch.bin",
+      "tier": "Tier3_RealWorldIoT",
+      "description": "7-day 5-ch IoT weather station binary frames (diurnal harmonics + physically coupled dew/heat channels)",
+      "raw_bytes": 200000,
+      "sha256": "dd8b1d1ab2f7ebf6ede1b86e293906f86703b100509993e329c640404e580ea1",
+      "baselines": {
+        "gzip-9": {
+          "name": "gzip-9",
+          "raw_bytes": 200000,
+          "compressed_bytes": 96960,
+          "ratio": 2.0627,
+          "compress_ms": 26.049,
+          "decompress_ms": 0.9621,
+          "decompress_mb_s": 198.24,
+          "sha256_verified": true
+        },
+        "bzip2-9": {
+          "name": "bzip2-9",
+          "raw_bytes": 200000,
+          "compressed_bytes": 77316,
+          "ratio": 2.5868,
+          "compress_ms": 13.336,
+          "decompress_ms": 5.7912,
+          "decompress_mb_s": 32.94,
+          "sha256_verified": true
+        },
+        "xz-9": {
+          "name": "xz-9",
+          "raw_bytes": 200000,
+          "compressed_bytes": 47016,
+          "ratio": 4.2539,
+          "compress_ms": 69.515,
+          "decompress_ms": 3.72,
+          "decompress_mb_s": 51.27,
+          "sha256_verified": true
+        },
+        "brotli-11": {
+          "name": "brotli-11",
+          "raw_bytes": 200000,
+          "compressed_bytes": 57075,
+          "ratio": 3.5042,
+          "compress_ms": 404.443,
+          "decompress_ms": 0.9191,
+          "decompress_mb_s": 207.52,
+          "sha256_verified": true
+        },
+        "zstd-19": {
+          "name": "zstd-19",
+          "raw_bytes": 200000,
+          "compressed_bytes": 62203,
+          "ratio": 3.2153,
+          "compress_ms": 45.22,
+          "decompress_ms": 0.6518,
+          "decompress_mb_s": 292.64,
+          "sha256_verified": true
+        }
+      },
+      "kol_classical": {
+        "archive_bytes": 17326,
+        "header_bytes": 52,
+        "prog_bytes": 515,
+        "residual_bytes": 16719,
+        "mode": "PROGRAM_RESIDUAL",
+        "lift_mode": "stride",
+        "num_channels": 5,
+        "codecs": "EXACT_ZERO+MOD_ZIGZAG_RANS+MOD_ZIGZAG_RANS+MOD_ZIGZAG_RANS+MOD_ZIGZAG_RANS",
+        "ratio": 11.5433,
+        "gain_vs_zstd19": 3.5902,
+        "compress_ms": 2459.42,
+        "decompress_ms": 12.1146,
+        "decompress_mb_s": 15.74,
+        "early_exited": false,
+        "sha256_verified": true,
+        "chosen_solvers": [
+          {
+            "ch": 0,
+            "solver": "lcg_u32",
+            "desc": "LCG: x0=1733000000, a=1, c=60 (mod 2^32)",
+            "prog_bytes": 61,
+            "residual_bytes": 0,
+            "codec": "EXACT_ZERO"
+          },
+          {
+            "ch": 1,
+            "solver": "harmonic_boost_L2",
+            "desc": "2-layer boosted CORDIC harmonics",
+            "prog_bytes": 184,
+            "residual_bytes": 4646,
+            "codec": "MOD_ZIGZAG_RANS"
+          },
+          {
+            "ch": 2,
+            "solver": "harmonic_L1",
+            "desc": "1-harmonic CORDIC (w1=0.00436, A1=1400.1, off=6000)",
+            "prog_bytes": 107,
+            "residual_bytes": 5945,
+            "codec": "MOD_ZIGZAG_RANS"
+          },
+          {
+            "ch": 3,
+            "solver": "causal_bi_ch1_ch2_s100",
+            "desc": "ch_out = (0*ch[1]*ch[2] + 95*ch[1] + 20*ch[2] + -199809) / 100",
+            "prog_bytes": 79,
+            "residual_bytes": 3042,
+            "codec": "MOD_ZIGZAG_RANS"
+          },
+          {
+            "ch": 4,
+            "solver": "causal_bi_ch1_ch2_s10000",
+            "desc": "ch_out = (1*ch[1]*ch[2] + 9998*ch[1] + 0*ch[2] + -7231) / 10000",
+            "prog_bytes": 84,
+            "residual_bytes": 3086,
+            "codec": "MOD_ZIGZAG_RANS"
+          }
+        ]
+      }
+    },
+    {
+      "filename": "t3_sensor_3harmonic_vibration.bin",
+      "tier": "Tier3_RealWorldIoT",
+      "description": "3-harmonic industrial vibration/physiological waveform + Gaussian(sd=4.5) sensor noise",
+      "raw_bytes": 100000,
+      "sha256": "387144d058bc7bd54e422e91ee230128655e8113f342474c151793f4f20dfdc7",
+      "baselines": {
+        "gzip-9": {
+          "name": "gzip-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 37730,
+          "ratio": 2.6504,
+          "compress_ms": 22.595,
+          "decompress_ms": 0.3678,
+          "decompress_mb_s": 259.28,
+          "sha256_verified": true
+        },
+        "bzip2-9": {
+          "name": "bzip2-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 20815,
+          "ratio": 4.8042,
+          "compress_ms": 6.931,
+          "decompress_ms": 2.5647,
+          "decompress_mb_s": 37.18,
+          "sha256_verified": true
+        },
+        "xz-9": {
+          "name": "xz-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 18396,
+          "ratio": 5.436,
+          "compress_ms": 60.349,
+          "decompress_ms": 2.0476,
+          "decompress_mb_s": 46.58,
+          "sha256_verified": true
+        },
+        "brotli-11": {
+          "name": "brotli-11",
+          "raw_bytes": 100000,
+          "compressed_bytes": 25421,
+          "ratio": 3.9338,
+          "compress_ms": 170.665,
+          "decompress_ms": 0.4245,
+          "decompress_mb_s": 224.66,
+          "sha256_verified": true
+        },
+        "zstd-19": {
+          "name": "zstd-19",
+          "raw_bytes": 100000,
+          "compressed_bytes": 25694,
+          "ratio": 3.892,
+          "compress_ms": 42.131,
+          "decompress_ms": 0.3492,
+          "decompress_mb_s": 273.12,
+          "sha256_verified": true
+        }
+      },
+      "kol_classical": {
+        "archive_bytes": 13621,
+        "header_bytes": 52,
+        "prog_bytes": 242,
+        "residual_bytes": 13318,
+        "mode": "PROGRAM_RESIDUAL",
+        "lift_mode": "none",
+        "num_channels": 1,
+        "codecs": "MOD_ZIGZAG_RANS",
+        "ratio": 7.3416,
+        "gain_vs_zstd19": 1.8864,
+        "compress_ms": 615.076,
+        "decompress_ms": 18.3152,
+        "decompress_mb_s": 5.21,
+        "early_exited": false,
+        "sha256_verified": true,
+        "chosen_solvers": [
+          {
+            "ch": 0,
+            "solver": "harmonic_boost_L3",
+            "desc": "3-layer boosted CORDIC harmonics",
+            "prog_bytes": 242,
+            "residual_bytes": 13318,
+            "codec": "MOD_ZIGZAG_RANS"
+          }
+        ]
+      }
+    },
+    {
+      "filename": "t3_iot_telemetry_ascii.csv",
+      "tier": "Tier3_RealWorldIoT",
+      "description": "ASCII CSV IoT telemetry (tests honest Phase 1 ASCII-lifting gap vs zstd-19)",
+      "raw_bytes": 98559,
+      "sha256": "f49f1feb5a459fde89057bb31f95875b8fc8420c6a400631468a3cdb40111027",
+      "baselines": {
+        "gzip-9": {
+          "name": "gzip-9",
+          "raw_bytes": 98559,
+          "compressed_bytes": 35018,
+          "ratio": 2.8145,
+          "compress_ms": 15.466,
+          "decompress_ms": 0.4684,
+          "decompress_mb_s": 200.69,
+          "sha256_verified": true
+        },
+        "bzip2-9": {
+          "name": "bzip2-9",
+          "raw_bytes": 98559,
+          "compressed_bytes": 31227,
+          "ratio": 3.1562,
+          "compress_ms": 7.018,
+          "decompress_ms": 3.0297,
+          "decompress_mb_s": 31.02,
+          "sha256_verified": true
+        },
+        "xz-9": {
+          "name": "xz-9",
+          "raw_bytes": 98559,
+          "compressed_bytes": 17260,
+          "ratio": 5.7103,
+          "compress_ms": 47.178,
+          "decompress_ms": 1.4879,
+          "decompress_mb_s": 63.17,
+          "sha256_verified": true
+        },
+        "brotli-11": {
+          "name": "brotli-11",
+          "raw_bytes": 98559,
+          "compressed_bytes": 17738,
+          "ratio": 5.5564,
+          "compress_ms": 152.184,
+          "decompress_ms": 0.3507,
+          "decompress_mb_s": 268.02,
+          "sha256_verified": true
+        },
+        "zstd-19": {
+          "name": "zstd-19",
+          "raw_bytes": 98559,
+          "compressed_bytes": 19383,
+          "ratio": 5.0848,
+          "compress_ms": 35.892,
+          "decompress_ms": 0.2801,
+          "decompress_mb_s": 335.54,
+          "sha256_verified": true
+        }
+      },
+      "kol_classical": {
+        "archive_bytes": 42993,
+        "header_bytes": 52,
+        "prog_bytes": 1,
+        "residual_bytes": 42931,
+        "mode": "PROGRAM_RESIDUAL",
+        "lift_mode": "none",
+        "num_channels": 1,
+        "codecs": "MOD_ZIGZAG_RANS",
+        "ratio": 2.2924,
+        "gain_vs_zstd19": 0.4508,
+        "compress_ms": 46.877,
+        "decompress_ms": 1.9656,
+        "decompress_mb_s": 47.82,
+        "early_exited": false,
+        "sha256_verified": true,
+        "chosen_solvers": [
+          {
+            "ch": 0,
+            "solver": "byte_rans_or_raw_fallback",
+            "desc": "ASCII/unaligned -> rANS or RAW"
+          }
+        ]
+      }
+    },
+    {
+      "filename": "t4_natural_english_prose.txt",
+      "tier": "Tier4_NegativeControl",
+      "description": "Real English CS research prose (~100 KB; dictionary codecs expected to dominate)",
+      "raw_bytes": 100000,
+      "sha256": "92a1d855725cc75ea0669fb814fe9671b733a02dc14f5b9b50658e85c952ddf0",
+      "baselines": {
+        "gzip-9": {
+          "name": "gzip-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 39759,
+          "ratio": 2.5152,
+          "compress_ms": 5.052,
+          "decompress_ms": 0.4783,
+          "decompress_mb_s": 199.38,
+          "sha256_verified": true
+        },
+        "bzip2-9": {
+          "name": "bzip2-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 33813,
+          "ratio": 2.9574,
+          "compress_ms": 7.643,
+          "decompress_ms": 3.4253,
+          "decompress_mb_s": 27.84,
+          "sha256_verified": true
+        },
+        "xz-9": {
+          "name": "xz-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 35064,
+          "ratio": 2.8519,
+          "compress_ms": 45.164,
+          "decompress_ms": 1.869,
+          "decompress_mb_s": 51.03,
+          "sha256_verified": true
+        },
+        "brotli-11": {
+          "name": "brotli-11",
+          "raw_bytes": 100000,
+          "compressed_bytes": 32874,
+          "ratio": 3.0419,
+          "compress_ms": 155.625,
+          "decompress_ms": 0.4807,
+          "decompress_mb_s": 198.38,
+          "sha256_verified": true
+        },
+        "zstd-19": {
+          "name": "zstd-19",
+          "raw_bytes": 100000,
+          "compressed_bytes": 36036,
+          "ratio": 2.775,
+          "compress_ms": 29.011,
+          "decompress_ms": 0.178,
+          "decompress_mb_s": 535.88,
+          "sha256_verified": true
+        }
+      },
+      "kol_classical": {
+        "archive_bytes": 67101,
+        "header_bytes": 52,
+        "prog_bytes": 1,
+        "residual_bytes": 67039,
+        "mode": "PROGRAM_RESIDUAL",
+        "lift_mode": "none",
+        "num_channels": 1,
+        "codecs": "MOD_ZIGZAG_RANS",
+        "ratio": 1.4903,
+        "gain_vs_zstd19": 0.537,
+        "compress_ms": 40.913,
+        "decompress_ms": 1.8954,
+        "decompress_mb_s": 50.32,
+        "early_exited": false,
+        "sha256_verified": true,
+        "chosen_solvers": [
+          {
+            "ch": 0,
+            "solver": "byte_rans_or_raw_fallback",
+            "desc": "ASCII/unaligned -> rANS or RAW"
+          }
+        ]
+      }
+    },
+    {
+      "filename": "t4_crypto_random_noise.bin",
+      "tier": "Tier4_NegativeControl",
+      "description": "100 KB SHA-256-CTR cryptographic noise (incompressible; must trigger Early-Exit Gate)",
+      "raw_bytes": 100000,
+      "sha256": "b50ac47f5cc7761e43aa889663b4430b978bb1acb02ccc3f45e62e3712c6cc44",
+      "baselines": {
+        "gzip-9": {
+          "name": "gzip-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 100053,
+          "ratio": 0.9995,
+          "compress_ms": 2.969,
+          "decompress_ms": 0.0943,
+          "decompress_mb_s": 1011.53,
+          "sha256_verified": true
+        },
+        "bzip2-9": {
+          "name": "bzip2-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 100830,
+          "ratio": 0.9918,
+          "compress_ms": 9.982,
+          "decompress_ms": 4.4315,
+          "decompress_mb_s": 21.52,
+          "sha256_verified": true
+        },
+        "xz-9": {
+          "name": "xz-9",
+          "raw_bytes": 100000,
+          "compressed_bytes": 100064,
+          "ratio": 0.9994,
+          "compress_ms": 34.18,
+          "decompress_ms": 0.1299,
+          "decompress_mb_s": 734.39,
+          "sha256_verified": true
+        },
+        "brotli-11": {
+          "name": "brotli-11",
+          "raw_bytes": 100000,
+          "compressed_bytes": 100005,
+          "ratio": 1.0,
+          "compress_ms": 29.236,
+          "decompress_ms": 0.0126,
+          "decompress_mb_s": 7580.88,
+          "sha256_verified": true
+        },
+        "zstd-19": {
+          "name": "zstd-19",
+          "raw_bytes": 100000,
+          "compressed_bytes": 100012,
+          "ratio": 0.9999,
+          "compress_ms": 7.698,
+          "decompress_ms": 0.0032,
+          "decompress_mb_s": 30275.37,
+          "sha256_verified": true
+        }
+      },
+      "kol_classical": {
+        "archive_bytes": 100052,
+        "header_bytes": 52,
+        "prog_bytes": 0,
+        "residual_bytes": 100000,
+        "mode": "RAW_FALLBACK",
+        "lift_mode": "none",
+        "num_channels": 1,
+        "codecs": "RAW_PASSTHROUGH",
+        "ratio": 0.9995,
+        "gain_vs_zstd19": 0.9996,
+        "compress_ms": 25.661,
+        "decompress_ms": 0.757,
+        "decompress_mb_s": 125.98,
+        "early_exited": true,
+        "sha256_verified": true,
+        "chosen_solvers": [
+          {
+            "ch": 0,
+            "solver": "early_exit_fallback",
+            "desc": "high_entropy_flat_spectrum(H0=7.9982,snr=3.6)"
+          }
+        ]
+      }
+    },
+    {
+      "filename": "t4_already_compressed_zst.bin",
+      "tier": "Tier4_NegativeControl",
+      "description": "Pre-compressed zstd-19 binary blob (incompressible; must trigger Early-Exit Gate)",
+      "raw_bytes": 36075,
+      "sha256": "35f83ce301affa3ea232d5ea38584c4e9d2ecd51f68fcc728f168d9c64d87089",
+      "baselines": {
+        "gzip-9": {
+          "name": "gzip-9",
+          "raw_bytes": 36075,
+          "compressed_bytes": 36108,
+          "ratio": 0.9991,
+          "compress_ms": 0.673,
+          "decompress_ms": 0.0287,
+          "decompress_mb_s": 1200.83,
+          "sha256_verified": true
+        },
+        "bzip2-9": {
+          "name": "bzip2-9",
+          "raw_bytes": 36075,
+          "compressed_bytes": 36587,
+          "ratio": 0.986,
+          "compress_ms": 4.08,
+          "decompress_ms": 1.4632,
+          "decompress_mb_s": 23.51,
+          "sha256_verified": true
+        },
+        "xz-9": {
+          "name": "xz-9",
+          "raw_bytes": 36075,
+          "compressed_bytes": 36136,
+          "ratio": 0.9983,
+          "compress_ms": 19.943,
+          "decompress_ms": 0.0854,
+          "decompress_mb_s": 402.95,
+          "sha256_verified": true
+        },
+        "brotli-11": {
+          "name": "brotli-11",
+          "raw_bytes": 36075,
+          "compressed_bytes": 36079,
+          "ratio": 0.9999,
+          "compress_ms": 19.783,
+          "decompress_ms": 0.0056,
+          "decompress_mb_s": 6110.8,
+          "sha256_verified": true
+        },
+        "zstd-19": {
+          "name": "zstd-19",
+          "raw_bytes": 36075,
+          "compressed_bytes": 36085,
+          "ratio": 0.9997,
+          "compress_ms": 2.465,
+          "decompress_ms": 0.002,
+          "decompress_mb_s": 17116.32,
+          "sha256_verified": true
+        }
+      },
+      "kol_classical": {
+        "archive_bytes": 36127,
+        "header_bytes": 52,
+        "prog_bytes": 0,
+        "residual_bytes": 36075,
+        "mode": "RAW_FALLBACK",
+        "lift_mode": "none",
+        "num_channels": 1,
+        "codecs": "RAW_PASSTHROUGH",
+        "ratio": 0.9986,
+        "gain_vs_zstd19": 0.9988,
+        "compress_ms": 16.627,
+        "decompress_ms": 0.2359,
+        "decompress_mb_s": 145.87,
+        "early_exited": true,
+        "sha256_verified": true,
+        "chosen_solvers": [
+          {
+            "ch": 0,
+            "solver": "early_exit_fallback",
+            "desc": "high_entropy_flat_spectrum(H0=7.9926,snr=3.6)"
+          }
+        ]
+      }
+    }
+  ],
+  "ablations": {
+    "ablation_A_ransac_l1_vs_l2": {
+      "dataset": "t2_unseen_poly_sparse_spikes.bin",
+      "raw_bytes": 100000,
+      "naive_l2_total_bytes": 72214,
+      "naive_l2_exact_match_pct": 0.0,
+      "ransac_l1_total_bytes": 66522,
+      "ransac_l1_exact_match_pct": 0.01,
+      "ransac_l1_solver": "poly_linear_ransac",
+      "size_reduction_factor": 1.09
+    },
+    "ablation_B_symbolic_residual_boosting": [
+      {
+        "dataset": "t2_unseen_dual_harmonic_noisy.bin",
+        "raw_bytes": 100000,
+        "layers": [
+          {
+            "solver": "harmonic_L1",
+            "prog_bytes": 120,
+            "residual_bytes": 38802,
+            "total_bytes": 38922
+          }
+        ],
+        "layer1_bytes": 38922,
+        "final_boosted_bytes": 38922,
+        "boosting_gain_factor": 1.0
+      },
+      {
+        "dataset": "t3_sensor_3harmonic_vibration.bin",
+        "raw_bytes": 100000,
+        "layers": [
+          {
+            "solver": "harmonic_L1",
+            "prog_bytes": 121,
+            "residual_bytes": 40958,
+            "total_bytes": 41079
+          },
+          {
+            "solver": "harmonic_boost_L2",
+            "prog_bytes": 176,
+            "residual_bytes": 38300,
+            "total_bytes": 38476
+          },
+          {
+            "solver": "harmonic_boost_L3",
+            "prog_bytes": 242,
+            "residual_bytes": 13318,
+            "total_bytes": 13560
+          }
+        ],
+        "layer1_bytes": 41079,
+        "final_boosted_bytes": 13560,
+        "boosting_gain_factor": 3.03
+      }
+    ],
+    "ablation_C_cross_channel_causal": [
+      {
+        "dataset": "t2_unseen_4ch_causal_telemetry.bin",
+        "raw_bytes": 200000,
+        "independent_channels_bytes": 23852,
+        "cross_channel_causal_bytes": 11531,
+        "causal_savings_pct": 51.66,
+        "channel_solvers": [
+          {
+            "ch": 0,
+            "indep": "poly_linear_ransac",
+            "causal": "poly_linear_ransac"
+          },
+          {
+            "ch": 1,
+            "indep": "harmonic_L1",
+            "causal": "harmonic_L1"
+          },
+          {
+            "ch": 2,
+            "indep": "harmonic_L1",
+            "causal": "harmonic_L1"
+          },
+          {
+            "ch": 3,
+            "indep": "harmonic_boost_L3",
+            "causal": "causal_bi_ch1_ch2_s10000"
+          }
+        ]
+      },
+      {
+        "dataset": "t3_iot_weather_station_5ch.bin",
+        "raw_bytes": 200000,
+        "independent_channels_bytes": 22558,
+        "cross_channel_causal_bytes": 17326,
+        "causal_savings_pct": 23.19,
+        "channel_solvers": [
+          {
+            "ch": 0,
+            "indep": "lcg_u32",
+            "causal": "lcg_u32"
+          },
+          {
+            "ch": 1,
+            "indep": "harmonic_boost_L2",
+            "causal": "harmonic_boost_L2"
+          },
+          {
+            "ch": 2,
+            "indep": "harmonic_L1",
+            "causal": "harmonic_L1"
+          },
+          {
+            "ch": 3,
+            "indep": "harmonic_boost_L2",
+            "causal": "causal_bi_ch1_ch2_s100"
+          },
+          {
+            "ch": 4,
+            "indep": "harmonic_boost_L3",
+            "causal": "causal_bi_ch1_ch2_s10000"
+          }
+        ]
+      }
+    ]
+  }
+}

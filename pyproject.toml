@@ -1,0 +1,17 @@
+[project]
+name = "kolmogorov-compressor"
+version = "0.1.0"
+description = "The Kolmogorov File Compressor — Python Microscope, Classical Solvers, LLM Detective & Benchmark Suite"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.0",
+    "scipy>=1.14",
+    "zstandard>=0.23",
+    "brotli>=1.1",
+    "matplotlib>=3.9",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+]
