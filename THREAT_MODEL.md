@@ -36,3 +36,5 @@
 | Date | Source | Malicious / Broken Input | Expected Defense | Result |
 | :--- | :--- | :--- | :--- | :--- |
 | 2026-12-09 | Phase 0 Unit Tests + `EXP-000` (`3b830e7`) | Infinite `JMP 0` loop, runaway `EMIT` output bomb, forged 100 GB header DoS, OOB scratchpad load, future-channel read, invalid opcode `0xFF`, 1-bit `SHA-256` corruption | Clean `Err(...)` trap, zero panics, zero OOM | **6/6 PASS** (`evidence/runs/EXP-000_phase0_vm.json`) |
+| 2026-12-09 | Phase 4 100k Randomized Fuzzer (`EXP-005`, `45cbb1e`) | 50,000 mutated/truncated/forged `.kol` archives + 50,000 random `KolVM` bytecode blobs (seed `0x20261209CAFEBABE`) | 0 panics, 0 hangs, 0 silent checksum bypasses | **100,000/100,000 PASS in 73.5 ms (1.36M/s)** (`evidence/runs/EXP-005_security_fuzz.json`) |
+| 2026-12-09 | Phase 4 Live WebAssembly Browser & Node Sandbox (`45cbb1e`) | Crafted `attack_infinite_loop.kol` & `attack_100gb_header_bomb.kol` executed inside 52.04 KB `kol_wasm.wasm` | Immediate deterministic trap inside browser/Node Wasm | **2/2 TRAPPED** (`Vm(OutOfFuel)` in 1.07–1.40 ms; `OutputLimitExceeded` in 0.09 ms — `wasm_parity_report.json`, `fig5`) |

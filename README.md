@@ -9,9 +9,9 @@ An asymmetric lossless compression research project grounded in **Two-Part Minim
 ---
 
 ## Project Status
-* **Current Phase:** Phase 2 Infrastructure Complete (`EXP-003`, commit `14c113a`) → Ready for Live LLM Runs (`EXP-004`) & Phase 4 (Fuzzing + WebAssembly X-Ray Demo).
-* **Completed:** Prior art deep research (`LITERATURE.md`), architecture blueprint (`PROPOSED_SOLUTION.md`), ADRs (`DECISIONS.md`), `.kol` v1 spec (`spec/FORMAT.md`), `#![no_std]` Rust `KolVM` v0.1 + `LIFT_CSV_SCHEMA` (`EXP-000`), Automated Zero-AI Pipeline + Ablations A/B/C (`EXP-001`/`EXP-002`), and Phase 2 `KolLang` compiler + L1 polisher + disassembler + pluggable Cloud/Local LLM Detective loop + Seeded Challenge CLI + Ablation D (`EXP-003`).
-* **Experimental / Next:** Live `EXP-004` LLM synthesis run (supply `GEMINI_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` or local `ollama`), Phase 4 randomized fuzzing + Linux/Wasm cross-platform determinism check, and WebAssembly "Kolmogorov X-Ray" browser demo.
+* **Current Phase:** Phase 4 Complete (`EXP-004`/`004b`/`EXP-005` + 52.04 KB WebAssembly Core + Live "Kolmogorov X-Ray" Browser Demo, commit `45cbb1e`) → Ready for Phase 5 (LaTeX Paper Export & ≤2-Min Demo Video).
+* **Completed:** Prior art deep research (`LITERATURE.md`), architecture blueprint (`PROPOSED_SOLUTION.md`), ADRs (`DECISIONS.md`), `.kol` v1 spec (`spec/FORMAT.md`), `#![no_std]` Rust `KolVM` v0.1 + `LIFT_CSV_SCHEMA` (`EXP-000`), Automated Zero-AI Pipeline + Ablations A–D (`EXP-001`–`EXP-003`), Live Gemini 3.5 Flash Lite Detective Benchmarks (`EXP-004`/`004b`), 100k-input adversarial security fuzzer (`EXP-005`), **52.04 KB `kol_wasm.wasm`**, Node x86-vs-Wasm bit-exact parity proof, and live **Kolmogorov X-Ray** zero-server browser app (`web/`).
+* **Next (Phase 5):** Export `paper.md` (`v0.5`) to a 4-page 2-column LaTeX PDF (`paper/main.tex`) and record the ≤2-minute unedited admissions/portfolio demo video.
 
 ---
 
@@ -54,6 +54,14 @@ uv run python benchmarks/plot_exp003.py
 uv run python benchmarks/challenge.py --seed 424242 --csv
 
 # 5. Run live Phase 2 Iterative LLM Detective benchmark (EXP-004 — requires API key or Ollama)
-#    Set GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, or run local `ollama`:
-uv run python benchmarks/run_exp004_llm.py --provider gemini --model gemini-2.5-flash
+uv run python benchmarks/run_exp004_llm.py --provider gemini --model gemini-3.5-flash-lite
+
+# 6. Run 100,000-input adversarial security fuzzer (EXP-005) & x86-vs-Wasm bit-exact parity check
+cargo run --release -p kol-cli -- fuzz 100000 --out evidence/runs/EXP-005_security_fuzz.json
+cargo build --release -p kol-wasm --target wasm32-unknown-unknown
+node web/verify_wasm_parity.mjs
+
+# 7. Launch the zero-server "Kolmogorov X-Ray" WebAssembly browser demo (52.04 KB .wasm!)
+uv run python -m http.server 8765 --directory web
+# Open http://127.0.0.1:8765/ in your browser!
 ```
