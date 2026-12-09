@@ -1,8 +1,84 @@
-"""Stage 1: Automatic Structural Channel Lifter (fixed-stride binary frame detection)."""
+"""Stage 1: Automatic Structural Channel Lifter (fixed-stride binary frames & canonical ASCII CSV)."""
 
 from __future__ import annotations
 
+from typing import Optional
+
 import numpy as np
+
+
+def try_lift_ascii_csv(data: bytes, delimiter: str = ",") -> Optional[list[np.ndarray]]:
+    """Detect and lift a canonical signed-i32 ASCII CSV into parallel `int32` column arrays.
+
+    Strictly verifies bit-exact canonical round-trip before returning (matches Rust `lift_csv_schema`).
+    Returns None immediately if the file is not a canonical integer CSV.
+    """
+    if len(data) < 32 or b"\n" not in data:
+        return None
+    try:
+        text = data.decode("ascii")
+    except UnicodeDecodeError:
+        return None
+
+    crlf = "\r\n" in text[: text.find("\n") + 1]
+    nl = "\r\n" if crlf else "\n"
+    trailing_nl = text.endswith(nl)
+    lines = text.split(nl)
+    if trailing_nl:
+        lines = lines[:-1]
+    if len(lines) < 4:
+        return None
+
+    def parse_row(line: str) -> Optional[list[int]]:
+        toks = line.split(delimiter)
+        if not (1 <= len(toks) <= 64):
+            return None
+        vals: list[int] = []
+        for t in toks:
+            if not t:
+                return None
+            # Reject leading zeros or '+' to guarantee canonical round-trip
+            digits = t[1:] if t[0] == "-" else t
+            if not digits or not digits.isdigit() or (len(digits) > 1 and digits[0] == "0"):
+                return None
+            v = int(t)
+            if not (-2_147_483_648 <= v <= 2_147_483_647):
+                return None
+            vals.append(v)
+        return vals
+
+    first_parsed = parse_row(lines[0])
+    if first_parsed is None:
+        header_line = lines[0] + nl
+        data_lines = lines[1:]
+    else:
+        header_line = ""
+        data_lines = lines
+
+    if len(data_lines) < 4:
+        return None
+
+    rows: list[list[int]] = []
+    num_cols: Optional[int] = None
+    for ln in data_lines:
+        r = parse_row(ln)
+        if r is None:
+            return None
+        if num_cols is None:
+            num_cols = len(r)
+        elif len(r) != num_cols:
+            return None
+        rows.append(r)
+
+    # Canonical bit-exact verification (guarantees Rust `lift_csv_schema` succeeds identically!)
+    rebuilt = header_line + nl.join(delimiter.join(str(v) for v in r) for r in rows)
+    if trailing_nl:
+        rebuilt += nl
+    if rebuilt.encode("ascii") != data:
+        return None
+
+    mat = np.array(rows, dtype="<i4")
+    return [np.ascontiguousarray(mat[:, c], dtype="<i4") for c in range(mat.shape[1])]
 
 
 def _channel_predictability_cost(col: np.ndarray) -> float:

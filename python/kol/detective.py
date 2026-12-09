@@ -1,0 +1,317 @@
+"""Phase 2 Closed-Loop Iterative LLM Detective Engine with Error Microscope & Trace Logging."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional, Sequence
+
+import numpy as np
+
+from kol.bridge import predict_channel_bytes
+from kol.kollang import KolCompileError, extract_theta_spec
+from kol.llm_backend import SynthesizerBackend
+from kol.microscope import profile_i32_channel
+from kol.polisher import polish_kollang_theta
+
+PROMPT_VERSION = "v1.0"
+
+SYSTEM_PROMPT = """You are the Offline Algorithmic Detective inside The Kolmogorov File Compressor.
+Given statistical diagnostics and sample slices of a data channel, write the SHORTEST deterministic
+`KolLang` program that approximates (or exactly reproduces) the channel. You do NOT need 100%
+perfection on noisy data—capturing 85-99% of the structure lets our residual entropy coder shrink
+the archive far below zstd -19.
+
+STRICT KolLang RULES (compiled to our 16-register no_std Rust KolVM):
+1. NO imports, NO floats outside FX(...), NO lists/dicts/functions/strings.
+2. Max 11 live scalar signed 64-bit integer variables. Use `mem[idx]` (0..4095) for arrays/state.
+3. Built-in `N` equals the exact element count (`elem_width=4` for i32, `1` for u8).
+4. Emit elements with `emit(val)`. Loop with `for i in range(N):` or `while ...:`.
+5. Operators: `+`, `-`, `*`, `//`, `%`, `&`, `|`, `^`, `<<`, `>>`, `<`, `<=`, `>`, `>=`, `==`, `!=`.
+6. Deterministic I32F32 fixed-point math (scale = 2^32):
+   - Constant float -> fixed-point: `FX(0.025)` or `FX(theta[0])`
+   - Ops: `fx_mul(a, b)`, `fx_div(a, b)`, `fx_sin(a)`, `fx_cos(a)`, `fx_sqrt(a)`
+   - Fixed-point back to integer: `val >> 32`
+7. Parameterized Skeletons (encouraged for curves/waves):
+   - Use `theta[0]`, `theta[1]`, ... (or `FX(theta[0])`) and add `# theta_init = [v0, v1, ...]`
+   - Our local L1 optimizer automatically polishes `theta[]` directly against the Rust VM!
+8. Cross-Channel Causal Reads: `ch(k, i)` reads already-decoded prior channel `k` (`0 <= k < cur_ch`).
+
+OUTPUT FORMAT:
+Give a 1-2 sentence hypothesis followed by EXACTLY ONE fenced code block:
+```kollang
+...
+```"""
+
+
+def extract_kollang_block(text: str) -> Optional[str]:
+    """Extract the first ```kollang or ```python fenced block from LLM output."""
+    m = re.search(r"```(?:kollang|python|py)?\s*\n(.*?)```", text, flags=re.DOTALL | re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+    return None
+
+
+def _error_microscope_summary(
+    target_bytes: bytes,
+    pred_bytes: bytes,
+    elem_width: int,
+) -> dict:
+    dtype = {1: np.uint8, 2: "<i2", 4: "<i4"}[elem_width]
+    t = np.frombuffer(target_bytes, dtype=dtype).astype(np.int64)
+    p = np.frombuffer(pred_bytes, dtype=dtype).astype(np.int64)
+    diff = t - p
+    abs_diff = np.abs(diff)
+    exact_pct = float(np.mean(diff == 0) * 100.0) if diff.size else 100.0
+    mad = float(np.median(abs_diff)) if diff.size else 0.0
+    std = float(np.std(diff)) if diff.size else 0.0
+
+    # Check if residual still has periodic spectral structure!
+    res_fft_snr = 0.0
+    if diff.size >= 32 and std > 1e-6:
+        win = diff[: min(diff.size, 8192)].astype(np.float64)
+        win -= float(np.mean(win))
+        spec = np.abs(np.fft.rfft(win))
+        spec[0] = 0.0
+        res_fft_snr = float(np.max(spec) / (np.median(spec) + 1e-9))
+
+    # Top-6 largest mismatch locations for LLM self-diagnosis
+    top_idxs = np.argsort(abs_diff)[-6:][::-1]
+    mismatches = [
+        {"i": int(idx), "actual": int(t[idx]), "pred": int(p[idx]), "delta": int(diff[idx])}
+        for idx in top_idxs
+        if abs_diff[idx] > 0
+    ]
+    return {
+        "exact_match_pct": round(exact_pct, 2),
+        "residual_mad": round(mad, 2),
+        "residual_std": round(std, 2),
+        "residual_fft_snr": round(res_fft_snr, 1),
+        "first_8_residuals": [int(x) for x in diff[:8]],
+        "largest_mismatches": mismatches,
+    }
+
+
+@dataclass
+class RoundTrace:
+    round_num: int
+    status: str  # "OK" | "NO_CODE_BLOCK" | "COMPILE_ERROR" | "VM_TRAP"
+    source: str
+    theta_opt: list[float]
+    prog_bytes: int
+    residual_bytes: int
+    total_bytes: int
+    codec: str
+    error_msg: str
+    error_microscope: dict
+    prompt_tokens: int
+    completion_tokens: int
+    latency_ms: float
+    estimated_usd: float
+
+
+@dataclass
+class DetectiveOutcome:
+    improved: bool
+    best_source: str
+    best_bytecode: bytes
+    best_total_bytes: int
+    best_eval_stats: dict
+    total_prompt_tokens: int
+    total_completion_tokens: int
+    total_usd: float
+    total_latency_ms: float
+    rounds: list[RoundTrace] = field(default_factory=list)
+
+
+def run_llm_detective_channel(
+    backend: SynthesizerBackend,
+    ch_bytes: bytes,
+    elem_width: int,
+    ch_index: int,
+    baseline_bytes: int,
+    baseline_desc: str,
+    prior_bytes: Sequence[bytes] = (),
+    max_rounds: int = 4,
+    allow_residuals: bool = True,
+    trace_log_path: Optional[Path] = None,
+) -> DetectiveOutcome:
+    """Closed-loop Iterative MDL synthesis for one channel with full trace auditing."""
+    dtype = {1: np.uint8, 2: "<i2", 4: "<i4"}[elem_width]
+    arr = np.frombuffer(ch_bytes, dtype=dtype)
+    n = int(arr.size)
+
+    # Compact stratified sample dossier
+    mid = n // 2
+    head_s = [int(x) for x in arr[:24]]
+    mid_s = [int(x) for x in arr[max(0, mid - 4) : min(n, mid + 4)]]
+    tail_s = [int(x) for x in arr[max(0, n - 8) :]]
+
+    dossier: dict = {
+        "ch_index": ch_index,
+        "elem_width": elem_width,
+        "N": n,
+        "num_prior_channels": len(prior_bytes),
+        "phase1_classical_target_bytes": baseline_bytes,
+        "phase1_classical_desc": baseline_desc,
+        "head_24": head_s,
+        "mid_8": mid_s,
+        "tail_8": tail_s,
+    }
+    if elem_width == 4:
+        prof = profile_i32_channel(ch_index, arr.astype("<i4"))
+        dossier["stats"] = {
+            "range": [prof.min_val, prof.max_val],
+            "std": round(prof.std, 2),
+            "d1_med": round(prof.diff1_median, 2),
+            "d1_mad": round(prof.diff1_mad, 2),
+            "d2_mad": round(prof.diff2_mad, 2),
+            "fft_snr": round(prof.fft_peak_snr, 1),
+            "fft_top_freqs": prof.fft_top_freqs,
+        }
+    if prior_bytes and elem_width == 4:
+        dossier["prior_head_8"] = [
+            [int(x) for x in np.frombuffer(pb, dtype="<i4")[:8]] for pb in prior_bytes
+        ]
+
+    best_total = baseline_bytes
+    best_code = b""
+    best_src = ""
+    best_stats: dict = {}
+    improved = False
+
+    traces: list[RoundTrace] = []
+    tot_pt = tot_ct = 0
+    tot_usd = tot_ms = 0.0
+
+    user_prompt = (
+        f"ROUND 1 — Discover a compact KolLang recipe for Channel {ch_index} "
+        f"(beat {baseline_bytes} bytes if possible).\n"
+        f"Channel Microscope Dossier:\n```json\n{json.dumps(dossier, indent=2)}\n```"
+    )
+
+    for r in range(1, max_rounds + 1):
+        resp = backend.generate(SYSTEM_PROMPT, user_prompt, temperature=0.2)
+        tot_pt += resp.prompt_tokens
+        tot_ct += resp.completion_tokens
+        tot_usd += resp.estimated_usd
+        tot_ms += resp.latency_ms
+
+        src = extract_kollang_block(resp.text)
+        if not src:
+            tr = RoundTrace(
+                r, "NO_CODE_BLOCK", "", [], 0, 0, 10**12, "", "No ```kollang``` code block returned",
+                {}, resp.prompt_tokens, resp.completion_tokens, resp.latency_ms, resp.estimated_usd,
+            )
+            traces.append(tr)
+            user_prompt = "Your previous reply had no ```kollang``` code block. Emit ONLY a valid ```kollang``` program."
+            continue
+
+        try:
+            indices, _, _ = extract_theta_spec(src)
+            polished = polish_kollang_theta(
+                src, ch_bytes, elem_width=elem_width, prior_bytes=prior_bytes, max_evals=45 if indices else 1
+            )
+        except KolCompileError as ce:
+            tr = RoundTrace(
+                r, "COMPILE_ERROR", src, [], 0, 0, 10**12, "", str(ce), {},
+                resp.prompt_tokens, resp.completion_tokens, resp.latency_ms, resp.estimated_usd,
+            )
+            traces.append(tr)
+            user_prompt = (
+                f"ROUND {r+1} REPAIR — Your KolLang failed to compile:\n{ce}\n\n"
+                f"Previous code:\n```kollang\n{src}\n```\nFix the error and return a valid ```kollang``` program."
+            )
+            continue
+
+        st = polished.eval_stats
+        if not st.get("ok"):
+            err_msg = str(st.get("error", "Unknown VM error"))
+            tr = RoundTrace(
+                r, "VM_TRAP", src, polished.theta_opt, len(polished.bytecode), 0, 10**12, "", err_msg, {},
+                resp.prompt_tokens, resp.completion_tokens, resp.latency_ms, resp.estimated_usd,
+            )
+            traces.append(tr)
+            user_prompt = (
+                f"ROUND {r+1} REPAIR — Your program trapped in KolVM sandbox: {err_msg}.\n"
+                f"Check loop bounds, division by zero, scratchpad range [0..4095], and channel indices.\n"
+                f"Previous code:\n```kollang\n{src}\n```"
+            )
+            continue
+
+        # Exact-only ablation mode (KoLMogorov Test style): reject non-EXACT_ZERO!
+        effective_total = int(st["total_bytes"])
+        if not allow_residuals and st.get("codec") != "EXACT_ZERO":
+            effective_total = len(ch_bytes) + 10**6
+
+        pred_bytes = predict_channel_bytes(len(ch_bytes), polished.bytecode, prior_bytes)
+        err_diag = _error_microscope_summary(ch_bytes, pred_bytes, elem_width)
+
+        tr = RoundTrace(
+            round_num=r,
+            status="OK",
+            source=src,
+            theta_opt=[round(x, 6) for x in polished.theta_opt],
+            prog_bytes=int(st["prog_bytes"]),
+            residual_bytes=int(st["residual_bytes"]),
+            total_bytes=int(st["total_bytes"]),
+            codec=str(st["codec"]),
+            error_msg="",
+            error_microscope=err_diag,
+            prompt_tokens=resp.prompt_tokens,
+            completion_tokens=resp.completion_tokens,
+            latency_ms=resp.latency_ms,
+            estimated_usd=resp.estimated_usd,
+        )
+        traces.append(tr)
+
+        if effective_total < best_total:
+            best_total = effective_total
+            best_code = polished.bytecode
+            best_src = src
+            best_stats = st
+            improved = True
+
+        if st.get("codec") == "EXACT_ZERO":
+            break
+
+        # Build Error Microscope feedback for next round!
+        user_prompt = (
+            f"ROUND {r+1} ERROR MICROSCOPE — Your previous recipe scored {st['total_bytes']} B "
+            f"(prog={st['prog_bytes']} B, res={st['residual_bytes']} B, codec={st['codec']}; "
+            f"best to beat: {best_total} B).\n"
+            f"Polished theta: {tr.theta_opt}\n"
+            f"Residual Diagnostics:\n```json\n{json.dumps(err_diag, indent=2)}\n```\n"
+            f"Refine the KolLang program to reduce total MDL bytes (fix any drift, add missing harmonic/branch/term)."
+        )
+
+    if trace_log_path is not None:
+        trace_log_path.parent.mkdir(parents=True, exist_ok=True)
+        record = {
+            "prompt_version": PROMPT_VERSION,
+            "provider": backend.provider_name,
+            "model_id": backend.model_id,
+            "ch_index": ch_index,
+            "baseline_bytes": baseline_bytes,
+            "best_total_bytes": best_total,
+            "improved": improved,
+            "total_usd": round(tot_usd, 6),
+            "rounds": [t.__dict__ for t in traces],
+        }
+        with trace_log_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record) + "\n")
+
+    return DetectiveOutcome(
+        improved=improved,
+        best_source=best_src,
+        best_bytecode=best_code,
+        best_total_bytes=best_total,
+        best_eval_stats=best_stats,
+        total_prompt_tokens=tot_pt,
+        total_completion_tokens=tot_ct,
+        total_usd=round(tot_usd, 6),
+        total_latency_ms=round(tot_ms, 2),
+        rounds=traces,
+    )
