@@ -373,4 +373,65 @@ mod tests {
         let err = decompress(&archive, DecompressLimits::default()).unwrap_err();
         assert_eq!(err, ArchiveError::ChecksumMismatch);
     }
+
+    #[test]
+    fn test_csv_schema_lift_bit_exact_causal_roundtrip() {
+        use alloc::format;
+        let mut csv = alloc::string::String::from("ts,x,derived\n");
+        for i in 0..500i32 {
+            let ts = 1000 + i * 10;
+            let x = i * 3 - 50;
+            let derived = (x * x) / 1000 + 42;
+            csv.push_str(&format!("{},{},{}\n", ts, x, derived));
+        }
+        let raw = csv.into_bytes();
+        let specs = vec![
+            ChannelSpec {
+                elem_width: 4,
+                bytecode: prog_linear_i32(10, 1000),
+            },
+            ChannelSpec {
+                elem_width: 4,
+                bytecode: prog_linear_i32(3, -50),
+            },
+            ChannelSpec {
+                elem_width: 4,
+                bytecode: {
+                    // ch2[i] = (ch1[i]^2)/1000 + 42
+                    let mut pb = ProgramBuilder::new();
+                    pb.out_len(0)
+                        .load_imm(1, 2)
+                        .alu3(Opcode::Shr, 0, 0, 1)
+                        .load_imm(2, 0)
+                        .load_imm(3, 1000)
+                        .load_imm(4, 42)
+                        .load_imm(5, 1);
+                    let lp = pb.pos();
+                    pb.read_ch_i32le(6, 1, 2)
+                        .alu3(Opcode::Mul, 6, 6, 6)
+                        .alu3(Opcode::Div, 6, 6, 3)
+                        .alu3(Opcode::Add, 6, 6, 4)
+                        .emit_i32le(6)
+                        .alu3(Opcode::Add, 2, 2, 5)
+                        .alu3(Opcode::CmpLt, 7, 2, 0)
+                        .jnz_back_to(7, lp)
+                        .halt();
+                    pb.build()
+                },
+            },
+        ];
+
+        let (archive, summary) = encode_with_recipes(
+            &raw,
+            LiftMode::CsvSchema,
+            &specs,
+            DecompressLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(summary.lift, LiftMode::CsvSchema);
+        assert!(archive.len() < 300, "Expected <300 B for ~7KB causal CSV, got {}", archive.len());
+
+        let (decoded, _) = decompress(&archive, DecompressLimits::default()).unwrap();
+        assert_eq!(decoded, raw);
+    }
 }

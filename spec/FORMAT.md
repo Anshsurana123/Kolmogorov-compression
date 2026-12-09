@@ -19,7 +19,7 @@ Offset  Size  Field            Description
 6       1     lift_id          Structural channel lifting transform:
                                  0x00 = LIFT_NONE (1 single raw byte channel)
                                  0x01 = LIFT_FIXED_STRIDE (interleaved M fixed-width channels)
-                                 0x02 = LIFT_CSV_SCHEMA (reserved for Phase 1)
+                                 0x02 = LIFT_CSV_SCHEMA (reversible ASCII integer CSV -> M i32 channels)
 7       1     num_channels     Number of channels M (1..=64; must be 1 for MODE_RAW_FALLBACK)
 8       8     original_size    Exact original uncompressed file size N in bytes (u64 LE)
 16      32    sha256           SHA-256 digest of exact original bytes (mandatory verify!)
@@ -77,6 +77,7 @@ Let $\hat{x}$ be the `channel_len`-byte prediction emitted by `KolVM` (padded wi
 
 * **`0x00 LIFT_NONE`:** Output is directly `channels[0]`.
 * **`0x01 LIFT_FIXED_STRIDE`:** Each channel `c` has width `w_c = elem_width` bytes, with `record_count = original_size / sum(w_c)` (plus optional trailing tail bytes in the last channel if non-divisible). Row `r` is reconstructed by concatenating `channels[0][r*w_0 ..]`, `channels[1][r*w_1 ..]`, …, `channels[M-1][r*w_{M-1} ..]`.
+* **`0x02 LIFT_CSV_SCHEMA`:** Preceding the $M$ Channel Blocks sits a compact CSV Schema Block: `csv_header_len: varint_u64`, `csv_header: [u8]`, `delimiter: u8`, `newline_flags: u8` (`bit0 = CRLF`, `bit1 = trailing_newline`), `num_rows: varint_u64`. Each channel stores `num_rows` signed `i32` values (`elem_width = 4`); unlifting emits `csv_header` followed by canonical base-10 ASCII formatting of each row (encoder strictly verifies bit-exact round-trip equality before selecting `LIFT_CSV_SCHEMA`).
 
 ---
 

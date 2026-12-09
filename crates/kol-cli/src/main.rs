@@ -679,6 +679,7 @@ fn cmd_pack(in_path: &str, out_path: &str, plan_path: &str) {
             lift = match val.trim() {
                 "none" => LiftMode::None,
                 "stride" => LiftMode::FixedStride,
+                "csv" => LiftMode::CsvSchema,
                 other => {
                     eprintln!("Unknown lift mode: {}", other);
                     process::exit(2);
