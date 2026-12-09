@@ -1,0 +1,24 @@
+# Contamination-Aware 4-Tier Benchmark Protocol (`BENCHMARK_PROTOCOL.md`)
+
+> **Core Scientific Rule:** Never test only on memorized public constants (like $\pi$ or `enwik9`). Every benchmark run must separate pretraining-memorizable constants from freshly seeded unseen laws, real-world telemetry, and incompressible negative controls.
+
+---
+
+## 1. The Four Dataset Tiers
+
+| Tier | Name | Dataset Composition | Scientific Role |
+| :--- | :--- | :--- | :--- |
+| **Tier 1** | Known Mathematical Sanity Checks | First $10^5$–$10^6$ digits of $\pi$, $e$, primes, Fibonacci | Classic baseline sanity checks (**explicitly labeled memorization-susceptible**). |
+| **Tier 2** | **Unseen Procedural Laws + Noise** | Locally generated with fresh random seeds/coefficients (never published): (a) multi-harmonic waves + Gaussian noise, (b) polynomials + 2–5% sparse spike corruptions, (c) custom LCG/LFSR streams, (d) multi-channel sensor frames with derived algebraic columns (`Power = V*I/1000 + noise`). | **Primary proof of genuine algorithmic discovery** without LLM pretraining memorization. |
+| **Tier 3** | **Real-World Hero Domain: Scientific / IoT Telemetry + Standard Corpora** | Public IoT/weather/ECG sensor CSVs & binary frames containing periodic physical laws + derived columns (e.g., DewPoint, Power, Vector Magnitude), PLUS standard Canterbury/Silesia slices for honest general-purpose comparisons. | Tests real-world utility, structural channel lifting, and residual noise tolerance (ADR-003). |
+| **Tier 4** | Adversarial & Negative Controls | Cryptographic RNG (`urandom`), pre-compressed `.zst`/`.jpg`, encrypted blobs, tiny `<256 B` files, and unstructured English prose. | Verifies Pigeonhole Principle compliance, Early-Exit Gate cost (\$0), bounded fallback overhead (+52 B max), and honest failure reporting. |
+
+---
+
+## 2. Four Mandatory Reporting Axes
+
+Every experiment (`EXP-XXX`) logged in `EXPERIMENTS.md` and `evidence/runs/` MUST report:
+1. **Bit-Budget Breakdown:** `raw_bytes`, `total_kol_bytes` (`header + bytecode + residual`), ratio vs. `gzip -9`, `bzip2 -9`, `xz -9`, `brotli -11`, `zstd -19`, and **Ours (Classical Non-AI Baseline)**, alongside fixed decompressor constant $C_{\text{minimal}}$.
+2. **Asymmetry Profile:** Compression time (ms/s), LLM calls & USD API cost (if any), vs. **Zero-AI Decompression time (ms), throughput (MB/s), and peak RAM (MB)**.
+3. **100% Bit-Exact Verification:** `SHA-256(original) == SHA-256(decompressed)` pass/fail (any failure halts the run and logs a bug).
+4. **Environment & Seed Reproducibility:** Git commit SHA, `evidence/env.txt` fingerprint, exact random seeds, and exact prompt version / LLM model snapshot ID.
