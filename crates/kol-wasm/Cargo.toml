@@ -1,11 +1,15 @@
 [package]
 name = "kol-wasm"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Minimal zero-dependency no_std WebAssembly build of the zero-AI KolVM decompressor"
+description = "Minimal zero-dependency WebAssembly build of the zero-AI KolVM v1/v2 decompressor"
 
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+default = []
+zstd-decode = ["kol-core/zstd-decode"]
+
 [dependencies]
-kol-core = { path = "../kol-core" }
+kol-core = { path = "../kol-core", features = ["compact-sha2"] }

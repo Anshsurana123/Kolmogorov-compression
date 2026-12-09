@@ -1,0 +1,232 @@
+{
+  "experiment_id": "EXP-004d",
+  "timestamp_utc": "2026-12-09T17:59:41.458521+00:00",
+  "git_sha": "b296c4d",
+  "provider": "gemini",
+  "model_id": "gemini-3.5-flash-lite",
+  "max_rounds": 4,
+  "kol_cli_binary_bytes": 713216,
+  "total_tokens": 55121,
+  "total_estimated_usd": 0.010154,
+  "total_compile_errors_repaired": 0,
+  "total_vm_traps_caught": 0,
+  "all_sha256_verified": true,
+  "trace_log": "evidence\\traces\\EXP-004d_gemini_gemini-3.5-flash-lite.jsonl",
+  "datasets": [
+    {
+      "filename": "t2_llm_piecewise_regime_noisy.bin",
+      "tier": "Tier2_NonElementary_LLM",
+      "description": "Unseen piecewise regime switch at non-quantile i=3741 + dense [-2,+2] noise (requires if/else branch)",
+      "raw_bytes": 40000,
+      "zstd19_bytes": 10491,
+      "xz9_bytes": 6484,
+      "phase1_classical_bytes": 3079,
+      "llm_round1_single_shot_bytes": 3073,
+      "hybrid_final_bytes": 3073,
+      "llm_improved_over_classical": true,
+      "gain_over_classical": 1.0,
+      "gain_vs_zstd19": 3.41,
+      "prog_bytes": 88,
+      "residual_bytes": 2925,
+      "decompress_mb_s": 24.73,
+      "sha256_verified": true,
+      "rounds_run": 1,
+      "compile_errors_caught": 0,
+      "vm_traps_caught": 0,
+      "prompt_tokens": 1641,
+      "completion_tokens": 126,
+      "thinking_tokens": 829,
+      "latency_ms": 0.0,
+      "uncached_latency_ms": 3880.6,
+      "estimated_usd": 0.0,
+      "uncached_estimated_usd": 0.000546,
+      "best_kollang_source": "# theta_init = [3, 1000, -2, 32482, 3741]\nfor i in range(0, N):\n    if i < theta[4]:\n        emit(theta[0] * i + theta[1])\n    else:\n        emit(theta[2] * i + theta[3])",
+      "round_statuses": [
+        {
+          "round": 1,
+          "status": "OK",
+          "total_bytes": 3013,
+          "codec": "MOD_ZIGZAG_RANS",
+          "error": ""
+        }
+      ]
+    },
+    {
+      "filename": "t2_llm_modular_sawtooth_spikes.bin",
+      "tier": "Tier2_NonElementary_LLM",
+      "description": "Unseen discontinuous modular sawtooth ((i*37)%1000)*5+200 + 1.5% spikes (breaks smooth poly/FFT)",
+      "raw_bytes": 40000,
+      "zstd19_bytes": 2941,
+      "xz9_bytes": 2168,
+      "phase1_classical_bytes": 1391,
+      "llm_round1_single_shot_bytes": 1391,
+      "hybrid_final_bytes": 1391,
+      "llm_improved_over_classical": false,
+      "gain_over_classical": 1.0,
+      "gain_vs_zstd19": 2.11,
+      "prog_bytes": 1,
+      "residual_bytes": 1330,
+      "decompress_mb_s": 68.67,
+      "sha256_verified": true,
+      "rounds_run": 4,
+      "compile_errors_caught": 0,
+      "vm_traps_caught": 0,
+      "prompt_tokens": 14944,
+      "completion_tokens": 441,
+      "thinking_tokens": 7670,
+      "latency_ms": 0.0,
+      "uncached_latency_ms": 115208.7,
+      "estimated_usd": 0.0,
+      "uncached_estimated_usd": 0.004739,
+      "best_kollang_source": "",
+      "round_statuses": [
+        {
+          "round": 1,
+          "status": "OK",
+          "total_bytes": 1702,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 2,
+          "status": "OK",
+          "total_bytes": 1829,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 3,
+          "status": "OK",
+          "total_bytes": 1673,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 4,
+          "status": "OK",
+          "total_bytes": 1740,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        }
+      ]
+    },
+    {
+      "filename": "t2_llm_bitwise_xor_glitches.bin",
+      "tier": "Tier2_NonElementary_LLM",
+      "description": "Unseen bitwise law ((i*13) ^ (i>>2)) + 500 + 1% glitches (breaks poly/FFT/LCG)",
+      "raw_bytes": 40000,
+      "zstd19_bytes": 13117,
+      "xz9_bytes": 11948,
+      "phase1_classical_bytes": 2811,
+      "llm_round1_single_shot_bytes": 2484,
+      "hybrid_final_bytes": 2484,
+      "llm_improved_over_classical": true,
+      "gain_over_classical": 1.13,
+      "gain_vs_zstd19": 5.28,
+      "prog_bytes": 62,
+      "residual_bytes": 2362,
+      "decompress_mb_s": 26.93,
+      "sha256_verified": true,
+      "rounds_run": 4,
+      "compile_errors_caught": 0,
+      "vm_traps_caught": 0,
+      "prompt_tokens": 15168,
+      "completion_tokens": 350,
+      "thinking_tokens": 2527,
+      "latency_ms": 20630.9,
+      "uncached_latency_ms": 37513.8,
+      "estimated_usd": 0.002153,
+      "uncached_estimated_usd": 0.002668,
+      "best_kollang_source": "# theta_init = [12815, 500]\nfor i in range(N):\n    emit(i * theta[0] // 1000 + theta[1])",
+      "round_statuses": [
+        {
+          "round": 1,
+          "status": "OK",
+          "total_bytes": 2424,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 2,
+          "status": "OK",
+          "total_bytes": 2457,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 3,
+          "status": "OK",
+          "total_bytes": 7567,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 4,
+          "status": "OK",
+          "total_bytes": 2542,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        }
+      ]
+    },
+    {
+      "filename": "t1_pi_ascii_50k.txt",
+      "tier": "Tier1_KnownMath",
+      "description": "First 50,000 ASCII digits of pi (Phase 1 Classical control; Phase 2 target)",
+      "raw_bytes": 50000,
+      "zstd19_bytes": 21963,
+      "xz9_bytes": 21956,
+      "phase1_classical_bytes": 20866,
+      "llm_round1_single_shot_bytes": 20866,
+      "hybrid_final_bytes": 20866,
+      "llm_improved_over_classical": false,
+      "gain_over_classical": 1.0,
+      "gain_vs_zstd19": 1.05,
+      "prog_bytes": 1,
+      "residual_bytes": 20804,
+      "decompress_mb_s": 45.98,
+      "sha256_verified": true,
+      "rounds_run": 4,
+      "compile_errors_caught": 0,
+      "vm_traps_caught": 0,
+      "prompt_tokens": 7895,
+      "completion_tokens": 213,
+      "thinking_tokens": 3317,
+      "latency_ms": 110047.7,
+      "uncached_latency_ms": 110047.7,
+      "estimated_usd": 0.002201,
+      "uncached_estimated_usd": 0.002201,
+      "best_kollang_source": "",
+      "round_statuses": [
+        {
+          "round": 1,
+          "status": "API_ERROR",
+          "total_bytes": null,
+          "codec": "",
+          "error": "Network/timeout error calling https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent: The read operation timed out"
+        },
+        {
+          "round": 2,
+          "status": "OK",
+          "total_bytes": 21469,
+          "codec": "SPLIT_ESCAPE_RANS",
+          "error": ""
+        },
+        {
+          "round": 3,
+          "status": "OK",
+          "total_bytes": 20834,
+          "codec": "SPLIT_ESCAPE_RANS",
+          "error": ""
+        },
+        {
+          "round": 4,
+          "status": "OK",
+          "total_bytes": 20834,
+          "codec": "SPLIT_ESCAPE_RANS",
+          "error": ""
+        }
+      ]
+    }
+  ]
+}

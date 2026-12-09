@@ -1,0 +1,232 @@
+{
+  "experiment_id": "EXP-004c",
+  "timestamp_utc": "2026-12-09T17:46:00.075390+00:00",
+  "git_sha": "b296c4d",
+  "provider": "gemini",
+  "model_id": "gemini-3.5-flash-lite",
+  "max_rounds": 4,
+  "kol_cli_binary_bytes": 713216,
+  "total_tokens": 43089,
+  "total_estimated_usd": 0.004769,
+  "total_compile_errors_repaired": 1,
+  "total_vm_traps_caught": 0,
+  "all_sha256_verified": true,
+  "trace_log": "evidence\\traces\\EXP-004c_gemini_gemini-3.5-flash-lite.jsonl",
+  "datasets": [
+    {
+      "filename": "t2_llm_piecewise_regime_noisy.bin",
+      "tier": "Tier2_NonElementary_LLM",
+      "description": "Unseen piecewise regime switch at non-quantile i=3741 + dense [-2,+2] noise (requires if/else branch)",
+      "raw_bytes": 40000,
+      "zstd19_bytes": 10491,
+      "xz9_bytes": 6484,
+      "phase1_classical_bytes": 3079,
+      "llm_round1_single_shot_bytes": 3073,
+      "hybrid_final_bytes": 3073,
+      "llm_improved_over_classical": true,
+      "gain_over_classical": 1.0,
+      "gain_vs_zstd19": 3.41,
+      "prog_bytes": 88,
+      "residual_bytes": 2925,
+      "decompress_mb_s": 27.81,
+      "sha256_verified": true,
+      "rounds_run": 1,
+      "compile_errors_caught": 0,
+      "vm_traps_caught": 0,
+      "prompt_tokens": 1641,
+      "completion_tokens": 105,
+      "thinking_tokens": 0,
+      "latency_ms": 1347.3,
+      "uncached_latency_ms": 1347.3,
+      "estimated_usd": 0.000206,
+      "uncached_estimated_usd": 0.000206,
+      "best_kollang_source": "for i in range(0, N):\n    if i < 3741:\n        emit(3 * i + 1000)\n    else:\n        emit(-2 * i + 32482)",
+      "round_statuses": [
+        {
+          "round": 1,
+          "status": "OK",
+          "total_bytes": 3013,
+          "codec": "MOD_ZIGZAG_RANS",
+          "error": ""
+        }
+      ]
+    },
+    {
+      "filename": "t2_llm_modular_sawtooth_spikes.bin",
+      "tier": "Tier2_NonElementary_LLM",
+      "description": "Unseen discontinuous modular sawtooth ((i*37)%1000)*5+200 + 1.5% spikes (breaks smooth poly/FFT)",
+      "raw_bytes": 40000,
+      "zstd19_bytes": 2941,
+      "xz9_bytes": 2168,
+      "phase1_classical_bytes": 1391,
+      "llm_round1_single_shot_bytes": 1182,
+      "hybrid_final_bytes": 1182,
+      "llm_improved_over_classical": true,
+      "gain_over_classical": 1.18,
+      "gain_vs_zstd19": 2.49,
+      "prog_bytes": 61,
+      "residual_bytes": 1061,
+      "decompress_mb_s": 28.97,
+      "sha256_verified": true,
+      "rounds_run": 4,
+      "compile_errors_caught": 0,
+      "vm_traps_caught": 0,
+      "prompt_tokens": 14409,
+      "completion_tokens": 317,
+      "thinking_tokens": 0,
+      "latency_ms": 10624.4,
+      "uncached_latency_ms": 10624.4,
+      "estimated_usd": 0.001568,
+      "uncached_estimated_usd": 0.001568,
+      "best_kollang_source": "# theta_init = []\nfor i in range(N):\n    emit((200 + i * 185) % 5200)",
+      "round_statuses": [
+        {
+          "round": 1,
+          "status": "OK",
+          "total_bytes": 1122,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 2,
+          "status": "OK",
+          "total_bytes": 1122,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 3,
+          "status": "OK",
+          "total_bytes": 1534,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 4,
+          "status": "OK",
+          "total_bytes": 1683,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        }
+      ]
+    },
+    {
+      "filename": "t2_llm_bitwise_xor_glitches.bin",
+      "tier": "Tier2_NonElementary_LLM",
+      "description": "Unseen bitwise law ((i*13) ^ (i>>2)) + 500 + 1% glitches (breaks poly/FFT/LCG)",
+      "raw_bytes": 40000,
+      "zstd19_bytes": 13117,
+      "xz9_bytes": 11948,
+      "phase1_classical_bytes": 2811,
+      "llm_round1_single_shot_bytes": 2092,
+      "hybrid_final_bytes": 2092,
+      "llm_improved_over_classical": true,
+      "gain_over_classical": 1.34,
+      "gain_vs_zstd19": 6.27,
+      "prog_bytes": 49,
+      "residual_bytes": 1983,
+      "decompress_mb_s": 32.61,
+      "sha256_verified": true,
+      "rounds_run": 4,
+      "compile_errors_caught": 0,
+      "vm_traps_caught": 0,
+      "prompt_tokens": 15072,
+      "completion_tokens": 431,
+      "thinking_tokens": 0,
+      "latency_ms": 15918.4,
+      "uncached_latency_ms": 15918.4,
+      "estimated_usd": 0.00168,
+      "uncached_estimated_usd": 0.00168,
+      "best_kollang_source": "for i in range(0, N):\n    emit(i * theta[0] + 500)",
+      "round_statuses": [
+        {
+          "round": 1,
+          "status": "OK",
+          "total_bytes": 2032,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 2,
+          "status": "OK",
+          "total_bytes": 4178,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 3,
+          "status": "OK",
+          "total_bytes": 2352,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 4,
+          "status": "OK",
+          "total_bytes": 2561,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        }
+      ]
+    },
+    {
+      "filename": "t1_pi_ascii_50k.txt",
+      "tier": "Tier1_KnownMath",
+      "description": "First 50,000 ASCII digits of pi (Phase 1 Classical control; Phase 2 target)",
+      "raw_bytes": 50000,
+      "zstd19_bytes": 21963,
+      "xz9_bytes": 21956,
+      "phase1_classical_bytes": 20866,
+      "llm_round1_single_shot_bytes": 20866,
+      "hybrid_final_bytes": 20866,
+      "llm_improved_over_classical": false,
+      "gain_over_classical": 1.0,
+      "gain_vs_zstd19": 1.05,
+      "prog_bytes": 1,
+      "residual_bytes": 20804,
+      "decompress_mb_s": 47.36,
+      "sha256_verified": true,
+      "rounds_run": 4,
+      "compile_errors_caught": 1,
+      "vm_traps_caught": 0,
+      "prompt_tokens": 10434,
+      "completion_tokens": 680,
+      "thinking_tokens": 0,
+      "latency_ms": 20618.6,
+      "uncached_latency_ms": 20618.6,
+      "estimated_usd": 0.001315,
+      "uncached_estimated_usd": 0.001315,
+      "best_kollang_source": "",
+      "round_statuses": [
+        {
+          "round": 1,
+          "status": "COMPILE_ERROR",
+          "total_bytes": null,
+          "codec": "",
+          "error": "Line 3: theta[...] index must be an integer constant"
+        },
+        {
+          "round": 2,
+          "status": "OK",
+          "total_bytes": 22403,
+          "codec": "SPLIT_ESCAPE_RANS",
+          "error": ""
+        },
+        {
+          "round": 3,
+          "status": "OK",
+          "total_bytes": 25073,
+          "codec": "LPC_AR_ZIGZAG_RANS",
+          "error": ""
+        },
+        {
+          "round": 4,
+          "status": "OK",
+          "total_bytes": 24992,
+          "codec": "LPC_AR_ZIGZAG_RANS",
+          "error": ""
+        }
+      ]
+    }
+  ]
+}

@@ -1,13 +1,17 @@
-"""KolLang: Human-Readable Pythonic DSL -> Compact KolVM v0.1 Bytecode Compiler.
+"""KolLang v0.2: Pythonic DSL -> Compact KolVM v0.2 Bytecode Compiler.
 
 Supports:
-  - Variables (up to 11 live scalar i64 regs), `mem[idx]` scratchpad (4096 words)
-  - Control flow: `for i in range(...)`, `while cond:`, `if / elif / else`
-  - Operators: `+`, `-`, `*`, `//`, `%`, `&`, `|`, `^`, `<<`, `>>`, `<`, `<=`, `>`, `>=`, `==`, `!=`
-  - Deterministic fixed-point intrinsics: `FX(lit)`, `fx_mul`, `fx_div`, `fx_sin`, `fx_cos`, `fx_sqrt`
-  - Parameterized slots: `theta[k]` and `FX(theta[k])` for automatic L1/RANSAC constant polishing
-  - Cross-channel causal reads: `ch(k, idx)`, `ch_i32(k, idx)`, `ch_u8(k, idx)`
-  - Built-ins: `N` (element count), `emit(x)`, `emit_u8(x)`, `emit_i32(x)`, `shr_u(a, b)`, `halt()`
+  - Variables: 11 fast scalar i64 registers (`r0..r10`) + automatic transparent spilling to
+    top of scratchpad (`mem[4032..4095]`, up to 75 live scalar variables!) + `mem[0..4031]` user array
+  - Scoped `for`-loop stop registers (zero register leaks across sequential loops — fixes BUG-CODE-05)
+  - Control flow: `for i in range(start, stop[, +/-step])`, `while cond:`, `if / elif / else`, `break`, `continue`
+  - Operators: `+`, `-`, `*`, `//` (exact Python Euclidean `Op.DIV_EUCLID`), `%`, `**` (const int power),
+    `&`, `|`, `^`, `<<`, `>>`, `and`, `or`, `not`, chained comparisons (`0 <= x < 10`), tuple unpacking (`a, b = b, a + b`),
+    augmented assignments on both variables and `mem[idx]`
+  - Deterministic I32F32 fixed-point intrinsics: `FX(lit)`, `fx_mul`, `fx_div`, `fx_sin`, `fx_cos`,
+    `fx_sqrt`, `fx_exp`, `fx_ln`, plus integer `abs`, `min`, `max`, `shr_u`, `div_trunc`
+  - Parameterized slots: `theta[k]` and `FX(theta[k])` for automatic hybrid discrete/FX L1 polishing
+  - Multi-width support (`elem_width in {1, 2, 4, 8}`): `N`, `emit`, `emit_u8/i16/i32/i64`, `ch`, `ch_u8/i16/i32/i64`
 """
 
 from __future__ import annotations
@@ -17,11 +21,24 @@ import re
 from dataclasses import dataclass
 from typing import Optional, Sequence
 
-from kol.asm import FX_ONE, Op, encode_i32, encode_i64
+from kol.asm import (
+    EMIT_OP_FOR_WIDTH,
+    FX_ONE,
+    I64_MAX,
+    I64_MIN,
+    READ_CH_OP_FOR_WIDTH,
+    SHIFT_FOR_WIDTH,
+    Op,
+    encode_i32,
+    encode_i64,
+    to_fx,
+)
 
 MAX_USER_REGS = 11  # r0..r10 user vars; r11..r15 expression scratch stack
 FIRST_TMP_REG = 11
 MAX_REG = 16
+SPILL_MEM_BASE = 4032
+SPILL_MEM_SLOTS = 64  # mem[4032..4095] reserved for automatic register spill
 
 
 class KolCompileError(Exception):
@@ -94,7 +111,6 @@ def extract_theta_spec(source: str) -> tuple[list[int], list[float], list[bool]]
     if not indices:
         return [], [], []
 
-    # Parse optional `# theta_init = [1.0, 2.0, ...]` comment hint
     init_vals = [1.0] * len(indices)
     m = re.search(r"#\s*theta_init\s*=\s*\[([^\]]+)\]", source)
     if m:
@@ -113,16 +129,27 @@ def extract_theta_spec(source: str) -> tuple[list[int], list[float], list[bool]]
     return indices, init_vals, is_fx
 
 
+@dataclass
+class _VarLoc:
+    is_spill: bool
+    slot: int  # register 0..10 if not is_spill, else scratchpad address SPILL_MEM_BASE + k
+
+
 class _KolCompiler:
     def __init__(self, elem_width: int = 4, theta: Optional[Sequence[float]] = None) -> None:
-        if elem_width not in (1, 2, 4):
-            raise KolCompileError(f"Unsupported elem_width {elem_width}", hint="Use 1, 2, or 4.")
+        if elem_width not in (1, 2, 4, 8):
+            raise KolCompileError(f"Unsupported elem_width {elem_width}", hint="Use 1, 2, 4, or 8.")
         self.elem_width = elem_width
         self.theta = list(theta) if theta is not None else []
         self.ir: list[_IrItem] = []
-        self.vars: dict[str, int] = {}
+        self.vars: dict[str, _VarLoc] = {}
+        self.free_user_regs: list[int] = list(range(MAX_USER_REGS - 1, -1, -1))
+        self.free_spill_addrs: list[int] = list(
+            range(SPILL_MEM_BASE + SPILL_MEM_SLOTS - 1, SPILL_MEM_BASE - 1, -1)
+        )
         self.tmp_top: int = FIRST_TMP_REG
         self.label_counter: int = 0
+        self.loop_stack: list[tuple[str, str]] = []  # (continue_label, break_label)
 
     def _new_label(self, prefix: str) -> str:
         self.label_counter += 1
@@ -131,21 +158,63 @@ class _KolCompiler:
     def _emit_raw(self, data: bytes) -> None:
         self.ir.append(_RawOp(data))
 
-    def _emit_load_imm(self, rd: int, val: int) -> None:
+    def _emit_load_imm(self, rd: int, val: int, line: int = 0) -> None:
+        if val < I64_MIN or val > I64_MAX:
+            raise KolCompileError(f"Integer literal {val} overflows signed 64-bit i64 range", line=line)
         self._emit_raw(bytes([Op.LOAD_IMM, rd]) + encode_i64(val))
 
-    def _get_or_alloc_var(self, name: str, line: int) -> int:
+    def _alloc_slot(self, line: int, label: str) -> _VarLoc:
+        if self.free_user_regs:
+            return _VarLoc(False, self.free_user_regs.pop())
+        if self.free_spill_addrs:
+            return _VarLoc(True, self.free_spill_addrs.pop())
+        raise KolCompileError(
+            f"Too many live scalar variables (max {MAX_USER_REGS + SPILL_MEM_SLOTS}) when declaring '{label}'",
+            line=line,
+            hint="Reuse variable names or store arrays/state in `mem[idx]`.",
+        )
+
+    def _free_slot(self, loc: _VarLoc) -> None:
+        if loc.is_spill:
+            self.free_spill_addrs.append(loc.slot)
+        else:
+            self.free_user_regs.append(loc.slot)
+
+    def _get_or_alloc_var(self, name: str, line: int) -> _VarLoc:
         if name in self.vars:
             return self.vars[name]
-        if len(self.vars) >= MAX_USER_REGS:
-            raise KolCompileError(
-                f"Too many live scalar variables (max {MAX_USER_REGS}) when declaring '{name}'",
-                line=line,
-                hint="Reuse variable names or store arrays/state in `mem[idx]`.",
-            )
-        reg = len(self.vars)
-        self.vars[name] = reg
-        return reg
+        loc = self._alloc_slot(line, name)
+        self.vars[name] = loc
+        return loc
+
+    def _load_loc_into(self, loc: _VarLoc, dst: int, line: int) -> None:
+        if not loc.is_spill:
+            if loc.slot != dst:
+                self._emit_raw(bytes([Op.MOV, dst, loc.slot]))
+        else:
+            t_addr = self._alloc_tmp(line)
+            self._emit_load_imm(t_addr, loc.slot, line)
+            self._emit_raw(bytes([Op.MEM_LOAD, dst, t_addr]))
+            self._free_tmp(t_addr)
+
+    def _store_reg_to_loc(self, src: int, loc: _VarLoc, line: int) -> None:
+        if not loc.is_spill:
+            if loc.slot != src:
+                self._emit_raw(bytes([Op.MOV, loc.slot, src]))
+        else:
+            t_addr = self._alloc_tmp(line)
+            self._emit_load_imm(t_addr, loc.slot, line)
+            self._emit_raw(bytes([Op.MEM_STORE, t_addr, src]))
+            self._free_tmp(t_addr)
+
+    def _compile_expr_to_loc(self, expr: ast.AST, loc: _VarLoc, line: int) -> None:
+        if not loc.is_spill:
+            self._compile_expr_into(expr, loc.slot)
+        else:
+            t_val = self._alloc_tmp(line)
+            self._compile_expr_into(expr, t_val)
+            self._store_reg_to_loc(t_val, loc, line)
+            self._free_tmp(t_val)
 
     def _alloc_tmp(self, line: int) -> int:
         if self.tmp_top >= MAX_REG:
@@ -162,6 +231,24 @@ class _KolCompiler:
         if reg >= FIRST_TMP_REG:
             assert reg == self.tmp_top - 1, "LIFO scratch register mismatch"
             self.tmp_top -= 1
+
+    def _is_const_fx_expr(self, node: ast.AST) -> bool:
+        """True iff `node` is a purely compile-time numeric/theta expression (fixes BUG-CODE-13)."""
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            return True
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+            return self._is_const_fx_expr(node.operand)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
+            return self._is_const_fx_expr(node.left) and self._is_const_fx_expr(node.right)
+        if (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.value, ast.Name)
+            and node.value.id in ("theta", "THETA")
+            and isinstance(node.slice, ast.Constant)
+            and isinstance(node.slice.value, int)
+        ):
+            return True
+        return False
 
     def _eval_const_number(self, node: ast.AST, line: int) -> float:
         """Evaluate a constant numeric expression (possibly containing `theta[k]`) for `FX(...)`."""
@@ -203,15 +290,43 @@ class _KolCompiler:
             hint="Use e.g. `FX(0.025)` or `FX(theta[0])`.",
         )
 
+    def _emit_single_cmp(self, cmp_op: ast.cmpop, dst: int, r_lhs: int, r_rhs: int, line: int) -> None:
+        if isinstance(cmp_op, ast.Lt):
+            self._emit_raw(bytes([Op.CMP_LT, dst, r_lhs, r_rhs]))
+        elif isinstance(cmp_op, ast.Eq):
+            self._emit_raw(bytes([Op.CMP_EQ, dst, r_lhs, r_rhs]))
+        elif isinstance(cmp_op, ast.Gt):
+            self._emit_raw(bytes([Op.CMP_LT, dst, r_rhs, r_lhs]))
+        elif isinstance(cmp_op, ast.NotEq):
+            self._emit_raw(bytes([Op.CMP_EQ, dst, r_lhs, r_rhs]))
+            t1 = self._alloc_tmp(line)
+            self._emit_load_imm(t1, 1, line)
+            self._emit_raw(bytes([Op.XOR, dst, dst, t1]))
+            self._free_tmp(t1)
+        elif isinstance(cmp_op, ast.LtE):
+            self._emit_raw(bytes([Op.CMP_LT, dst, r_rhs, r_lhs]))
+            t1 = self._alloc_tmp(line)
+            self._emit_load_imm(t1, 1, line)
+            self._emit_raw(bytes([Op.XOR, dst, dst, t1]))
+            self._free_tmp(t1)
+        elif isinstance(cmp_op, ast.GtE):
+            self._emit_raw(bytes([Op.CMP_LT, dst, r_lhs, r_rhs]))
+            t1 = self._alloc_tmp(line)
+            self._emit_load_imm(t1, 1, line)
+            self._emit_raw(bytes([Op.XOR, dst, dst, t1]))
+            self._free_tmp(t1)
+        else:
+            raise KolCompileError(f"Unsupported comparison {type(cmp_op).__name__}", line=line)
+
     def _compile_expr_into(self, node: ast.AST, dst: int) -> None:
         line = getattr(node, "lineno", 0)
 
         if isinstance(node, ast.Constant):
             if isinstance(node.value, bool):
-                self._emit_load_imm(dst, 1 if node.value else 0)
+                self._emit_load_imm(dst, 1 if node.value else 0, line)
                 return
             if isinstance(node.value, int):
-                self._emit_load_imm(dst, node.value)
+                self._emit_load_imm(dst, node.value, line)
                 return
             raise KolCompileError(
                 f"Floating-point literal {node.value!r} is disallowed outside FX(...)",
@@ -222,14 +337,10 @@ class _KolCompiler:
         if isinstance(node, ast.Name):
             if node.id == "N":
                 self._emit_raw(bytes([Op.OUT_LEN, dst]))
-                if self.elem_width == 4:
+                sh = SHIFT_FOR_WIDTH[self.elem_width]
+                if sh > 0:
                     t = self._alloc_tmp(line)
-                    self._emit_load_imm(t, 2)
-                    self._emit_raw(bytes([Op.SHR, dst, dst, t]))
-                    self._free_tmp(t)
-                elif self.elem_width == 2:
-                    t = self._alloc_tmp(line)
-                    self._emit_load_imm(t, 1)
+                    self._emit_load_imm(t, sh, line)
                     self._emit_raw(bytes([Op.SHR, dst, dst, t]))
                     self._free_tmp(t)
                 return
@@ -242,9 +353,7 @@ class _KolCompiler:
                     line=line,
                     hint="Initialize variables before reading them, or use built-in `N`.",
                 )
-            src = self.vars[node.id]
-            if src != dst:
-                self._emit_raw(bytes([Op.MOV, dst, src]))
+            self._load_loc_into(self.vars[node.id], dst, line)
             return
 
         if isinstance(node, ast.Subscript):
@@ -254,7 +363,7 @@ class _KolCompiler:
                 idx = node.slice.value
                 if idx < 0 or idx >= len(self.theta):
                     raise KolCompileError(f"theta[{idx}] missing value", line=line)
-                self._emit_load_imm(dst, int(round(self.theta[idx])))
+                self._emit_load_imm(dst, int(round(self.theta[idx])), line)
                 return
             if isinstance(node.value, ast.Name) and node.value.id == "mem":
                 t_idx = self._alloc_tmp(line)
@@ -267,10 +376,10 @@ class _KolCompiler:
         if isinstance(node, ast.UnaryOp):
             if isinstance(node.op, ast.USub):
                 if isinstance(node.operand, ast.Constant) and isinstance(node.operand.value, int):
-                    self._emit_load_imm(dst, -node.operand.value)
+                    self._emit_load_imm(dst, -node.operand.value, line)
                     return
                 t_zero = self._alloc_tmp(line)
-                self._emit_load_imm(t_zero, 0)
+                self._emit_load_imm(t_zero, 0, line)
                 self._compile_expr_into(node.operand, dst)
                 self._emit_raw(bytes([Op.SUB, dst, t_zero, dst]))
                 self._free_tmp(t_zero)
@@ -280,14 +389,14 @@ class _KolCompiler:
                 return
             if isinstance(node.op, ast.Invert):
                 t_neg1 = self._alloc_tmp(line)
-                self._emit_load_imm(t_neg1, -1)
+                self._emit_load_imm(t_neg1, -1, line)
                 self._compile_expr_into(node.operand, dst)
                 self._emit_raw(bytes([Op.XOR, dst, dst, t_neg1]))
                 self._free_tmp(t_neg1)
                 return
             if isinstance(node.op, ast.Not):
                 t_zero = self._alloc_tmp(line)
-                self._emit_load_imm(t_zero, 0)
+                self._emit_load_imm(t_zero, 0, line)
                 self._compile_expr_into(node.operand, dst)
                 self._emit_raw(bytes([Op.CMP_EQ, dst, dst, t_zero]))
                 self._free_tmp(t_zero)
@@ -295,11 +404,39 @@ class _KolCompiler:
             raise KolCompileError(f"Unsupported unary operator {type(node.op).__name__}", line=line)
 
         if isinstance(node, ast.BinOp):
+            # Constant integer power `base ** k` via unrolled binary exponentiation!
+            if isinstance(node.op, ast.Pow):
+                if not (isinstance(node.right, ast.Constant) and isinstance(node.right.value, int) and 0 <= node.right.value <= 16):
+                    raise KolCompileError(
+                        "Power `**` requires an integer constant exponent in 0..=16",
+                        line=line,
+                        hint="Use e.g. `x ** 2` or `x ** 3`, or `fx_exp(fx_mul(b, fx_ln(a)))`.",
+                    )
+                exp = node.right.value
+                if exp == 0:
+                    self._emit_load_imm(dst, 1, line)
+                    return
+                if exp == 1:
+                    self._compile_expr_into(node.left, dst)
+                    return
+                t_base = self._alloc_tmp(line)
+                self._compile_expr_into(node.left, t_base)
+                self._emit_load_imm(dst, 1, line)
+                e = exp
+                while e > 0:
+                    if e & 1:
+                        self._emit_raw(bytes([Op.MUL, dst, dst, t_base]))
+                    e >>= 1
+                    if e > 0:
+                        self._emit_raw(bytes([Op.MUL, t_base, t_base, t_base]))
+                self._free_tmp(t_base)
+                return
+
             op_map = {
                 ast.Add: Op.ADD,
                 ast.Sub: Op.SUB,
                 ast.Mult: Op.MUL,
-                ast.FloorDiv: Op.DIV,
+                ast.FloorDiv: Op.DIV_EUCLID,  # Exact Python Euclidean floor division (BUG-CODE-04!)
                 ast.Mod: Op.MOD,
                 ast.BitAnd: Op.AND,
                 ast.BitOr: Op.OR,
@@ -320,37 +457,52 @@ class _KolCompiler:
             self._free_tmp(t_rhs)
             return
 
+        if isinstance(node, ast.BoolOp):
+            # Short-circuiting `and` / `or` returning boolean 0 or 1
+            end_lbl = self._new_label("bool_end")
+            is_and = isinstance(node.op, ast.And)
+            t_zero = self._alloc_tmp(line)
+            self._emit_load_imm(t_zero, 0, line)
+            for idx_v, val in enumerate(node.values):
+                self._compile_expr_into(val, dst)
+                # Normalize dst to 0/1: `dst != 0`
+                self._emit_raw(bytes([Op.CMP_EQ, dst, dst, t_zero]))
+                t1 = self._alloc_tmp(line)
+                self._emit_load_imm(t1, 1, line)
+                self._emit_raw(bytes([Op.XOR, dst, dst, t1]))
+                self._free_tmp(t1)
+                if idx_v + 1 < len(node.values):
+                    self.ir.append(_Jump(Op.JZ if is_and else Op.JNZ, dst, end_lbl))
+            self._free_tmp(t_zero)
+            self.ir.append(_Label(end_lbl))
+            return
+
         if isinstance(node, ast.Compare):
-            if len(node.ops) != 1 or len(node.comparators) != 1:
-                raise KolCompileError("Chained comparisons are not supported", line=line)
-            cmp_op = node.ops[0]
-            self._compile_expr_into(node.left, dst)
-            t_rhs = self._alloc_tmp(line)
-            self._compile_expr_into(node.comparators[0], t_rhs)
-            if isinstance(cmp_op, ast.Lt):
-                self._emit_raw(bytes([Op.CMP_LT, dst, dst, t_rhs]))
-            elif isinstance(cmp_op, ast.Eq):
-                self._emit_raw(bytes([Op.CMP_EQ, dst, dst, t_rhs]))
-            elif isinstance(cmp_op, ast.Gt):
-                self._emit_raw(bytes([Op.CMP_LT, dst, t_rhs, dst]))
-            elif isinstance(cmp_op, ast.NotEq):
-                self._emit_raw(bytes([Op.CMP_EQ, dst, dst, t_rhs]))
-                self._emit_load_imm(t_rhs, 1)
-                self._emit_raw(bytes([Op.XOR, dst, dst, t_rhs]))
-            elif isinstance(cmp_op, ast.LtE):
-                # a <= b  <=>  !(b < a)
-                self._emit_raw(bytes([Op.CMP_LT, dst, t_rhs, dst]))
-                self._emit_load_imm(t_rhs, 1)
-                self._emit_raw(bytes([Op.XOR, dst, dst, t_rhs]))
-            elif isinstance(cmp_op, ast.GtE):
-                # a >= b  <=>  !(a < b)
-                self._emit_raw(bytes([Op.CMP_LT, dst, dst, t_rhs]))
-                self._emit_load_imm(t_rhs, 1)
-                self._emit_raw(bytes([Op.XOR, dst, dst, t_rhs]))
-            else:
+            if len(node.ops) == 1:
+                self._compile_expr_into(node.left, dst)
+                t_rhs = self._alloc_tmp(line)
+                self._compile_expr_into(node.comparators[0], t_rhs)
+                self._emit_single_cmp(node.ops[0], dst, dst, t_rhs, line)
                 self._free_tmp(t_rhs)
-                raise KolCompileError(f"Unsupported comparison {type(cmp_op).__name__}", line=line)
+                return
+            # Chained comparisons: `a op1 b op2 c ...` with short-circuiting and single eval of middle terms!
+            false_lbl = self._new_label("cmp_false")
+            end_lbl = self._new_label("cmp_end")
+            t_lhs = self._alloc_tmp(line)
+            t_rhs = self._alloc_tmp(line)
+            self._compile_expr_into(node.left, t_lhs)
+            for op, comp in zip(node.ops, node.comparators):
+                self._compile_expr_into(comp, t_rhs)
+                self._emit_single_cmp(op, dst, t_lhs, t_rhs, line)
+                self.ir.append(_Jump(Op.JZ, dst, false_lbl))
+                self._emit_raw(bytes([Op.MOV, t_lhs, t_rhs]))
             self._free_tmp(t_rhs)
+            self._free_tmp(t_lhs)
+            self._emit_load_imm(dst, 1, line)
+            self.ir.append(_Jump(Op.JMP, None, end_lbl))
+            self.ir.append(_Label(false_lbl))
+            self._emit_load_imm(dst, 0, line)
+            self.ir.append(_Label(end_lbl))
             return
 
         if isinstance(node, ast.IfExp):
@@ -372,35 +524,58 @@ class _KolCompiler:
             if fn in ("FX", "fx"):
                 if len(node.args) != 1:
                     raise KolCompileError("FX(x) expects exactly 1 argument", line=line)
-                try:
-                    val = self._eval_const_number(node.args[0], line)
-                    self._emit_load_imm(dst, int(round(val * FX_ONE)))
-                except KolCompileError:
-                    # Runtime integer -> I32F32 conversion (`x << 32`)!
-                    self._compile_expr_into(node.args[0], dst)
+                arg0 = node.args[0]
+                if self._is_const_fx_expr(arg0):
+                    # Compile-time constant / theta expression -> errors propagate cleanly (BUG-CODE-13!)
+                    val = self._eval_const_number(arg0, line)
+                    try:
+                        fx_int = to_fx(val)
+                    except OverflowError as oe:
+                        raise KolCompileError(str(oe), line=line) from oe
+                    self._emit_load_imm(dst, fx_int, line)
+                else:
+                    # Runtime integer expression -> I32F32 (`x << 32`)
+                    self._compile_expr_into(arg0, dst)
                     t_sh = self._alloc_tmp(line)
-                    self._emit_load_imm(t_sh, 32)
+                    self._emit_load_imm(t_sh, 32, line)
                     self._emit_raw(bytes([Op.SHL, dst, dst, t_sh]))
                     self._free_tmp(t_sh)
                 return
-            if fn in ("fx_sin", "fx_cos", "fx_sqrt"):
+
+            if fn in ("fx_sin", "fx_cos", "fx_sqrt", "fx_exp", "fx_ln", "abs"):
                 if len(node.args) != 1:
                     raise KolCompileError(f"{fn}(x) expects 1 argument", line=line)
-                op = {"fx_sin": Op.FX_SIN, "fx_cos": Op.FX_COS, "fx_sqrt": Op.FX_SQRT}[fn]
+                op = {
+                    "fx_sin": Op.FX_SIN,
+                    "fx_cos": Op.FX_COS,
+                    "fx_sqrt": Op.FX_SQRT,
+                    "fx_exp": Op.FX_EXP,
+                    "fx_ln": Op.FX_LN,
+                    "abs": Op.ABS,
+                }[fn]
                 self._compile_expr_into(node.args[0], dst)
                 self._emit_raw(bytes([op, dst, dst]))
                 return
-            if fn in ("fx_mul", "fx_div", "shr_u"):
+
+            if fn in ("fx_mul", "fx_div", "shr_u", "min", "max", "div_trunc"):
                 if len(node.args) != 2:
                     raise KolCompileError(f"{fn}(a, b) expects 2 arguments", line=line)
-                op = {"fx_mul": Op.FX_MUL, "fx_div": Op.FX_DIV, "shr_u": Op.SHR_U}[fn]
+                op = {
+                    "fx_mul": Op.FX_MUL,
+                    "fx_div": Op.FX_DIV,
+                    "shr_u": Op.SHR_U,
+                    "min": Op.MIN,
+                    "max": Op.MAX,
+                    "div_trunc": Op.DIV,
+                }[fn]
                 self._compile_expr_into(node.args[0], dst)
                 t_b = self._alloc_tmp(line)
                 self._compile_expr_into(node.args[1], t_b)
                 self._emit_raw(bytes([op, dst, dst, t_b]))
                 self._free_tmp(t_b)
                 return
-            if fn in ("ch", "ch_i32", "ch_u8"):
+
+            if fn in ("ch", "ch_u8", "ch_i16", "ch_i32", "ch_i64"):
                 if len(node.args) != 2:
                     raise KolCompileError(f"{fn}(channel_idx, pos) expects 2 arguments", line=line)
                 if not (isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, int)):
@@ -410,15 +585,21 @@ class _KolCompiler:
                     raise KolCompileError(f"Channel index {ch_idx} out of range 0..63", line=line)
                 t_pos = self._alloc_tmp(line)
                 self._compile_expr_into(node.args[1], t_pos)
-                use_u8 = fn == "ch_u8" or (fn == "ch" and self.elem_width == 1)
-                op = Op.READ_CH_U8 if use_u8 else Op.READ_CH_I32LE
+                op = {
+                    "ch": READ_CH_OP_FOR_WIDTH[self.elem_width],
+                    "ch_u8": Op.READ_CH_U8,
+                    "ch_i16": Op.READ_CH_I16LE,
+                    "ch_i32": Op.READ_CH_I32LE,
+                    "ch_i64": Op.READ_CH_I64LE,
+                }[fn]
                 self._emit_raw(bytes([op, dst, ch_idx, t_pos]))
                 self._free_tmp(t_pos)
                 return
+
             raise KolCompileError(
                 f"Unknown function '{fn}'",
                 line=line,
-                hint="Allowed intrinsics: FX, fx_mul, fx_div, fx_sin, fx_cos, fx_sqrt, shr_u, ch, ch_i32, ch_u8.",
+                hint="Allowed intrinsics: FX, fx_mul, fx_div, fx_sin, fx_cos, fx_sqrt, fx_exp, fx_ln, abs, min, max, shr_u, div_trunc, ch, ch_u8/i16/i32/i64.",
             )
 
         raise KolCompileError(f"Unsupported expression node {type(node).__name__}", line=line)
@@ -428,12 +609,38 @@ class _KolCompiler:
 
         if isinstance(stmt, ast.Assign):
             if len(stmt.targets) != 1:
-                raise KolCompileError("Multi-target assignments are not supported", line=line)
+                raise KolCompileError("Chained assignments (`a = b = 1`) are not supported", line=line)
             target = stmt.targets[0]
-            if isinstance(target, ast.Name):
-                rd = self._get_or_alloc_var(target.id, line)
-                self._compile_expr_into(stmt.value, rd)
+            # Tuple unpacking: `a, b = b, a + b`
+            if isinstance(target, (ast.Tuple, ast.List)):
+                if not isinstance(stmt.value, (ast.Tuple, ast.List)) or len(target.elts) != len(stmt.value.elts):
+                    raise KolCompileError("Tuple unpacking requires matching tuple length on both sides", line=line)
+                # Evaluate ALL RHS expressions into scoped temporary slots BEFORE writing targets!
+                temp_locs: list[_VarLoc] = []
+                for expr_e in stmt.value.elts:
+                    tl = self._alloc_slot(line, "__unpack_tmp")
+                    self._compile_expr_to_loc(expr_e, tl, line)
+                    temp_locs.append(tl)
+                for tgt_e, tl in zip(target.elts, temp_locs):
+                    if isinstance(tgt_e, ast.Name):
+                        dst_loc = self._get_or_alloc_var(tgt_e.id, line)
+                        t_v = self._alloc_tmp(line)
+                        self._load_loc_into(tl, t_v, line)
+                        self._store_reg_to_loc(t_v, dst_loc, line)
+                        self._free_tmp(t_v)
+                    else:
+                        for x in temp_locs:
+                            self._free_slot(x)
+                        raise KolCompileError("Tuple unpacking targets must be variable names", line=line)
+                for tl in reversed(temp_locs):
+                    self._free_slot(tl)
                 return
+
+            if isinstance(target, ast.Name):
+                loc = self._get_or_alloc_var(target.id, line)
+                self._compile_expr_to_loc(stmt.value, loc, line)
+                return
+
             if (
                 isinstance(target, ast.Subscript)
                 and isinstance(target.value, ast.Name)
@@ -447,28 +654,66 @@ class _KolCompiler:
                 self._free_tmp(t_val)
                 self._free_tmp(t_addr)
                 return
-            raise KolCompileError("Assignment target must be a variable or `mem[idx]`", line=line)
+            raise KolCompileError("Assignment target must be a variable, tuple, or `mem[idx]`", line=line)
 
         if isinstance(stmt, ast.AugAssign):
-            if not isinstance(stmt.target, ast.Name):
-                raise KolCompileError("Augmented assignment only supported on variables", line=line)
-            synth = ast.Assign(
-                targets=[stmt.target],
-                value=ast.BinOp(left=ast.Name(id=stmt.target.id, ctx=ast.Load()), op=stmt.op, right=stmt.value),
-                lineno=line,
-            )
-            self._compile_stmt(synth)
-            return
+            if isinstance(stmt.target, ast.Name):
+                synth = ast.Assign(
+                    targets=[stmt.target],
+                    value=ast.BinOp(left=ast.Name(id=stmt.target.id, ctx=ast.Load()), op=stmt.op, right=stmt.value),
+                    lineno=line,
+                )
+                self._compile_stmt(synth)
+                return
+            if (
+                isinstance(stmt.target, ast.Subscript)
+                and isinstance(stmt.target.value, ast.Name)
+                and stmt.target.value.id == "mem"
+            ):
+                # Evaluate address ONCE, load, apply op, store back!
+                op_map = {
+                    ast.Add: Op.ADD,
+                    ast.Sub: Op.SUB,
+                    ast.Mult: Op.MUL,
+                    ast.FloorDiv: Op.DIV_EUCLID,
+                    ast.Mod: Op.MOD,
+                    ast.BitAnd: Op.AND,
+                    ast.BitOr: Op.OR,
+                    ast.BitXor: Op.XOR,
+                    ast.LShift: Op.SHL,
+                    ast.RShift: Op.SHR,
+                }
+                if type(stmt.op) not in op_map:
+                    raise KolCompileError(f"Unsupported augmented op {type(stmt.op).__name__} on mem[]", line=line)
+                t_addr = self._alloc_tmp(line)
+                t_cur = self._alloc_tmp(line)
+                t_rhs = self._alloc_tmp(line)
+                self._compile_expr_into(stmt.target.slice, t_addr)
+                self._emit_raw(bytes([Op.MEM_LOAD, t_cur, t_addr]))
+                self._compile_expr_into(stmt.value, t_rhs)
+                self._emit_raw(bytes([op_map[type(stmt.op)], t_cur, t_cur, t_rhs]))
+                self._emit_raw(bytes([Op.MEM_STORE, t_addr, t_cur]))
+                self._free_tmp(t_rhs)
+                self._free_tmp(t_cur)
+                self._free_tmp(t_addr)
+                return
+            raise KolCompileError("Augmented assignment only supported on variables or `mem[idx]`", line=line)
 
         if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Name):
             fn = stmt.value.func.id
-            if fn in ("emit", "emit_i32", "emit_u8"):
+            if fn in ("emit", "emit_u8", "emit_i16", "emit_i32", "emit_i64"):
                 if len(stmt.value.args) != 1:
                     raise KolCompileError(f"{fn}(val) expects 1 argument", line=line)
                 t_v = self._alloc_tmp(line)
                 self._compile_expr_into(stmt.value.args[0], t_v)
-                use_u8 = fn == "emit_u8" or (fn == "emit" and self.elem_width == 1)
-                self._emit_raw(bytes([Op.EMIT_U8 if use_u8 else Op.EMIT_I32LE, t_v]))
+                op = {
+                    "emit": EMIT_OP_FOR_WIDTH[self.elem_width],
+                    "emit_u8": Op.EMIT_U8,
+                    "emit_i16": Op.EMIT_I16LE,
+                    "emit_i32": Op.EMIT_I32LE,
+                    "emit_i64": Op.EMIT_I64LE,
+                }[fn]
+                self._emit_raw(bytes([op, t_v]))
                 self._free_tmp(t_v)
                 return
             if fn == "halt":
@@ -501,8 +746,10 @@ class _KolCompiler:
             self._compile_expr_into(stmt.test, t_cond)
             self.ir.append(_Jump(Op.JZ, t_cond, end_lbl))
             self._free_tmp(t_cond)
+            self.loop_stack.append((start_lbl, end_lbl))
             for s in stmt.body:
                 self._compile_stmt(s)
+            self.loop_stack.pop()
             self.ir.append(_Jump(Op.JMP, None, start_lbl))
             self.ir.append(_Label(end_lbl))
             return
@@ -519,59 +766,121 @@ class _KolCompiler:
                 raise KolCompileError("For-loops only support `range(stop)` or `range(start, stop[, step])`", line=line)
 
             args = stmt.iter.args
-            var_reg = self._get_or_alloc_var(stmt.target.id, line)
-            stop_reg = self._get_or_alloc_var(f"__stop_{self.label_counter}", line)
+            var_loc = self._get_or_alloc_var(stmt.target.id, line)
+            # Scoped stop slot — freed when loop exits (fixes BUG-CODE-05!)
+            stop_loc = self._alloc_slot(line, "__for_stop")
+
             if len(args) == 1:
-                self._emit_load_imm(var_reg, 0)
-                self._compile_expr_into(args[0], stop_reg)
+                t0 = self._alloc_tmp(line)
+                self._emit_load_imm(t0, 0, line)
+                self._store_reg_to_loc(t0, var_loc, line)
+                self._free_tmp(t0)
+                self._compile_expr_to_loc(args[0], stop_loc, line)
                 step_val = 1
             elif len(args) == 2:
-                self._compile_expr_into(args[0], var_reg)
-                self._compile_expr_into(args[1], stop_reg)
+                self._compile_expr_to_loc(args[0], var_loc, line)
+                self._compile_expr_to_loc(args[1], stop_loc, line)
                 step_val = 1
             else:
-                self._compile_expr_into(args[0], var_reg)
-                self._compile_expr_into(args[1], stop_reg)
-                if not (isinstance(args[2], ast.Constant) and isinstance(args[2].value, int) and args[2].value > 0):
-                    raise KolCompileError("range() step must be a positive integer constant", line=line)
-                step_val = args[2].value
+                self._compile_expr_to_loc(args[0], var_loc, line)
+                self._compile_expr_to_loc(args[1], stop_loc, line)
+                step_node = args[2]
+                if isinstance(step_node, ast.Constant) and isinstance(step_node.value, int):
+                    step_val = step_node.value
+                elif (
+                    isinstance(step_node, ast.UnaryOp)
+                    and isinstance(step_node.op, ast.USub)
+                    and isinstance(step_node.operand, ast.Constant)
+                    and isinstance(step_node.operand.value, int)
+                ):
+                    step_val = -step_node.operand.value
+                else:
+                    self._free_slot(stop_loc)
+                    raise KolCompileError("range() step must be a non-zero integer constant", line=line)
+                if step_val == 0:
+                    self._free_slot(stop_loc)
+                    raise KolCompileError("range() step cannot be 0", line=line)
 
             start_lbl = self._new_label("for_start")
+            cont_lbl = self._new_label("for_cont")
             end_lbl = self._new_label("for_end")
+
             self.ir.append(_Label(start_lbl))
             t_cmp = self._alloc_tmp(line)
-            self._emit_raw(bytes([Op.CMP_LT, t_cmp, var_reg, stop_reg]))
+            if not var_loc.is_spill and not stop_loc.is_spill:
+                if step_val > 0:
+                    self._emit_raw(bytes([Op.CMP_LT, t_cmp, var_loc.slot, stop_loc.slot]))
+                else:
+                    self._emit_raw(bytes([Op.CMP_LT, t_cmp, stop_loc.slot, var_loc.slot]))
+            else:
+                t_v = self._alloc_tmp(line)
+                t_s = self._alloc_tmp(line)
+                self._load_loc_into(var_loc, t_v, line)
+                self._load_loc_into(stop_loc, t_s, line)
+                if step_val > 0:
+                    self._emit_raw(bytes([Op.CMP_LT, t_cmp, t_v, t_s]))
+                else:
+                    self._emit_raw(bytes([Op.CMP_LT, t_cmp, t_s, t_v]))
+                self._free_tmp(t_s)
+                self._free_tmp(t_v)
             self.ir.append(_Jump(Op.JZ, t_cmp, end_lbl))
             self._free_tmp(t_cmp)
+
+            self.loop_stack.append((cont_lbl, end_lbl))
             for s in stmt.body:
                 self._compile_stmt(s)
+            self.loop_stack.pop()
+
+            self.ir.append(_Label(cont_lbl))
             t_step = self._alloc_tmp(line)
-            self._emit_load_imm(t_step, step_val)
-            self._emit_raw(bytes([Op.ADD, var_reg, var_reg, t_step]))
+            self._emit_load_imm(t_step, step_val, line)
+            if not var_loc.is_spill:
+                self._emit_raw(bytes([Op.ADD, var_loc.slot, var_loc.slot, t_step]))
+            else:
+                t_v = self._alloc_tmp(line)
+                self._load_loc_into(var_loc, t_v, line)
+                self._emit_raw(bytes([Op.ADD, t_v, t_v, t_step]))
+                self._store_reg_to_loc(t_v, var_loc, line)
+                self._free_tmp(t_v)
             self._free_tmp(t_step)
             self.ir.append(_Jump(Op.JMP, None, start_lbl))
             self.ir.append(_Label(end_lbl))
+
+            # Release scoped stop slot back to register/spill pool!
+            self._free_slot(stop_loc)
+            return
+
+        if isinstance(stmt, ast.Break):
+            if not self.loop_stack:
+                raise KolCompileError("'break' outside loop", line=line)
+            self.ir.append(_Jump(Op.JMP, None, self.loop_stack[-1][1]))
+            return
+
+        if isinstance(stmt, ast.Continue):
+            if not self.loop_stack:
+                raise KolCompileError("'continue' outside loop", line=line)
+            self.ir.append(_Jump(Op.JMP, None, self.loop_stack[-1][0]))
             return
 
         if isinstance(stmt, ast.Pass):
             return
 
         if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
-            return  # Allow docstrings cleanly
+            return
 
         raise KolCompileError(
             f"Unsupported statement {type(stmt).__name__}",
             line=line,
-            hint="Allowed statements: assignments, `for ... in range(...)`, `while`, `if/else`, `emit(x)`, `halt()`.",
+            hint="Allowed statements: assignments, tuple unpacking, `for ... in range(...)`, `while`, `if/else`, `break`, `continue`, `emit(x)`, `halt()`.",
         )
 
     def _assemble_ir(self) -> bytes:
-        # Iterative exact byte-offset convergence for variable-length LEB128 jumps!
         jump_sizes: dict[int, int] = {}
         for idx, item in enumerate(self.ir):
             if isinstance(item, _Jump):
                 jump_sizes[idx] = 1 + (1 if item.reg is not None else 0) + 1
 
+        changed = True
         for _ in range(16):
             label_pos: dict[str, int] = {}
             offset = 0
@@ -600,7 +909,9 @@ class _KolCompiler:
             if not changed:
                 break
 
-        # Final emission
+        if changed:
+            raise KolCompileError("Branch offset convergence failed after 16 passes (program too complex/oscillating)")
+
         label_pos = {}
         offset = 0
         for idx, item in enumerate(self.ir):
@@ -644,5 +955,5 @@ def compile_kollang(
     elem_width: int = 4,
     theta: Optional[Sequence[float]] = None,
 ) -> bytes:
-    """Compile a `KolLang` program string directly into compact `KolVM` v0.1 bytecode."""
+    """Compile a `KolLang` program string directly into compact `KolVM` v0.2 bytecode."""
     return _KolCompiler(elem_width=elem_width, theta=theta).compile(source)

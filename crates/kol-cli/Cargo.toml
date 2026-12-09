@@ -1,8 +1,12 @@
 [package]
 name = "kol-cli"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Zero-AI .kol decompressor CLI and Phase 0 verification runner"
+description = "Zero-AI .kol v1/v2 decompressor CLI, worker server, and verification runner"
+
+[features]
+default = ["zstd-codec"]
+zstd-codec = ["kol-core/zstd-codec"]
 
 [dependencies]
 kol-core = { path = "../kol-core" }

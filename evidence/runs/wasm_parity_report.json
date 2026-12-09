@@ -1,79 +1,123 @@
 {
-  "wasm_binary_bytes": 53287,
-  "wasm_binary_kb": 52.04,
+  "wasm_minimal_bytes": 81517,
+  "wasm_minimal_kib": 79.61,
+  "wasm_full_bytes": 145090,
+  "wasm_full_kib": 141.69,
+  "wasm_binary_bytes": 81517,
+  "wasm_binary_kb": 79.61,
   "node_version": "v24.13.0",
   "all_passed": true,
   "results": [
     {
+      "file": "openmeteo_boston_2025_cmin.kol",
+      "engine": "C_wasm_minimal",
+      "type": "bit_exact_parity",
+      "raw_bytes": 403464,
+      "archive_bytes": 34882,
+      "native_x86_sha256": "7ddabcdab4ea348dfe6308d2320d70507b3b776f9e8f7bf157317db91aee1fea",
+      "wasm32_sha256": "7ddabcdab4ea348dfe6308d2320d70507b3b776f9e8f7bf157317db91aee1fea",
+      "bit_exact_match": true,
+      "disasm_channels": 7,
+      "wasm_ms": 108.861,
+      "wasm_mb_s": 3.53,
+      "total_fuel": 219034
+    },
+    {
+      "file": "openmeteo_boston_2025_cfull.kol",
+      "engine": "C_wasm_full",
+      "type": "bit_exact_parity",
+      "raw_bytes": 403464,
+      "archive_bytes": 33414,
+      "native_x86_sha256": "7ddabcdab4ea348dfe6308d2320d70507b3b776f9e8f7bf157317db91aee1fea",
+      "wasm32_sha256": "7ddabcdab4ea348dfe6308d2320d70507b3b776f9e8f7bf157317db91aee1fea",
+      "bit_exact_match": true,
+      "disasm_channels": 7,
+      "wasm_ms": 43.067,
+      "wasm_mb_s": 8.93,
+      "total_fuel": 219034
+    },
+    {
       "file": "t2_unseen_4ch_causal_telemetry.kol",
+      "engine": "C_wasm_minimal",
       "type": "bit_exact_parity",
       "raw_bytes": 200000,
-      "archive_bytes": 11531,
+      "archive_bytes": 11669,
       "native_x86_sha256": "48837d49f4f3859ea8e5fb7d73422281e806f3ddb010452367bb826064fa1c1a",
       "wasm32_sha256": "48837d49f4f3859ea8e5fb7d73422281e806f3ddb010452367bb826064fa1c1a",
       "bit_exact_match": true,
-      "wasm_ms": 26.015,
-      "wasm_mb_s": 7.33,
-      "total_fuel": 600053
+      "disasm_channels": 4,
+      "wasm_ms": 18.892,
+      "wasm_mb_s": 10.1,
+      "total_fuel": 450045
     },
     {
       "file": "t3_iot_telemetry_ascii.kol",
+      "engine": "C_wasm_minimal",
       "type": "bit_exact_parity",
       "raw_bytes": 98559,
-      "archive_bytes": 6144,
+      "archive_bytes": 6292,
       "native_x86_sha256": "f49f1feb5a459fde89057bb31f95875b8fc8420c6a400631468a3cdb40111027",
       "wasm32_sha256": "f49f1feb5a459fde89057bb31f95875b8fc8420c6a400631468a3cdb40111027",
       "bit_exact_match": true,
-      "wasm_ms": 5.772,
-      "wasm_mb_s": 16.28,
-      "total_fuel": 227271
+      "disasm_channels": 5,
+      "wasm_ms": 9.789,
+      "wasm_mb_s": 9.6,
+      "total_fuel": 211271
     },
     {
       "file": "t3_iot_weather_station_5ch.kol",
+      "engine": "C_wasm_minimal",
       "type": "bit_exact_parity",
       "raw_bytes": 200000,
-      "archive_bytes": 17326,
+      "archive_bytes": 18014,
       "native_x86_sha256": "dd8b1d1ab2f7ebf6ede1b86e293906f86703b100509993e329c640404e580ea1",
       "wasm32_sha256": "dd8b1d1ab2f7ebf6ede1b86e293906f86703b100509993e329c640404e580ea1",
       "bit_exact_match": true,
-      "wasm_ms": 15.064,
-      "wasm_mb_s": 12.66,
-      "total_fuel": 710071
+      "disasm_channels": 5,
+      "wasm_ms": 22.798,
+      "wasm_mb_s": 8.37,
+      "total_fuel": 640071
     },
     {
       "file": "t2_unseen_custom_lcg.kol",
+      "engine": "C_wasm_minimal",
       "type": "bit_exact_parity",
       "raw_bytes": 100000,
-      "archive_bytes": 125,
+      "archive_bytes": 128,
       "native_x86_sha256": "c5fb7355eb81e60cf3b5741c35e42b468f585c5130e259e4e9e9545f06bc84ad",
       "wasm32_sha256": "c5fb7355eb81e60cf3b5741c35e42b468f585c5130e259e4e9e9545f06bc84ad",
       "bit_exact_match": true,
-      "wasm_ms": 2.698,
-      "wasm_mb_s": 35.34,
-      "total_fuel": 175010
+      "disasm_channels": 1,
+      "wasm_ms": 5.692,
+      "wasm_mb_s": 16.76,
+      "total_fuel": 175011
     },
     {
       "file": "t2_unseen_dual_harmonic_noisy.kol",
+      "engine": "C_wasm_minimal",
       "type": "bit_exact_parity",
       "raw_bytes": 100000,
-      "archive_bytes": 11690,
+      "archive_bytes": 11604,
       "native_x86_sha256": "1ae5b75ddc83878e2658e1189320f9d28ae547ca471905894ac4b1d2191f72e0",
       "wasm32_sha256": "1ae5b75ddc83878e2658e1189320f9d28ae547ca471905894ac4b1d2191f72e0",
       "bit_exact_match": true,
-      "wasm_ms": 15.293,
-      "wasm_mb_s": 6.24,
-      "total_fuel": 625023
+      "disasm_channels": 1,
+      "wasm_ms": 21.577,
+      "wasm_mb_s": 4.42,
+      "total_fuel": 575024
     },
     {
       "file": "t4_crypto_random_noise.kol",
+      "engine": "C_wasm_minimal",
       "type": "bit_exact_parity",
       "raw_bytes": 100000,
       "archive_bytes": 100052,
       "native_x86_sha256": "b50ac47f5cc7761e43aa889663b4430b978bb1acb02ccc3f45e62e3712c6cc44",
       "wasm32_sha256": "b50ac47f5cc7761e43aa889663b4430b978bb1acb02ccc3f45e62e3712c6cc44",
       "bit_exact_match": true,
-      "wasm_ms": 0.816,
-      "wasm_mb_s": 116.81,
+      "disasm_channels": 0,
+      "wasm_ms": 1.019,
+      "wasm_mb_s": 93.64,
       "total_fuel": 0
     },
     {
@@ -81,14 +125,35 @@
       "type": "adversarial_trap",
       "trapped": true,
       "error": "Vm(OutOfFuel)",
-      "wasm_ms": 1.073
+      "wasm_ms": 2.527
     },
     {
       "file": "attack_100gb_header_bomb.kol",
       "type": "adversarial_trap",
       "trapped": true,
-      "error": "OutputLimitExceeded { declared: 107374182400, limit: 67108864 }",
-      "wasm_ms": 0.089
+      "error": "OutputLimitExceeded { declared: 107374182400, limit: 268435456 }",
+      "wasm_ms": 0.006
+    },
+    {
+      "file": "attack_overflow_64.kol",
+      "type": "adversarial_trap",
+      "trapped": true,
+      "error": "TruncatedPayload",
+      "wasm_ms": 0.006
+    },
+    {
+      "file": "attack_overflow_wasm32.kol",
+      "type": "adversarial_trap",
+      "trapped": true,
+      "error": "TruncatedPayload",
+      "wasm_ms": 0.007
+    },
+    {
+      "file": "attack_readch_wasm32.kol",
+      "type": "adversarial_trap",
+      "trapped": true,
+      "error": "Vm(InvalidChannelAccess)",
+      "wasm_ms": 0.04
     }
   ]
 }

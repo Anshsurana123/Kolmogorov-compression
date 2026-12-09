@@ -2,7 +2,18 @@
 name = "kol-core"
 version = "0.1.0"
 edition = "2021"
-description = "Deterministic no_std Kolmogorov VM, residual codecs, and .kol v1 archive format"
+description = "Deterministic no_std Kolmogorov VM, residual codecs, and .kol v1/v2 archive format"
+
+[features]
+default = []
+# Compact looped SHA-256 (cuts ~11 KB from wasm32 binaries with identical SHA-256 output)
+compact-sha2 = ["sha2/force-soft-compact"]
+# Pure-Rust #![no_std] Zstandard decoder (preserves #![forbid(unsafe_code)] and compiles to wasm32!)
+zstd-decode = ["dep:ruzstd"]
+# Native Zstandard encoder + pure-Rust decoder (ADR-004 C_full)
+zstd-codec = ["zstd-decode", "dep:zstd"]
 
 [dependencies]
 sha2 = { version = "0.10", default-features = false }
+ruzstd = { version = "0.9", default-features = false, features = ["hash"], optional = true }
+zstd = { version = "0.14", optional = true }

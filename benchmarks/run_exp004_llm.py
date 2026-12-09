@@ -63,13 +63,13 @@ def generate_llm_non_elementary_challenges(out_dir: Path, seed: int = 20261210) 
             }
         )
 
-    # Challenge 1: Piecewise regime-switching sensor (linear ramp up, step jump, linear ramp down + dense noise)
+    # Challenge 1: Piecewise regime-switching sensor (off-quantile breakpoint i=3741 + dense noise)
     n = 10_000
     idx = np.arange(n, dtype=np.int64)
-    y1 = np.where(idx < 5000, 1000 + 3 * idx, 25000 - 2 * (idx - 5000)) + rng.integers(-2, 3, size=n)
+    y1 = np.where(idx < 3741, 1000 + 3 * idx, 25000 - 2 * (idx - 3741)) + rng.integers(-2, 3, size=n)
     save(
         "t2_llm_piecewise_regime_noisy.bin",
-        "Unseen piecewise regime switch at i=5000 + dense [-2,+2] noise (requires if/else branch)",
+        "Unseen piecewise regime switch at non-quantile i=3741 + dense [-2,+2] noise (requires if/else branch)",
         y1.astype("<i4").tobytes(),
     )
 
@@ -99,13 +99,18 @@ def generate_llm_non_elementary_challenges(out_dir: Path, seed: int = 20261210) 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run live Phase 2 Iterative LLM Detective benchmark (EXP-004)")
     parser.add_argument("--provider", required=True, choices=["gemini", "openai", "anthropic", "ollama"])
-    parser.add_argument("--model", default="gemini-3.5-flash-lite", help="Specific model ID / snapshot")
+    parser.add_argument("--model", default="gemini-2.5-flash-lite", help="Specific model ID / snapshot")
     parser.add_argument("--max-rounds", type=int, default=4, help="Max LLM refinement rounds per channel")
+    parser.add_argument("--round1-samples", type=int, default=1, help="Optional Best-of-N sampling on Round 1")
+    parser.add_argument("--thinking-budget", type=int, default=None, help="Optional Gemini thinkingBudget tokens")
+    parser.add_argument("--exp-id", default="EXP-004", help="Immutable experiment ID for JSON and trace log")
     parser.add_argument("--out", default="evidence/runs/EXP-004_llm_detective.json")
     args = parser.parse_args()
 
     cache_dir = REPO_ROOT / "evidence" / "traces" / "cache"
-    backend = create_backend(args.provider, args.model, cache_dir=cache_dir)
+    backend = create_backend(
+        args.provider, args.model, cache_dir=cache_dir, thinking_budget=args.thinking_budget
+    )
     if backend.is_test_double:
         raise RuntimeError("Refusing to run EXP-004 with a test double!")
 
@@ -119,7 +124,7 @@ def main() -> None:
         if it["filename"] in ("t1_pi_ascii_50k.txt",):
             targets.append((DATA_DIR / it["filename"], it))
 
-    trace_path = REPO_ROOT / "evidence" / "traces" / f"EXP-004_{backend.provider_name}_{backend.model_id.replace(':', '_')}.jsonl"
+    trace_path = REPO_ROOT / "evidence" / "traces" / f"{args.exp_id}_{backend.provider_name}_{backend.model_id.replace(':', '_')}.jsonl"
     if trace_path.exists():
         trace_path.unlink()
 
@@ -146,6 +151,8 @@ def main() -> None:
             # 1. Measure Phase 1 Classical-Only baseline on this exact file
             p1_run = compress_file_classical(fpath, tmp_dir / f"{fname}_p1.kol", enable_csv_lift=True)
             p1_bytes = p1_run.pack_stats["archive_bytes"]
+            # Exact channel-only baseline bytes (fixes BUG-CODE-09 header-accounting mismatch!)
+            p1_ch_bytes = int(p1_run.pack_stats["prog_bytes"]) + int(p1_run.pack_stats["residual_bytes"])
 
             # 2. Run Live Iterative LLM Detective directly on Channel 0 (single-channel non-elementary files)
             elem_width = 1 if fname.endswith(".txt") else 4
@@ -154,32 +161,43 @@ def main() -> None:
                 ch_bytes=raw,
                 elem_width=elem_width,
                 ch_index=0,
-                baseline_bytes=p1_bytes,
-                baseline_desc=p1_run.chosen_solvers[0]["desc"],
+                baseline_bytes=p1_ch_bytes,
+                baseline_desc=p1_run.chosen_solvers[0]["desc"] if p1_run.chosen_solvers else "none",
                 max_rounds=args.max_rounds,
+                round1_samples=args.round1_samples,
                 trace_log_path=trace_path,
             )
 
-            # Single-shot Round 1 bytes vs Multi-round Best bytes (Ablation E!)
+            # Single-shot Round 1 bytes vs Multi-round Best bytes (exact packed .kol size!)
             r1 = det.rounds[0] if det.rounds else None
-            r1_total = (r1.total_bytes + 60) if (r1 and r1.status == "OK") else p1_bytes
+            if r1 and r1.status == "OK" and det.round1_bytecode:
+                r1_ps = pack_file(fpath, tmp_dir / f"{fname}_r1.kol", "none", [(elem_width, det.round1_bytecode)])
+                r1_total = min(p1_bytes, int(r1_ps["archive_bytes"]))
+            else:
+                r1_total = p1_bytes
             compile_errs = sum(1 for r in det.rounds if r.status == "COMPILE_ERROR")
             vm_traps = sum(1 for r in det.rounds if r.status == "VM_TRAP")
             total_compile_errors += compile_errs
             total_vm_traps += vm_traps
 
+            actually_improved = False
             if det.improved:
-                final_ps = pack_file(fpath, tmp_dir / f"{fname}_llm.kol", "none", [(elem_width, det.best_bytecode)])
+                cand_ps = pack_file(fpath, tmp_dir / f"{fname}_llm.kol", "none", [(elem_width, det.best_bytecode)])
+                if cand_ps["archive_bytes"] < p1_bytes:
+                    final_ps = cand_ps
+                    actually_improved = True
+                else:
+                    final_ps = p1_run.pack_stats
             else:
                 final_ps = p1_run.pack_stats
 
             final_b = final_ps["archive_bytes"]
-            grand_usd += det.total_usd
-            grand_tokens += det.total_prompt_tokens + det.total_completion_tokens
+            grand_usd += det.total_uncached_usd
+            grand_tokens += det.total_prompt_tokens + det.total_completion_tokens + det.total_thinking_tokens
 
             print(
                 f"{fname:<36} | {len(raw):>6} | {zstd_b:>6} | {p1_bytes:>6} | {r1_total:>6} | {final_b:>7} | "
-                f"{zstd_b/max(final_b,1):>6.2f}x | ${det.total_usd:>6.4f} | {final_ps['decompress_mb_s']:>8.1f}"
+                f"{zstd_b/max(final_b,1):>6.2f}x | ${det.total_uncached_usd:>6.4f} | {final_ps['decompress_mb_s']:>8.1f}"
             )
 
             results.append(
@@ -193,7 +211,7 @@ def main() -> None:
                     "phase1_classical_bytes": p1_bytes,
                     "llm_round1_single_shot_bytes": r1_total,
                     "hybrid_final_bytes": final_b,
-                    "llm_improved_over_classical": det.improved,
+                    "llm_improved_over_classical": actually_improved,
                     "gain_over_classical": round(p1_bytes / max(final_b, 1), 2),
                     "gain_vs_zstd19": round(zstd_b / max(final_b, 1), 2),
                     "prog_bytes": final_ps["prog_bytes"],
@@ -205,8 +223,11 @@ def main() -> None:
                     "vm_traps_caught": vm_traps,
                     "prompt_tokens": det.total_prompt_tokens,
                     "completion_tokens": det.total_completion_tokens,
+                    "thinking_tokens": det.total_thinking_tokens,
                     "latency_ms": round(det.total_latency_ms, 1),
+                    "uncached_latency_ms": round(det.total_uncached_latency_ms, 1),
                     "estimated_usd": round(det.total_usd, 6),
+                    "uncached_estimated_usd": round(det.total_uncached_usd, 6),
                     "best_kollang_source": det.best_source,
                     "round_statuses": [
                         {
@@ -226,7 +247,7 @@ def main() -> None:
     out_path.write_text(
         json.dumps(
             {
-                "experiment_id": "EXP-004",
+                "experiment_id": args.exp_id,
                 "timestamp_utc": datetime.now(timezone.utc).isoformat(),
                 "git_sha": _git_sha(),
                 "provider": backend.provider_name,

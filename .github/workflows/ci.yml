@@ -1,0 +1,65 @@
+name: CI — Rust, WebAssembly, Security Fuzzing & Python Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain + wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Run pure no_std kol-core unit tests (no-default-features)
+        run: cargo test -p kol-core --no-default-features
+
+      - name: Run full workspace Rust tests
+        run: cargo test --workspace
+
+      - name: Build release kol-cli & both Wasm32 profiles (C_minimal and C_full)
+        shell: bash
+        run: |
+          cargo build --release -p kol-cli
+          cargo build --release --target wasm32-unknown-unknown -p kol-wasm
+          cp target/wasm32-unknown-unknown/release/kol_wasm.wasm web/kol_wasm.wasm
+          cargo build --release --target wasm32-unknown-unknown -p kol-wasm --features zstd-decode
+          cp target/wasm32-unknown-unknown/release/kol_wasm.wasm web/kol_wasm_full.wasm
+          ls -la web/kol_wasm.wasm web/kol_wasm_full.wasm
+
+      - name: Run native 20,000-input adversarial security fuzzer
+        shell: bash
+        run: |
+          if [ -f target/release/kol-cli.exe ]; then
+            ./target/release/kol-cli.exe fuzz 20000
+          else
+            ./target/release/kol-cli fuzz 20000
+          fi
+
+      - name: Run 32-bit WebAssembly security PoCs & 2,000-input Wasm fuzzer
+        run: node web/fuzz_wasm.mjs 2000
+
+      - name: Run cross-platform native x86-64/ARM64 vs Wasm32 parity verifier
+        run: node web/verify_wasm_parity.mjs
+
+      - name: Run complete Python pytest suite (security, lifters, non-stationary, clean-room spec)
+        run: uv run pytest -v

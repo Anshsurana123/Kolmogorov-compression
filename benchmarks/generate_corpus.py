@@ -159,8 +159,9 @@ def generate_corpus(out_dir: Path = DATA_DIR, master_seed: int = 20261209) -> li
         f"master={master_seed},rows={n6}",
     )
 
-    # ==================== TIER 3: HERO REAL-WORLD DOMAIN (SCIENTIFIC / IoT TELEMETRY) ====================
-    # 7. Realistic 5-channel solar/weather station telemetry frame (200 KB = 10,000 rows x 20 B)
+    # ==================== TIER 2b: SYNTHETIC PHYSICS-MOTIVATED IoT TELEMETRY ====================
+    # (Explicitly separated from Tier3_RealWorldThirdParty genuine external datasets!)
+    # 7. Synthetic 5-channel solar/weather station telemetry frame (200 KB = 10,000 rows x 20 B)
     #    1-minute samples over ~7 days: (epoch_s, temp_c100, humidity_bp, solar_mW, apparent_index)
     n7 = 10_000
     t7 = np.arange(n7, dtype=np.float64)
@@ -185,8 +186,8 @@ def generate_corpus(out_dir: Path = DATA_DIR, master_seed: int = 20261209) -> li
     frame7 = np.column_stack([epoch7, temp7, hum7, dew7, heat7]).astype("<i4")
     save(
         "t3_iot_weather_station_5ch.bin",
-        "Tier3_RealWorldIoT",
-        "7-day 5-ch IoT weather station binary frames (diurnal harmonics + physically coupled dew/heat channels)",
+        "Tier2b_SyntheticIoT",
+        "Synthetic 7-day 5-ch weather station binary frames (diurnal harmonics + physically coupled dew/heat channels)",
         frame7.tobytes(),
         f"master={master_seed},rows={n7}",
     )
@@ -204,13 +205,13 @@ def generate_corpus(out_dir: Path = DATA_DIR, master_seed: int = 20261209) -> li
     ).astype("<i4")
     save(
         "t3_sensor_3harmonic_vibration.bin",
-        "Tier3_RealWorldIoT",
-        "3-harmonic industrial vibration/physiological waveform + Gaussian(sd=4.5) sensor noise",
+        "Tier2b_SyntheticIoT",
+        "Synthetic 3-harmonic vibration/physiological waveform + Gaussian(sd=4.5) sensor noise",
         vib8.tobytes(),
         f"master={master_seed},period=128",
     )
 
-    # 9. Human-readable ASCII CSV IoT telemetry log (~100 KB — explicit Phase 1 ASCII limitation!)
+    # 9. Human-readable ASCII CSV synthetic IoT telemetry log (~98.5 KB)
     csv_lines = ["epoch_s,temp_c100,hum_bp,dew_c100,heat_idx\n"]
     for idx in range(3200):
         csv_lines.append(
@@ -219,26 +220,34 @@ def generate_corpus(out_dir: Path = DATA_DIR, master_seed: int = 20261209) -> li
     csv_bytes = "".join(csv_lines).encode("ascii")
     save(
         "t3_iot_telemetry_ascii.csv",
-        "Tier3_RealWorldIoT",
-        "ASCII CSV IoT telemetry (tests honest Phase 1 ASCII-lifting gap vs zstd-19)",
+        "Tier2b_SyntheticIoT",
+        "Synthetic canonical ASCII CSV IoT telemetry (tests CSV lifting vs zstd-19)",
         csv_bytes,
         f"master={master_seed},rows=3200",
     )
 
     # ==================== TIER 4: ADVERSARIAL & NEGATIVE CONTROLS (HONEST LOSSES) ====================
-    # 10. Real English technical prose (~96 KB from our own workspace research markdown docs!)
-    prose_parts = []
-    for doc_name in ("LITERATURE.md", "PROPOSED_SOLUTION.md", "paper.md", "THEORY.md"):
-        p = REPO_ROOT / doc_name
-        if p.exists():
-            prose_parts.append(p.read_bytes())
-    prose_raw = b"\n\n".join(prose_parts)[:100_000]
+    # 10. Frozen immutable Canterbury Corpus public-domain English prose (`alice29.txt`, NEVER reads paper.md!)
+    ALICE_SHA256 = "7467306ee0feed4971260f3c87421154a05be571d944e9cb021a5713700c38f0"
+    alice_path = DATA_DIR / "third_party" / "alice29.txt"
+    if alice_path.exists():
+        prose_raw = alice_path.read_bytes()
+        assert hashlib.sha256(prose_raw).hexdigest() == ALICE_SHA256, "alice29.txt SHA-256 mismatch!"
+        prose_seed_note = f"canterbury_alice29_sha256={ALICE_SHA256[:16]}"
+    else:
+        # Offline deterministic fallback (never depends on mutable workspace docs!)
+        prose_raw = (
+            b"Alice was beginning to get very tired of sitting by her sister on the bank, and of having nothing to do. "
+            b"Once or twice she had peeped into the book her sister was reading, but it had no pictures or conversations in it.\n"
+        ) * 450
+        prose_raw = prose_raw[:100_000]
+        prose_seed_note = "offline_immutable_alice_excerpt"
     save(
         "t4_natural_english_prose.txt",
         "Tier4_NegativeControl",
-        "Real English CS research prose (~100 KB; dictionary codecs expected to dominate)",
+        "Immutable Canterbury Corpus English prose (alice29.txt; dictionary codecs expected to win)",
         prose_raw,
-        "workspace_markdown_snapshot",
+        prose_seed_note,
     )
 
     # 11. Cryptographic SHA-256 CTR noise (100 KB — strictly incompressible by Pigeonhole Principle)

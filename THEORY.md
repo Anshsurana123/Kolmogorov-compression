@@ -1,73 +1,89 @@
 # Information-Theoretic Foundations & Grammar Ledger (`THEORY.md`)
 
-> **Purpose:** Enforce strict Minimum Description Length (MDL) bit accounting, track the fixed decompressor constant $C$, and log every opcode in `KolVM` under an ironclad **No-Oracle Rule**.
+> **Purpose:** Enforce strict Minimum Description Length (MDL) bit accounting, track the fixed decompressor constants ($C_{\text{minimal}}$ and $C_{\text{full}}$), and log every opcode in `KolVM` under an ironclad **No-Oracle Rule**.
 
 ---
 
 ## 1. Two-Part MDL Bit-Budget Equation
 
-For an $N$-byte input file $x \in \{0, \dots, 255\}^N$ lifted into $M \ge 1$ channels $x^{(0)}, \dots, x^{(M-1)}$, every `.kol` archive's exact stored size is accounted honestly as:
+For an $N$-byte input file $x \in \{0, \dots, 255\}^N$ lifted into $M \ge 1$ topologically ordered channels $x^{(0)}, \dots, x^{(M-1)}$, every `.kol` archive's exact stored size is accounted honestly as:
 
-$$L_{\text{total}}(x) = L_{\text{hdr}} + \sum_{c=0}^{M-1} \Big( L_{\text{ch\_hdr}}^{(c)} + L_{\text{prog}}(p^{(c)}) + L_{\text{res}}\big(r^{(c)}\big) \Big)$$
+$$L_{\text{total}}(x) = L_{\text{hdr}} + L_{\text{schema}} + \sum_{c=0}^{M-1} \Big( L_{\text{ch\_hdr}}^{(c)} + L_{\text{prog}}(p^{(c)}) + L_{\text{res}}\big(r^{(c)}\big) \Big)$$
 
 where:
-* $L_{\text{hdr}}$ is the fixed global file header (52 bytes in `.kol` v1, including the 32-byte `SHA-256` integrity digest).
-* $L_{\text{prog}}(p^{(c)})$ is the exact encoded bytecode length of Channel $c$'s program (0 bytes if fallback mode).
-* $r^{(c)} = x^{(c)} \ominus \hat{x}^{(c)}$ is the invertible modular residual stream where $\hat{x}^{(c)} = U_{\text{KolVM}}(p^{(c)};\; x^{(0 \dots c-1)})$.
-* $L_{\text{res}}(r^{(c)})$ is the exact stored residual payload length under the chosen residual codec (`EXACT_ZERO`, `SPARSE_RLE_PATCH`, `MOD_ZIGZAG_RANS`, `RAW_MOD_DELTA`, or optional `MOD_DELTA_ZSTD`).
+* $L_{\text{hdr}} = 52$ bytes is the fixed global file header (including the 32-byte `SHA-256` integrity digest).
+* $L_{\text{schema}}$ is the reversible structural schema length (`0` for `LIFT_NONE` / `LIFT_FIXED_STRIDE`; compact header + RLE exception stream for `LIFT_CSV_SCHEMA` / `LIFT_GENERAL_TABLE` / `LIFT_FRAMED_BINARY`).
+* $L_{\text{prog}}(p^{(c)})$ is the exact encoded `KolVM` bytecode length of Channel $c$'s program (0 bytes in fallback modes).
+* $r^{(c)} = x^{(c)} \ominus \hat{x}^{(c)}$ is the invertible modular element residual stream where $\hat{x}^{(c)} = U_{\text{KolVM}}(p^{(c)};\; x^{(0 \dots c-1)})$.
+* $L_{\text{res}}(r^{(c)})$ is the exact stored residual payload length under the chosen residual codec (`EXACT_ZERO`, `SPARSE_RLE_PATCH`, `MOD_ZIGZAG_RANS`, `RAW_MOD_DELTA`, `SPLIT_ESCAPE_RANS`, `DELTA_ZIGZAG_RANS`, `LPC_AR_ZIGZAG_RANS`, or optional ADR-004 `MOD_DELTA_ZSTD`).
 
-### Additive Constant $C$ Discipline
-True Kolmogorov complexity $K_U(x)$ is defined up to the constant size $C = |U|$ of the universal interpreter $U$. To prevent "smuggling complexity into the decompressor":
-* We report $C_{\text{minimal}}$ (compiled size of the `#![no_std]` `kol-core` decompressor binary / Wasm module) alongside every benchmark table.
-* $C$ is held **fixed** across all files and all tiers.
+### Dual Additive Constant $C$ Discipline (ADR-004)
+True Kolmogorov complexity $K_U(x)$ is defined up to the constant size $C = |U|$ of the universal interpreter $U$. To maintain full transparency without smuggling complexity into the decompressor, we track and report **two** compiled WebAssembly (`wasm32-unknown-unknown`) decompressor profiles side-by-side:
+1. **$C_{\text{minimal}}$ (`web/kol_wasm.wasm` — 81,517 bytes / 79.61 KiB):** Strictly `#![no_std]`, zero `unsafe`, zero Zstandard — contains only `KolVM` v0.1/v0.2 (41 opcodes), pure-integer trig/exp/ln/sqrt, rANS/RLE/Delta/LPC residual decoders, all 5 channel unlifters, disassembler, and `SHA-256`.
+2. **$C_{\text{full}}$ (`web/kol_wasm_full.wasm` — 145,090 bytes / 141.69 KiB):** Adds the pure-Rust `#![no_std]` `ruzstd` decoder (still zero `unsafe`, zero C FFI) enabling `MOD_DELTA_ZSTD (0x07)` and `MODE_ZSTD_FALLBACK (0x02)` so worst-case natural prose / binary performance matches `zstd -19 + 52 B`.
+
+Both $C_{\text{minimal}}$ and $C_{\text{full}}$ are held strictly **fixed** across all files and all tiers.
 
 ---
 
 ## 2. The No-Oracle Rule (Anti-Cheating Invariant)
 
-**Strict Rule:** No opcode in `KolVM` may encode dataset-specific knowledge, precomputed mathematical sequences (e.g., `PI_DIGIT`, `PRIME_TABLE`), or benchmark-specific templates. Every opcode MUST be a general-purpose arithmetic, bitwise, fixed-point, control-flow, memory, or structural-channel primitive.
+**Strict Rule:** No opcode in `KolVM` and no lifter in `kol-core` may encode dataset-specific knowledge, precomputed mathematical sequences (e.g., `PI_DIGIT`, `PRIME_TABLE`), or benchmark-specific templates. Every opcode and lifter MUST be a general-purpose arithmetic, bitwise, fixed-point, control-flow, memory, or structural-data primitive.
 
 ---
 
-## 3. `KolVM` v0.1 Instruction Set Registry (28 General-Purpose Opcodes)
+## 3. `KolVM` v0.1 & v0.2 Instruction Set Registry (41 General-Purpose Opcodes)
 
-All registers `r0..r15` hold 64-bit signed two's-complement integers (`i64`). Fixed-point operations interpret register values as **`I32F32`** (signed 32-bit integer part, 32-bit fractional part; scale factor $2^{32}$), computed strictly with deterministic bit-exact integer shifts and CORDIC iterations (`fixed` + `cordic` crates, `#![no_std]`, zero FPU/host-`libm` calls).
+All registers `r0..r15` hold 64-bit signed two's-complement integers (`i64`). Fixed-point operations interpret register values as **`I32F32`** (signed 32-bit integer part, 32-bit fractional part; scale factor $2^{32}$), implemented **100% in pure self-contained `#![no_std]` integer Rust** inside `crates/kol-core/src/vm.rs` (zero FPU instructions, zero host `libm`, zero external math crates — no `fixed` or `cordic` crate dependency):
+* **v0.1 (`version = 0x01`, 31 opcodes `0x00..=0x1E`):** 32-iteration hand-written integer CORDIC `sin`/`cos`, bit-exact integer `isqrt` on `u128`, wrapping `FX_MUL`/`FX_DIV` (preserved verbatim for 100% `.kol` v1 backward compatibility).
+* **v0.2 (`version = 0x02`, +10 opcodes `0x1F..=0x28`, total 41 opcodes):** Saturating `I32F32` `FX_MUL`/`FX_DIV`, 96-bit `Q64` $2\pi$ range reduction eliminating huge-angle drift, 256-entry quarter-wave `u32` LUT + 2nd-order integer Taylor `FX_SIN`/`FX_COS` (`< 22 ULPs`, ~12× faster than CORDIC), plus pure-integer `FX_EXP` (7th-order Horner Taylor on `i128`) and `FX_LN` (binary exponent + `atanh` series).
 
-| Opcode | Mnemonic | Encoding | Semantics (All Integer Ops Wrapping; Div-by-Zero = Deterministic Trap) | Date Added |
+| Opcode | Mnemonic | Encoding | Semantics (Integer ALU Wrapping; Div-by-Zero = Deterministic Trap) | Version |
 | :---: | :--- | :--- | :--- | :---: |
-| `0x00` | `HALT` | `op` | Terminate program cleanly. | 2026-12-09 |
-| `0x01` | `LOAD_IMM` | `op, rd, varint_s64` | `R[rd] = imm` (ZigZag LEB128 signed 64-bit constant). | 2026-12-09 |
-| `0x02` | `MOV` | `op, rd, rs` | `R[rd] = R[rs]` | 2026-12-09 |
-| `0x03` | `ADD` | `op, rd, ra, rb` | `R[rd] = R[ra].wrapping_add(R[rb])` | 2026-12-09 |
-| `0x04` | `SUB` | `op, rd, ra, rb` | `R[rd] = R[ra].wrapping_sub(R[rb])` | 2026-12-09 |
-| `0x05` | `MUL` | `op, rd, ra, rb` | `R[rd] = R[ra].wrapping_mul(R[rb])` | 2026-12-09 |
-| `0x06` | `DIV` | `op, rd, ra, rb` | Signed integer division (traps if `R[rb] == 0`; saturating on `i64::MIN / -1`). | 2026-12-09 |
-| `0x07` | `MOD` | `op, rd, ra, rb` | Euclidean modulo `R[ra].rem_euclid(R[rb])` (traps if `R[rb] == 0`). | 2026-12-09 |
-| `0x08` | `AND` | `op, rd, ra, rb` | `R[rd] = R[ra] & R[rb]` | 2026-12-09 |
-| `0x09` | `OR` | `op, rd, ra, rb` | `R[rd] = R[ra] \| R[rb]` | 2026-12-09 |
-| `0x0A` | `XOR` | `op, rd, ra, rb` | `R[rd] = R[ra] ^ R[rb]` | 2026-12-09 |
-| `0x0B` | `SHL` | `op, rd, ra, rb` | `R[rd] = R[ra].wrapping_shl((R[rb] as u32) & 63)` | 2026-12-09 |
-| `0x0C` | `SHR` | `op, rd, ra, rb` | Arithmetic right shift `R[ra].wrapping_shr((R[rb] as u32) & 63)` | 2026-12-09 |
-| `0x0D` | `SHR_U` | `op, rd, ra, rb` | Logical unsigned right shift `((R[ra] as u64).wrapping_shr(...)) as i64` | 2026-12-09 |
-| `0x0E` | `FX_MUL` | `op, rd, ra, rb` | Deterministic `I32F32` fixed-point multiply: `((ra as i128 * rb as i128) >> 32) as i64`. | 2026-12-09 |
-| `0x0F` | `FX_DIV` | `op, rd, ra, rb` | Deterministic `I32F32` fixed-point divide (traps if `rb == 0`). | 2026-12-09 |
-| `0x10` | `FX_SIN` | `op, rd, ra` | Deterministic CORDIC `sin(ra)` in `I32F32` (range-reduced to $[-\pi, \pi]$ via fixed-point math). | 2026-12-09 |
-| `0x11` | `FX_COS` | `op, rd, ra` | Deterministic CORDIC `cos(ra)` in `I32F32` (range-reduced to $[-\pi, \pi]$). | 2026-12-09 |
-| `0x12` | `FX_SQRT` | `op, rd, ra` | Deterministic CORDIC `sqrt(ra)` in `I32F32` (traps if `ra < 0`). | 2026-12-09 |
-| `0x13` | `CMP_LT` | `op, rd, ra, rb` | `R[rd] = if R[ra] < R[rb] { 1 } else { 0 }` | 2026-12-09 |
-| `0x14` | `CMP_EQ` | `op, rd, ra, rb` | `R[rd] = if R[ra] == R[rb] { 1 } else { 0 }` | 2026-12-09 |
-| `0x15` | `JMP` | `op, varint_s32` | Relative bytecode jump `pc = pc + offset` (bounds-checked). | 2026-12-09 |
-| `0x16` | `JZ` | `op, rs, varint_s32` | Relative jump if `R[rs] == 0`. | 2026-12-09 |
-| `0x17` | `JNZ` | `op, rs, varint_s32` | Relative jump if `R[rs] != 0`. | 2026-12-09 |
-| `0x18` | `MEM_LOAD` | `op, rd, r_addr` | Load `i64` from bounded scratchpad `mem[idx]` (traps if out of bounds). | 2026-12-09 |
-| `0x19` | `MEM_STORE` | `op, r_addr, r_val` | Store `i64` into bounded scratchpad `mem[idx]` (traps if out of bounds). | 2026-12-09 |
-| `0x1A` | `EMIT_U8` | `op, rs` | Append `(R[rs] & 0xFF) as u8` to output buffer (traps if `len == max_output_bytes`). | 2026-12-09 |
-| `0x1B` | `EMIT_I32LE` | `op, rs` | Append `(R[rs] as i32).to_le_bytes()` (4 bytes) to output buffer (bounds-checked). | 2026-12-09 |
-| `0x1C` | `READ_CH_U8` | `op, rd, ch_idx, r_pos` | **Cross-channel causal read:** `R[rd] = prior_channels[ch_idx][R[r_pos]] as i64` (traps if `ch_idx >= current_ch` or OOB). | 2026-12-09 |
-| `0x1D` | `READ_CH_I32LE` | `op, rd, ch_idx, r_elem` | **Cross-channel causal read (32-bit):** reads little-endian `i32` element `r_elem` from already-decoded `prior_channels[ch_idx]`. | 2026-12-09 |
-| `0x1E` | `OUT_LEN` | `op, rd` | `R[rd] = target_output_bytes as i64` (allows loops to run for exact channel byte length without hardcoding constants). | 2026-12-09 |
+| `0x00` | `HALT` | `op` | Terminate program cleanly. | v0.1 |
+| `0x01` | `LOAD_IMM` | `op, rd, varint_s64` | `R[rd] = imm` (ZigZag LEB128 signed 64-bit constant). | v0.1 |
+| `0x02` | `MOV` | `op, rd, rs` | `R[rd] = R[rs]` | v0.1 |
+| `0x03` | `ADD` | `op, rd, ra, rb` | `R[rd] = R[ra].wrapping_add(R[rb])` | v0.1 |
+| `0x04` | `SUB` | `op, rd, ra, rb` | `R[rd] = R[ra].wrapping_sub(R[rb])` | v0.1 |
+| `0x05` | `MUL` | `op, rd, ra, rb` | `R[rd] = R[ra].wrapping_mul(R[rb])` | v0.1 |
+| `0x06` | `DIV` | `op, rd, ra, rb` | Truncating signed integer division (traps if `R[rb] == 0`; saturating on `i64::MIN / -1`). | v0.1 |
+| `0x07` | `MOD` | `op, rd, ra, rb` | Euclidean modulo `R[ra].rem_euclid(R[rb])` (traps if `R[rb] == 0`). | v0.1 |
+| `0x08` | `AND` | `op, rd, ra, rb` | `R[rd] = R[ra] & R[rb]` | v0.1 |
+| `0x09` | `OR` | `op, rd, ra, rb` | `R[rd] = R[ra] \| R[rb]` | v0.1 |
+| `0x0A` | `XOR` | `op, rd, ra, rb` | `R[rd] = R[ra] ^ R[rb]` | v0.1 |
+| `0x0B` | `SHL` | `op, rd, ra, rb` | `R[rd] = R[ra].wrapping_shl((R[rb] as u32) & 63)` | v0.1 |
+| `0x0C` | `SHR` | `op, rd, ra, rb` | Arithmetic right shift `R[ra].wrapping_shr((R[rb] as u32) & 63)` | v0.1 |
+| `0x0D` | `SHR_U` | `op, rd, ra, rb` | Logical unsigned right shift `((R[ra] as u64).wrapping_shr(...)) as i64` | v0.1 |
+| `0x0E` | `FX_MUL` | `op, rd, ra, rb` | `I32F32` multiply `(ra * rb) >> 32` (v1: wrapping; v2: saturating `i64`). | v0.1 / v0.2 |
+| `0x0F` | `FX_DIV` | `op, rd, ra, rb` | `I32F32` divide `(ra << 32) / rb` (traps if `rb == 0`; v2: saturating `i64`). | v0.1 / v0.2 |
+| `0x10` | `FX_SIN` | `op, rd, ra` | Pure-integer `sin(ra)` in `I32F32` (v1: 32-step CORDIC; v2: 96-bit reduction + LUT-Taylor). | v0.1 / v0.2 |
+| `0x11` | `FX_COS` | `op, rd, ra` | Pure-integer `cos(ra)` in `I32F32` (v1: 32-step CORDIC; v2: 96-bit reduction + LUT-Taylor). | v0.1 / v0.2 |
+| `0x12` | `FX_SQRT` | `op, rd, ra` | Exact integer `isqrt((ra as u128) << 32)` in `I32F32` (traps if `ra < 0`). | v0.1 |
+| `0x13` | `CMP_LT` | `op, rd, ra, rb` | `R[rd] = if R[ra] < R[rb] { 1 } else { 0 }` | v0.1 |
+| `0x14` | `CMP_EQ` | `op, rd, ra, rb` | `R[rd] = if R[ra] == R[rb] { 1 } else { 0 }` | v0.1 |
+| `0x15` | `JMP` | `op, varint_s32` | Relative bytecode jump `pc = pc + offset` (checked bounds). | v0.1 |
+| `0x16` | `JZ` | `op, rs, varint_s32` | Relative jump if `R[rs] == 0`. | v0.1 |
+| `0x17` | `JNZ` | `op, rs, varint_s32` | Relative jump if `R[rs] != 0`. | v0.1 |
+| `0x18` | `MEM_LOAD` | `op, rd, r_addr` | Load `i64` from bounded scratchpad `mem[idx]` (traps if OOB). | v0.1 |
+| `0x19` | `MEM_STORE` | `op, r_addr, r_val` | Store `i64` into bounded scratchpad `mem[idx]` (traps if OOB). | v0.1 |
+| `0x1A` | `EMIT_U8` | `op, rs` | Append `(R[rs] & 0xFF) as u8` to output buffer (checked output cap). | v0.1 |
+| `0x1B` | `EMIT_I32LE` | `op, rs` | Append `(R[rs] as i32).to_le_bytes()` to output buffer (checked output cap). | v0.1 |
+| `0x1C` | `READ_CH_U8` | `op, rd, ch_idx, r_pos` | Cross-channel causal read (`u8`, enforces `ch_idx < current_ch` & checked bounds). | v0.1 |
+| `0x1D` | `READ_CH_I32LE` | `op, rd, ch_idx, r_elem` | Cross-channel causal read (`i32 LE`, checked `checked_mul`/`checked_add`). | v0.1 |
+| `0x1E` | `OUT_LEN` | `op, rd` | `R[rd] = target_output_bytes as i64`. | v0.1 |
+| `0x1F` | `DIV_EUCLID` | `op, rd, ra, rb` | Euclidean integer division `R[ra].div_euclid(R[rb])` matching `MOD` (`(a//b)*b + (a%b) == a`). | v0.2 |
+| `0x20` | `EMIT_I16LE` | `op, rs` | Append `(R[rs] as i16).to_le_bytes()` (2 bytes) to output buffer. | v0.2 |
+| `0x21` | `EMIT_I64LE` | `op, rs` | Append `R[rs].to_le_bytes()` (8 bytes) to output buffer. | v0.2 |
+| `0x22` | `READ_CH_I16LE` | `op, rd, ch_idx, r_elem` | Cross-channel causal read (`i16 LE`, sign-extended to `i64`). | v0.2 |
+| `0x23` | `READ_CH_I64LE` | `op, rd, ch_idx, r_elem` | Cross-channel causal read (`i64 LE`). | v0.2 |
+| `0x24` | `ABS` | `op, rd, ra` | `R[rd] = R[ra].saturating_abs()` | v0.2 |
+| `0x25` | `MIN` | `op, rd, ra, rb` | `R[rd] = R[ra].min(R[rb])` | v0.2 |
+| `0x26` | `MAX` | `op, rd, ra, rb` | `R[rd] = R[ra].max(R[rb])` | v0.2 |
+| `0x27` | `FX_EXP` | `op, rd, ra` | Pure-integer `exp(ra)` in `I32F32` (range-reduced by $\ln 2$, saturating). | v0.2 |
+| `0x28` | `FX_LN` | `op, rd, ra` | Pure-integer `ln(ra)` in `I32F32` (traps with `DomainError` if `ra <= 0`). | v0.2 |
 
 ---
 
-## 4. Incompressibility Boundary
-By the Pigeonhole Principle, at least $1 - 2^{-k}$ of all $N$-byte files cannot be compressed by $k$ bits by any lossless compressor. Whenever $\min_p L_{\text{total}}(x; p)$ exceeds `MODE_RAW` (or `MODE_ZSTD` in Phase 1+), the compressor selects the fallback mode, guaranteeing worst-case expansion is strictly bounded by $L_{\text{hdr}} = 52$ bytes.
+## 4. Incompressibility Boundary & $Kt$ Wall
+1. **Pigeonhole Principle:** At least $1 - 2^{-k}$ of all $N$-byte files cannot be compressed by $k$ bits by any lossless compressor. Whenever $\min_p L_{\text{total}}(x; p)$ exceeds `MODE_ZSTD_FALLBACK` (in `$C_{\text{full}}$`) or `MODE_RAW_FALLBACK`, the encoder selects the strictly smallest fallback mode, bounding worst-case expansion to `min(raw + 52 B, zstd19(raw) + 52 B)`.
+2. **Levin $Kt$ Wall for Unbounded Big-Int Algorithms:** Programs whose naive execution exceeds $O(N)$ work (e.g., $O(N^2)$ Rabinowitz-Wagon $\pi$ spigot over 50,000 digits requires $\sim 2.5 \times 10^9$ steps and multi-precision arithmetic) naturally hit `KolVM`'s deterministic linear fuel budget (`64 * N + 100_000`) unless paired with a fast sub-quadratic algorithm or chunked state — an intentional security-versus-expressiveness tradeoff preventing halting-problem DoS.

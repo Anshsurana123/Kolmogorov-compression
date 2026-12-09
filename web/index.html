@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kolmogorov X-Ray — Zero-AI WebAssembly Decompressor</title>
+  <title>Kolmogorov X-Ray — Zero-AI WebAssembly Decompressor (v0.2)</title>
   <style>
     :root {
       --bg: #0b0f17; --panel: #131a26; --panel-2: #192233; --border: #263248;
@@ -12,47 +12,65 @@
     }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
-    header { padding: 20px 28px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; background: linear-gradient(180deg, #101724, #0b0f17); }
-    h1 { margin: 0; font-size: 1.35rem; letter-spacing: -0.02em; }
-    .sub { color: var(--muted); font-size: 0.88rem; margin-top: 2px; }
-    .pill { font-family: var(--mono); font-size: 0.78rem; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--ok); }
-    main { max-width: 1220px; margin: 0 auto; padding: 22px 24px 48px; display: grid; grid-template-columns: 340px 1fr; gap: 20px; }
+    header { padding: 18px 28px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; background: linear-gradient(180deg, #101724, #0b0f17); }
+    h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); font-size: 0.86rem; margin-top: 2px; }
+    .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .pill { font-family: var(--mono); font-size: 0.76rem; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--ok); }
+    select { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 5px 9px; font-family: var(--mono); font-size: 0.78rem; cursor: pointer; }
+    main { max-width: 1260px; margin: 0 auto; padding: 22px 24px 48px; display: grid; grid-template-columns: 350px 1fr; gap: 20px; }
     @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
     .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
-    .card h2 { margin: 0 0 12px; font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-    .preset-btn { width: 100%; text-align: left; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; cursor: pointer; transition: border-color .15s, background .15s; font-size: 0.86rem; }
+    .card h2 { margin: 0 0 12px; font-size: 0.92rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .preset-btn { width: 100%; text-align: left; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; cursor: pointer; transition: border-color .15s, background .15s; font-size: 0.84rem; }
     .preset-btn:hover { border-color: var(--accent); background: #1d2940; }
     .preset-btn.attack { border-color: #5c242b; background: #241318; color: #ffb3b3; }
     .preset-btn.attack:hover { border-color: var(--danger); background: #33161d; }
-    .preset-meta { display: block; font-family: var(--mono); font-size: 0.74rem; color: var(--muted); margin-top: 3px; }
-    .dropzone { border: 2px dashed var(--border); border-radius: 10px; padding: 16px; text-align: center; color: var(--muted); font-size: 0.85rem; margin-top: 10px; cursor: pointer; }
+    .preset-title { display: block; font-weight: 700; }
+    .preset-meta { display: block; font-family: var(--mono); font-size: 0.73rem; color: var(--muted); margin-top: 3px; }
+    .dropzone { border: 2px dashed var(--border); border-radius: 10px; padding: 16px; text-align: center; color: var(--muted); font-size: 0.84rem; margin-top: 10px; cursor: pointer; }
     .dropzone.drag { border-color: var(--accent); color: var(--text); background: #162238; }
     .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
     @media (max-width: 720px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
     .kpi { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
-    .kpi-label { font-size: 0.74rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
-    .kpi-val { font-family: var(--mono); font-size: 1.18rem; font-weight: 700; margin-top: 4px; }
-    .status-banner { padding: 12px 14px; border-radius: 10px; font-family: var(--mono); font-size: 0.84rem; margin-bottom: 16px; border: 1px solid var(--border); }
+    .kpi-label { font-size: 0.73rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .kpi-val { font-family: var(--mono); font-size: 1.15rem; font-weight: 700; margin-top: 4px; }
+    .status-banner { padding: 12px 14px; border-radius: 10px; font-family: var(--mono); font-size: 0.82rem; margin-bottom: 16px; border: 1px solid var(--border); word-break: break-word; }
     .status-ok { background: #0e291d; border-color: #1f6b44; color: #7ef0ae; }
     .status-trap { background: #2d1216; border-color: #8c2633; color: #ff8e99; }
     .bar-wrap { height: 22px; background: #0d131e; border-radius: 6px; overflow: hidden; display: flex; border: 1px solid var(--border); margin: 8px 0 6px; }
     .bar-hdr { background: #6c7a96; } .bar-prog { background: #4f9cff; } .bar-res { background: #2ecc71; }
-    .legend { display: flex; gap: 16px; font-size: 0.78rem; color: var(--muted); font-family: var(--mono); flex-wrap: wrap; }
-    table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 0.8rem; margin-top: 10px; }
+    .legend { display: flex; gap: 16px; font-size: 0.77rem; color: var(--muted); font-family: var(--mono); flex-wrap: wrap; }
+    table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 0.78rem; margin-top: 10px; }
     th, td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: left; }
     th { color: var(--muted); font-weight: 600; }
-    pre { background: #0a0e16; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-family: var(--mono); font-size: 0.78rem; overflow-x: auto; max-height: 240px; margin: 8px 0 0; color: #c7d7f2; }
-    .dl-btn { background: var(--accent); color: #051124; border: none; border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer; font-size: 0.84rem; }
+    .split-pre { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 900px) { .split-pre { grid-template-columns: 1fr; } }
+    pre { background: #0a0e16; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-family: var(--mono); font-size: 0.75rem; overflow-x: auto; max-height: 280px; margin: 8px 0 0; color: #c7d7f2; white-space: pre; }
+    .dl-btn { background: var(--accent); color: #051124; border: none; border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer; font-size: 0.83rem; }
     .dl-btn:disabled { opacity: 0.4; cursor: not-allowed; }
   </style>
 </head>
 <body>
   <header>
     <div>
-      <h1>Kolmogorov X-Ray — Zero-AI Sandboxed Decompressor</h1>
-      <div class="sub">100% client-side Rust <code>#![no_std]</code> WebAssembly VM (Integer + I32F32 CORDIC + rANS + SHA-256). Zero AI, zero backend.</div>
+      <h1>Kolmogorov X-Ray — Zero-AI Sandboxed Decompressor (v0.2)</h1>
+      <div class="sub">100% client-side Rust <code>#![no_std]</code> WebAssembly VM (41 opcodes, I32F32 LUT-Taylor + CORDIC + rANS/LPC + SHA-256). Zero AI, zero unsafe, zero backend.</div>
     </div>
-    <div id="wasmBadge" class="pill">Loading kol_wasm.wasm...</div>
+    <div class="controls">
+      <label class="kpi-label" for="wasmProfile">Engine:</label>
+      <select id="wasmProfile">
+        <option value="kol_wasm_full.wasm" selected>C_full (v1+v2+ruzstd)</option>
+        <option value="kol_wasm.wasm">C_minimal (zero-Zstd)</option>
+      </select>
+      <label class="kpi-label" for="maxOutLimit">Max Out:</label>
+      <select id="maxOutLimit">
+        <option value="67108864">64 MiB</option>
+        <option value="268435456" selected>256 MiB</option>
+        <option value="536870912">512 MiB</option>
+      </select>
+      <div id="wasmBadge" class="pill">Loading Wasm...</div>
+    </div>
   </header>
 
   <main>
@@ -60,7 +78,7 @@
       <h2>Showcase &amp; Attack Archives</h2>
       <div id="presetList">Loading samples...</div>
       <div id="dropzone" class="dropzone">
-        Drop any <code>.kol</code> archive here (or click to choose)
+        Drop any <code>.kol</code> v1/v2 archive here (or click to choose)
         <input id="fileInput" type="file" accept=".kol" style="display:none" />
       </div>
     </section>
@@ -93,81 +111,150 @@
       <div id="channelsWrap" style="display:none; margin-bottom:16px;">
         <div class="kpi-label">Per-Channel Execution &amp; Residual Codecs</div>
         <table>
-          <thead><tr><th>Ch</th><th>Len (B)</th><th>Prog (B)</th><th>Residual (B)</th><th>Codec</th><th>Fuel</th></tr></thead>
+          <thead><tr><th>Ch</th><th>Width</th><th>Len (B)</th><th>Prog (B)</th><th>Residual (B)</th><th>Codec</th><th>Fuel</th></tr></thead>
           <tbody id="channelsBody"></tbody>
         </table>
       </div>
 
-      <div>
-        <div class="kpi-label">Disassembled KolVM Bytecode / Reconstructed Preview</div>
-        <pre id="previewBox">Ready.</pre>
+      <div class="split-pre">
+        <div>
+          <div class="kpi-label">Disassembled KolVM Bytecode (Live from Rust Wasm)</div>
+          <pre id="disasmBox">Ready.</pre>
+        </div>
+        <div>
+          <div class="kpi-label">Reconstructed Output Preview</div>
+          <pre id="previewBox">Ready.</pre>
+        </div>
       </div>
     </section>
   </main>
 
   <script>
     let wasmExports = null;
+    let wasmRawBytes = null;
     let lastDecoded = null;
     let lastFilename = "restored.bin";
+    let lastArchiveBytes = null;
+    let lastPresetMeta = null;
 
-    async function initWasm() {
-      const resp = await fetch("kol_wasm.wasm");
-      const bytes = await resp.arrayBuffer();
-      const { instance } = await WebAssembly.instantiate(bytes, {});
+    async function loadWasmBinary(wasmFile) {
+      const resp = await fetch(wasmFile);
+      if (!resp.ok) throw new Error(`Failed to fetch ${wasmFile}: HTTP ${resp.status}`);
+      wasmRawBytes = await resp.arrayBuffer();
+      const { instance } = await WebAssembly.instantiate(wasmRawBytes, {});
       wasmExports = instance.exports;
+      const tag = wasmFile.includes("full") ? "C_wasm_full" : "C_wasm_minimal";
       document.getElementById("wasmBadge").textContent =
-        `C_wasm = ${(bytes.byteLength / 1024).toFixed(2)} KB (${bytes.byteLength.toLocaleString()} B) READY`;
-      await loadPresets();
+        `${tag} = ${(wasmRawBytes.byteLength / 1024).toFixed(2)} KiB (${wasmRawBytes.byteLength.toLocaleString()} B) READY`;
+    }
+
+    async function reinitWasmAfterTrap() {
+      if (!wasmRawBytes) return;
+      const { instance } = await WebAssembly.instantiate(wasmRawBytes, {});
+      wasmExports = instance.exports;
+    }
+
+    function clearEl(el) {
+      while (el.firstChild) el.removeChild(el.firstChild);
     }
 
     async function loadPresets() {
       const resp = await fetch("samples/manifest.json");
       const list = await resp.json();
       const box = document.getElementById("presetList");
-      box.innerHTML = "";
+      clearEl(box);
       list.forEach((item, idx) => {
         const btn = document.createElement("button");
         btn.className = "preset-btn" + (item.is_attack ? " attack" : "");
-        const ratio = item.is_attack ? "Adversarial Sandbox Trap Test" :
-          `${item.raw_bytes.toLocaleString()} B -> ${item.archive_bytes.toLocaleString()} B (${(item.raw_bytes / item.archive_bytes).toFixed(1)}x | zstd-19: ${item.zstd19_bytes.toLocaleString()} B)`;
-        btn.innerHTML = `<strong>${item.title}</strong><span class="preset-meta">${ratio}</span>`;
+
+        const titleSpan = document.createElement("span");
+        titleSpan.className = "preset-title";
+        titleSpan.textContent = item.title;
+
+        const metaSpan = document.createElement("span");
+        metaSpan.className = "preset-meta";
+        metaSpan.textContent = item.is_attack
+          ? "Adversarial Sandbox Trap Test"
+          : `${item.raw_bytes.toLocaleString()} B -> ${item.archive_bytes.toLocaleString()} B (${(item.raw_bytes / Math.max(item.archive_bytes, 1)).toFixed(1)}x | zstd-19: ${item.zstd19_bytes.toLocaleString()} B)`;
+
+        btn.appendChild(titleSpan);
+        btn.appendChild(metaSpan);
         btn.onclick = async () => {
           const r = await fetch("samples/" + item.kol_file);
           const buf = new Uint8Array(await r.arrayBuffer());
-          inspectArchive(buf, item);
+          await inspectArchive(buf, item);
         };
         box.appendChild(btn);
         if (idx === 0) setTimeout(() => btn.click(), 60);
       });
     }
 
-    function inspectArchive(archiveBytes, presetMeta = null) {
+    async function inspectArchive(archiveBytes, presetMeta = null) {
       if (!wasmExports) return;
-      const inPtr = wasmExports.kol_prepare_input(archiveBytes.length);
-      new Uint8Array(wasmExports.memory.buffer, inPtr, archiveBytes.length).set(archiveBytes);
-
-      const t0 = performance.now();
-      const rc = wasmExports.kol_decompress(64 * 1024 * 1024);
-      const dtMs = performance.now() - t0;
-
-      const metaBytes = new Uint8Array(wasmExports.memory.buffer, wasmExports.kol_meta_ptr(), wasmExports.kol_meta_len());
-      const meta = JSON.parse(new TextDecoder().decode(metaBytes));
+      lastArchiveBytes = archiveBytes;
+      lastPresetMeta = presetMeta;
+      const maxOut = Number(document.getElementById("maxOutLimit").value) || (256 * 1024 * 1024);
       const banner = document.getElementById("statusBanner");
       const dlBtn = document.getElementById("downloadBtn");
+
+      let rc = -1;
+      let dtMs = 0;
+      let meta = null;
+      let disasmList = [];
+
+      try {
+        const inPtr = wasmExports.kol_prepare_input(archiveBytes.length);
+        new Uint8Array(wasmExports.memory.buffer, inPtr, archiveBytes.length).set(archiveBytes);
+
+        const t0 = performance.now();
+        rc = wasmExports.kol_decompress(maxOut);
+        dtMs = performance.now() - t0;
+
+        const metaBytes = new Uint8Array(wasmExports.memory.buffer, wasmExports.kol_meta_ptr(), wasmExports.kol_meta_len());
+        meta = JSON.parse(new TextDecoder().decode(metaBytes));
+
+        if (wasmExports.kol_disasm_ptr && wasmExports.kol_disasm_len) {
+          const dLen = wasmExports.kol_disasm_len();
+          if (dLen > 0) {
+            const dBytes = new Uint8Array(wasmExports.memory.buffer, wasmExports.kol_disasm_ptr(), dLen);
+            disasmList = JSON.parse(new TextDecoder().decode(dBytes));
+          }
+        }
+      } catch (trapErr) {
+        // Automatic Wasm runtime trap recovery — page never permanently bricks!
+        await reinitWasmAfterTrap();
+        lastDecoded = null;
+        dlBtn.disabled = true;
+        banner.className = "status-banner status-trap";
+        banner.textContent = `WASM RUNTIME TRAP RECOVERED -> ${String(trapErr)}`;
+        document.getElementById("kpiRatio").textContent = "RECOVERED";
+        document.getElementById("kpiZstd").textContent = "SAFE";
+        document.getElementById("kpiSpeed").textContent = "—";
+        document.getElementById("kpiFuel").textContent = "RESET";
+        document.getElementById("breakdownWrap").style.display = "none";
+        document.getElementById("channelsWrap").style.display = "none";
+        document.getElementById("disasmBox").textContent = "Wasm instance automatically re-instantiated.";
+        document.getElementById("previewBox").textContent = String(trapErr);
+        return;
+      }
 
       if (rc !== 0 || !meta.ok) {
         lastDecoded = null;
         dlBtn.disabled = true;
         banner.className = "status-banner status-trap";
-        banner.textContent = `SANDBOX TRAPPED MALICIOUS ARCHIVE in ${dtMs.toFixed(2)} ms -> ${meta.error}`;
+        banner.textContent = `SANDBOX TRAPPED MALICIOUS/UNSUPPORTED ARCHIVE in ${dtMs.toFixed(2)} ms -> ${meta.error}`;
         document.getElementById("kpiRatio").textContent = "BLOCKED";
         document.getElementById("kpiZstd").textContent = "SAFE";
         document.getElementById("kpiSpeed").textContent = `${dtMs.toFixed(2)} ms`;
         document.getElementById("kpiFuel").textContent = "TRAPPED";
         document.getElementById("breakdownWrap").style.display = "none";
         document.getElementById("channelsWrap").style.display = "none";
+        document.getElementById("disasmBox").textContent =
+          disasmList.length
+            ? disasmList.map((a, i) => `; === Channel ${i} ===\n${a}`).join("\n\n")
+            : "(Rejected before or during VM disassembly)";
         document.getElementById("previewBox").textContent =
-          `KolVM Security Defense Triggered:\n  Error : ${meta.error}\n  Time  : ${dtMs.toFixed(3)} ms\n  Heap  : Zero unbounded allocations, zero OS syscalls, zero panics.`;
+          `KolVM Security Defense Triggered:\n  Error : ${meta.error}\n  Time  : ${dtMs.toFixed(3)} ms\n  Heap  : Checked arithmetic, zero unsafe, zero OS syscalls, zero panics.`;
         return;
       }
 
@@ -180,7 +267,7 @@
       const ratio = meta.original_size / Math.max(meta.archive_size, 1);
       const mbps = (meta.original_size / (1024 * 1024)) / Math.max(dtMs / 1000, 1e-9);
       banner.className = "status-banner status-ok";
-      banner.textContent = `SHA-256 BIT-EXACT VERIFIED (${meta.sha256.slice(0, 24)}...) | Mode: ${meta.mode} | Lift: ${meta.lift}`;
+      banner.textContent = `SHA-256 BIT-EXACT VERIFIED (${meta.sha256.slice(0, 24)}...) | v${meta.version} | Mode: ${meta.mode} | Lift: ${meta.lift}`;
 
       document.getElementById("kpiRatio").textContent = `${ratio.toFixed(2)}x`;
       document.getElementById("kpiZstd").textContent =
@@ -188,40 +275,68 @@
       document.getElementById("kpiSpeed").textContent = `${mbps.toFixed(1)} MB/s`;
       document.getElementById("kpiFuel").textContent = meta.total_fuel.toLocaleString();
 
-      // Byte breakdown bar
+      // Byte breakdown bar (safe DOM construction — zero innerHTML!)
       const tot = Math.max(meta.archive_size, 1);
       document.getElementById("breakdownWrap").style.display = "block";
       document.getElementById("barHdr").style.width = `${Math.max(2, (meta.header_bytes / tot) * 100)}%`;
       document.getElementById("barProg").style.width = `${Math.max(meta.prog_bytes ? 3 : 0, (meta.prog_bytes / tot) * 100)}%`;
       document.getElementById("barRes").style.width = `${(meta.residual_bytes / tot) * 100}%`;
-      document.getElementById("barLegend").innerHTML =
-        `<span>■ Header: ${meta.header_bytes} B</span><span>■ KolVM Bytecode: ${meta.prog_bytes} B</span><span>■ Residual: ${meta.residual_bytes.toLocaleString()} B</span><span>Total: ${meta.archive_size.toLocaleString()} B</span>`;
+      const legend = document.getElementById("barLegend");
+      clearEl(legend);
+      [
+        `Header: ${meta.header_bytes} B`,
+        `KolVM Bytecode: ${meta.prog_bytes} B`,
+        `Residual: ${meta.residual_bytes.toLocaleString()} B`,
+        `Total: ${meta.archive_size.toLocaleString()} B`,
+      ].forEach((txt) => {
+        const sp = document.createElement("span");
+        sp.textContent = txt;
+        legend.appendChild(sp);
+      });
 
-      // Per-channel table
+      // Per-channel table (safe DOM construction — zero innerHTML!)
       const tbody = document.getElementById("channelsBody");
-      tbody.innerHTML = "";
+      clearEl(tbody);
       if (meta.channels && meta.channels.length > 0) {
         document.getElementById("channelsWrap").style.display = "block";
         meta.channels.forEach((c) => {
           const tr = document.createElement("tr");
-          tr.innerHTML = `<td>ch[${c.ch}]</td><td>${c.len.toLocaleString()}</td><td>${c.prog_bytes}</td><td>${c.residual_bytes.toLocaleString()}</td><td>${c.codec}</td><td>${c.fuel_used.toLocaleString()}</td>`;
+          [
+            `ch[${c.ch}]`,
+            `${c.elem_width}B`,
+            c.len.toLocaleString(),
+            String(c.prog_bytes),
+            c.residual_bytes.toLocaleString(),
+            c.codec,
+            c.fuel_used.toLocaleString(),
+          ].forEach((cellTxt) => {
+            const td = document.createElement("td");
+            td.textContent = cellTxt;
+            tr.appendChild(td);
+          });
           tbody.appendChild(tr);
         });
       } else {
         document.getElementById("channelsWrap").style.display = "none";
       }
 
-      // Preview restored content (CSV/ASCII text or hex + discovered solver notes)
+      // Real Disassembled KolVM Bytecode directly from Rust Wasm!
+      const disasmText = disasmList.length
+        ? disasmList.map((asm, idx) => `; === Channel ${idx} (${meta.channels[idx]?.prog_bytes ?? 0} B bytecode) ===\n${asm}`).join("\n\n")
+        : `; Mode ${meta.mode}: no KolVM programs executed.`;
+      document.getElementById("disasmBox").textContent = disasmText;
+
+      // Reconstructed output preview
       let preview = "";
       if (presetMeta && presetMeta.solvers && presetMeta.solvers.length) {
-        preview += "Discovered Per-Channel Laws:\n" + presetMeta.solvers.map(s => `  ch[${s.ch}]: ${s.solver} — ${s.desc}`).join("\n") + "\n\n";
+        preview += "Encoder Solver Notes:\n" + presetMeta.solvers.map((s) => `  ch[${s.ch}]: ${s.solver} — ${s.desc}`).join("\n") + "\n\n";
       }
-      if (meta.lift === "csv" || lastFilename.endsWith(".csv") || lastFilename.endsWith(".txt")) {
-        const snippet = new TextDecoder().decode(lastDecoded.slice(0, 600));
-        preview += "Restored Output Preview (first 600 bytes):\n" + snippet;
+      if (meta.lift === "csv" || meta.lift === "table" || lastFilename.endsWith(".csv") || lastFilename.endsWith(".txt")) {
+        const snippet = new TextDecoder().decode(lastDecoded.slice(0, 800));
+        preview += "Restored Text/Table Preview (first 800 bytes):\n" + snippet;
       } else {
-        const hex = Array.from(lastDecoded.slice(0, 96)).map(b => b.toString(16).padStart(2, "0")).join(" ");
-        preview += "Restored Binary Preview (first 96 bytes hex):\n" + hex;
+        const hex = Array.from(lastDecoded.slice(0, 128)).map((b) => b.toString(16).padStart(2, "0")).join(" ");
+        preview += "Restored Binary Preview (first 128 bytes hex):\n" + hex;
       }
       document.getElementById("previewBox").textContent = preview;
     }
@@ -229,10 +344,21 @@
     document.getElementById("downloadBtn").onclick = () => {
       if (!lastDecoded) return;
       const blob = new Blob([lastDecoded], { type: "application/octet-stream" });
+      const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
+      a.href = url;
       a.download = lastFilename;
       a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    };
+
+    document.getElementById("wasmProfile").onchange = async (e) => {
+      await loadWasmBinary(e.target.value);
+      if (lastArchiveBytes) await inspectArchive(lastArchiveBytes, lastPresetMeta);
+    };
+
+    document.getElementById("maxOutLimit").onchange = async () => {
+      if (lastArchiveBytes) await inspectArchive(lastArchiveBytes, lastPresetMeta);
     };
 
     const dz = document.getElementById("dropzone");
@@ -240,7 +366,7 @@
     dz.onclick = () => fi.click();
     fi.onchange = async (e) => {
       const f = e.target.files[0];
-      if (f) inspectArchive(new Uint8Array(await f.arrayBuffer()), null);
+      if (f) await inspectArchive(new Uint8Array(await f.arrayBuffer()), null);
     };
     dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("drag"); };
     dz.ondragleave = () => dz.classList.remove("drag");
@@ -248,13 +374,15 @@
       e.preventDefault();
       dz.classList.remove("drag");
       const f = e.dataTransfer.files[0];
-      if (f) inspectArchive(new Uint8Array(await f.arrayBuffer()), null);
+      if (f) await inspectArchive(new Uint8Array(await f.arrayBuffer()), null);
     };
 
-    initWasm().catch((err) => {
-      document.getElementById("wasmBadge").textContent = "WASM LOAD ERROR";
-      document.getElementById("statusBanner").textContent = String(err);
-    });
+    loadWasmBinary(document.getElementById("wasmProfile").value)
+      .then(loadPresets)
+      .catch((err) => {
+        document.getElementById("wasmBadge").textContent = "WASM LOAD ERROR";
+        document.getElementById("statusBanner").textContent = String(err);
+      });
   </script>
 </body>
 </html>
