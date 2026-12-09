@@ -1,0 +1,26 @@
+# Rust build outputs
+/target/
+**/*.rs.bk
+
+# Python environments & caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets & local env (NEVER commit API keys!)
+.env
+.env.*
+!.env.example
+
+# Generated temporary datasets / large binaries (regenerate via benchmarks/ scripts)
+benchmarks/data/
+*.kol.tmp
+
+# OS / Editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
