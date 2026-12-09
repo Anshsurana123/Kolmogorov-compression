@@ -50,9 +50,9 @@ After reading, tell the user which **Project Phase** the paper is currently in a
 | **1. Introduction & Motivation** | `DRAFT` | Lock final contribution bullets in Phase 4 | 400–500 words |
 | **2. Theoretical Foundations & Formulation** | `DRAFT` (constant $C$ measured) | Lock final Wasm $C_{\text{wasm}}$ & optional `zstd` $C_{\text{full}}$ | 400–500 words |
 | **3. Related Work & Exact Gap** | `DRAFT` (citations verified) | Re-check if new 2026–2027 baselines added | 500–650 words |
-| **4. System Architecture & Method** | `DRAFT` (§4.1–§4.4.2 `EVIDENCE-LOCKED`; §4.4.3 `SKELETON`) | Phase 2 (`KolLang` + Iterative LLM Loop) | 700–900 words |
-| **5. Experimental Protocol & Evaluation** | `DRAFT` (Phase 1 Baselines & Ablations A/B/C `EVIDENCE-LOCKED`; Phase 2 LLM column `PENDING`) | Phase 2–3 (Add LLM columns & remaining ablations) | 700–900 words |
-| **6. Security, Failure Modes & Limitations** | `DRAFT` (§6.1 Phase 0 traps & §6.3 Phase 1 losses `EVIDENCE-LOCKED`; fuzzing & cross-OS `PENDING`) | Phase 4 (Randomized fuzzing, Linux/Wasm cross-check) | 400–500 words |
+| **4. System Architecture & Method** | `EVIDENCE-LOCKED` (§4.1–§4.4.3 built & tested; `EXP-000`–`EXP-003`) | Add Figure 1 architecture diagram polish in Phase 5 | 700–900 words |
+| **5. Experimental Protocol & Evaluation** | `DRAFT` (Phase 1+2 Zero-AI, CSV Lift, Ablations A–D & `KolLang` `EVIDENCE-LOCKED`; Live LLM `EXP-004` `PENDING`) | Execute live `EXP-004` with Cloud/Local LLM provider | 700–900 words |
+| **6. Security, Failure Modes & Limitations** | `DRAFT` (§6.1 Phase 0 traps & §6.3 `EXP-003` losses `EVIDENCE-LOCKED`; fuzzing & cross-OS `PENDING`) | Phase 4 (Randomized fuzzing, Linux/Wasm cross-check) | 400–500 words |
 | **7. Future Work & Conclusion** | `DRAFT` | Lock after Phase 4 results | 250–350 words |
 
 ---
@@ -142,7 +142,7 @@ even if $\hat{x}$ predicts only a fraction of $x$ accurately.
 
 ### 2.2 Honest Accounting of the Additive Constant $C$ & The No-Oracle Rule
 Because $K_U(x)$ depends on the choice of universal machine $U$, hiding dataset-specific logic inside $U$ invalidates compression comparisons. We enforce two strict accounting invariants throughout this work:
-1. **Explicit Constant Reporting:** We report the compiled size of our deterministic decompressor alongside all archive measurements (mirroring Hutter Prize discipline). As of Phase 1 (`EXP-002`, commit `3db3246`), our stripped native Windows x86-64 CLI decompressor (`kol-cli.exe`, containing `KolVM`, CORDIC math, rANS + Sparse RLE residual decoders, `SHA-256`, and CLI packer/inspector) compiles to **$C_{\text{cli\_native}} = 210{,}432$ bytes (205.50 KB)**, while the core `#![no_std]` library (`kol-core`) takes only a single external dependency (`sha2`). Pure `wasm32` core size $C_{\text{wasm}}$ will be reported separately once compiled.
+1. **Explicit Constant Reporting:** We report the compiled size of our deterministic decompressor alongside all archive measurements (mirroring Hutter Prize discipline). As of Phase 2 (`EXP-003`, commit `14c113a`), our stripped native Windows x86-64 CLI decompressor (`kol-cli.exe`, containing `KolVM`, CORDIC math, rANS + Sparse RLE residual decoders, `LIFT_CSV_SCHEMA`, `SHA-256`, and CLI tools) compiles to **$C_{\text{cli\_native}} = 216{,}576$ bytes (211.50 KB)**, while the core `#![no_std]` library (`kol-core`) takes only a single external dependency (`sha2`). Pure `wasm32` core size $C_{\text{wasm}}$ will be reported separately in Phase 4.
 2. **No-Oracle Rule:** The VM instruction set contains only general-purpose arithmetic, bitwise, control-flow, memory, and standard recurrence/signal primitives (`[ref: THEORY.md]`). No dataset-specific constants or built-in generators (e.g., built-in $\pi$ or domain templates) are permitted.
 
 ### 2.3 Incompressibility Bound & Mandatory Fallback
@@ -188,8 +188,9 @@ To eliminate both floating-point cross-platform drift and executable-archive sec
 * **Fuel & Output Safety Bounds:** Every executed instruction decrements a caller-bounded fuel counter (default $F_{\max}(N) = 64N + 100{,}000$), trapping infinite loops cleanly with `VmError::OutOfFuel`. Output writes are checked against exact declared channel lengths (`VmError::OutputLimitExceeded`), and archive headers exceeding caller `max_output_bytes` (default 256 MB) are rejected *before* allocation.
 
 ### 4.2 Self-Contained Binary Archive Format (`.kol` v1)
-Each `.kol` v1 archive (`spec/FORMAT.md`) begins with a **fixed 52-byte little-endian header**: 4-byte magic (`KOL1`), 1-byte version (`0x01`), 1-byte mode (`0x00 MODE_RAW_FALLBACK`, `0x01 MODE_PROGRAM_RESIDUAL`; `0x02 MODE_ZSTD_FALLBACK` reserved for Phase 1), 1-byte structural lift ID (`0x00 LIFT_NONE`, `0x01 LIFT_FIXED_STRIDE`), 1-byte channel count $M \in [1, 64]$, 8-byte `original_size`, **32-byte `SHA-256` integrity digest**, and 4-byte lift metadata.
-* Under `MODE_RAW_FALLBACK`, raw original bytes immediately follow the header (exact worst-case expansion **+52 bytes** on incompressible inputs, verified in `EXP-000`).
+Each `.kol` v1 archive (`spec/FORMAT.md`) begins with a **fixed 52-byte little-endian header**: 4-byte magic (`KOL1`), 1-byte version (`0x01`), 1-byte mode (`0x00 MODE_RAW_FALLBACK`, `0x01 MODE_PROGRAM_RESIDUAL`; `0x02 MODE_ZSTD_FALLBACK` optional), 1-byte structural lift ID (`0x00 LIFT_NONE`, `0x01 LIFT_FIXED_STRIDE`, `0x02 LIFT_CSV_SCHEMA`), 1-byte channel count $M \in [1, 64]$, 8-byte `original_size`, **32-byte `SHA-256` integrity digest**, and 4-byte lift metadata.
+* Under `MODE_RAW_FALLBACK`, raw original bytes immediately follow the header (exact worst-case expansion **+52 bytes** on incompressible inputs, verified in `EXP-000`–`EXP-003`).
+* Under `LIFT_CSV_SCHEMA` (`0x02`, added in commit `5bf8fba`), a compact CSV Schema Block (`header_bytes`, `delimiter`, `CRLF/trailing_nl` flags, `num_rows`) precedes $M$ `i32` channel blocks; encoder enforces strict canonical round-trip ASCII verification so human-readable sensor CSVs compress using the exact same `KolVM` + causal pipeline with 100% bit-exact recovery.
 * Under `MODE_PROGRAM_RESIDUAL`, $M$ sequential channel blocks store `channel_len`, `elem_width` (1, 2, or 4 bytes), `residual_codec_id`, `KolVM` bytecode, and encoded residual payload. Channels decode in strict ascending order so Channel $c$ may predict directly from bit-exact reconstructed Channels $0 \dots c-1$. After unlifting, `SHA-256(output)` is unconditionally verified against the header digest.
 
 ### 4.3 Residual Encoding & Fallback Selection
@@ -217,14 +218,17 @@ Our zero-AI baseline races five general-purpose solvers per channel directly aga
 3. **Full-Length 4× Zero-Padded Hann-FFT Multi-Harmonic CORDIC + Symbolic Residual Boosting:** Locks dominant frequencies inside the main lobe ($\pm 0.65 \cdot 2\pi/N$) via 1D Variable Projection, compiles to `KolVM`, extracts the *exact* Rust VM integer residual $r^{(k)}$, and iteratively boosts up to 3 harmonics—accepting Layer $k$ strictly if total MDL bytes decrease.
 4. **Cross-Channel Causal Law Solver:** For Channel $c > 0$, fits unary linear/quadratic and bilinear product templates ($c_{ab} \cdot \text{ch}[j] \cdot \text{ch}[k] + \dots$) over already-decoded channels via `soft_l1` regression, emitting `READ_CH_I32LE` bytecode only when it beats every single-channel predictor.
 
-#### 4.4.3 Phase 2 Iterative LLM MDL Feedback Loop
-* `[TBD: Phase 2 — Document KolLang compiler, pluggable Cloud/Local LLM prompt pipeline (prompts/v*.md), Error Microscope residual feedback, and best-of-K MDL selection.]`
+#### 4.4.3 Phase 2 `KolLang` Compiler, L1 Polisher & Iterative LLM Detective Loop (`python/kol/{kollang,polisher,llm_backend,detective}.py`)
+To synthesize general non-elementary algorithms (bitwise PRNGs, piecewise state machines, conditional recurrences) without forcing LLMs to write raw hex bytecode, we separate authoring from execution:
+* **`KolLang` Two-Pass AST Compiler:** Compiles a restricted Pythonic DSL (`for`/`while`/`if`/`else`, `mem[idx]`, `FX(...)`/CORDIC intrinsics, `ch(k, i)` causal reads, `theta[k]` parameter slots, `emit(x)`) into dense `KolVM` bytecode using fixed-point variable-length LEB128 jump resolution, emitting line-numbered `KolCompileError` repair hints on invalid constructs.
+* **Rust-Backed L1 Parameter Polisher (`polisher.py`):** When a `KolLang` skeleton contains free slots `theta[0..m-1]`, derivative-free Nelder-Mead minimizes L1 error directly over real `KolVM` outputs (zero float-to-CORDIC drift, robust to outlier spikes).
+* **Closed-Loop Iterative Detective (`detective.py`, Prompt `v1.0`):** Wraps a pluggable multi-provider `SynthesizerBackend` (`gemini`, `openai`, `anthropic`, local `ollama`, with SHA-256 caching and JSONL trace logging in `evidence/traces/`). Each round feeds either compiler repair hints, VM sandbox trap messages, or structured **Error Microscope diagnostics** (`exact_match_pct`, residual MAD/std, residual FFT SNR, top-6 mismatch windows) back to the model—accepting a synthesized candidate strictly if it beats the current best MDL byte count.
 
 ---
 
 ## 5. Experimental Setup & Evaluation
 
-> `[STATUS: Phase 1 Baselines & Ablations A/B/C EVIDENCE-LOCKED from EXP-002 (commit 3db3246); Phase 2 Hybrid LLM column and remaining Phase 2 ablations PENDING.]`
+> `[STATUS: Zero-AI Pipeline, LIFT_CSV_SCHEMA, Ablations A–D & KolLang Suite EVIDENCE-LOCKED from EXP-002 (`3db3246`) & EXP-003 (`14c113a`); Live LLM Detective column (`EXP-004`) PENDING API key / Ollama execution.]`
 
 ### 5.1 Experimental Environment & 4-Tier Contamination-Aware Benchmark
 * **Hardware & Toolchain Fingerprint (`evidence/env.txt`):** Windows 11 (`NT 10.0.26300`), Intel Core i7-10610U @ 1.80 GHz (8 logical cores), 15.78 GB RAM, `rustc 1.97.1`, Python 3.11.15 (`.venv` via `uv 0.11.9`), `numpy 2.4.6`, `scipy 1.17.1`, `zstandard 0.26.0`, `brotli 1.2.1`.
@@ -241,24 +245,26 @@ Our zero-AI baseline races five general-purpose solvers per channel directly aga
 
 ### 5.2 Primary Compression Ratio & MDL Bit-Budget Results
 
-**Table 2: Total Compressed Size (Bytes) vs. Standard Baselines (`EXP-002`, Commit `3db3246`, Fixed $C_{\text{cli\_native}} = 210{,}432$ B Reported Separately; 12/12 `SHA-256` Bit-Exact)**
+**Table 2: Total Compressed Size (Bytes) vs. Standard Baselines (`EXP-003`, Commit `14c113a`, Fixed $C_{\text{cli\_native}} = 216{,}576$ B Reported Separately; 12/12 `SHA-256` Bit-Exact)**
 
-| Dataset | Raw (B) | `gzip -9` | `xz -9` | `brotli -11` | `zstd -19` | **Ours: Phase 1 Classical** (Prog / Res) | Gain vs `zstd -19` | Phase 2 Hybrid LLM | Zero-AI Decode |
+| Dataset | Raw (B) | `gzip -9` | `xz -9` | `brotli -11` | `zstd -19` | **Ours: Zero-AI + CSV Lift** (Prog / Res) | Gain vs `zstd -19` | Live LLM (`EXP-004`) | Zero-AI Decode |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: |
-| `[T1] fibonacci_mod32` | 100,000 | 99,999 | 100,064 | 100,005 | 100,012 | **132** (71 / 0) | **757.67×** | `[PENDING]` | 54.6 MB/s |
-| `[T1] pi_ascii_50k` | 50,000 | 24,666 | 21,956 | 21,246 | 21,963 | **20,868** (1 / 20,806) | **1.05×** | `[PENDING]` | 54.5 MB/s |
-| `[T2] unseen_poly_spikes` | 100,000 | 43,692 | 30,652 | 52,694 | 39,773 | **5,467** (65 / 5,342) | **7.28×** | `[PENDING]` | 35.8 MB/s |
-| `[T2] unseen_dual_harmonic` | 100,000 | 43,995 | 28,508 | 30,678 | 31,279 | **11,690** (182 / 11,447) | **2.68×** | `[PENDING]` | 7.3 MB/s |
-| `[T2] unseen_custom_lcg` | 100,000 | 100,053 | 100,064 | 100,005 | 100,012 | **125** (64 / 0) | **800.10×** | `[PENDING]` | 60.9 MB/s |
-| `[T2] unseen_4ch_causal` | 200,000 | 100,313 | 47,704 | 57,511 | 60,010 | **11,531** (367 / 11,089) | **5.20×** | `[PENDING]` | 16.8 MB/s |
-| `[T3] iot_weather_5ch` | 200,000 | 96,960 | 47,016 | 57,075 | 62,203 | **17,326** (464 / 16,781) | **3.59×** | `[PENDING]` | 16.5 MB/s |
-| `[T3] sensor_3harmonic` | 100,000 | 37,730 | 18,396 | 25,421 | 25,694 | **13,621** (242 / 13,318) | **1.89×** | `[PENDING]` | 6.2 MB/s |
-| `[T3] iot_telemetry.csv` *(gap)* | 98,559 | 35,018 | 17,260 | 17,738 | 19,383 | 42,993 (1 / 42,931) | 0.45× *(loss)* | `[PENDING]` | 60.2 MB/s |
-| `[T4] english_prose.txt` *(loss)* | 100,000 | 39,759 | 35,064 | 32,874 | 36,036 | 67,101 (1 / 67,039) | 0.54× *(loss)* | `[PENDING]` | 55.4 MB/s |
-| `[T4] crypto_random` *(Early-Exit)* | 100,000 | 100,053 | 100,064 | 100,005 | 100,012 | **100,052** (0 / 100,000) | 1.00× (+52 B) | `[PENDING]` | 136.6 MB/s |
-| `[T4] compressed_zst` *(Early-Exit)* | 36,075 | 36,108 | 36,136 | 36,079 | 36,085 | **36,127** (0 / 36,075) | 1.00× (+52 B) | `[PENDING]` | 133.6 MB/s |
+| `[T1] fibonacci_mod32` | 100,000 | 99,999 | 100,064 | 100,005 | 100,012 | **132** (71 / 0) | **757.67×** | `skipped (EXACT)` | 57.3 MB/s |
+| `[T1] pi_ascii_50k` | 50,000 | 24,666 | 21,956 | 21,246 | 21,963 | **20,868** (1 / 20,806) | **1.05×** | `[PENDING]` | 59.3 MB/s |
+| `[T2] unseen_poly_spikes` | 100,000 | 43,692 | 30,652 | 52,694 | 39,773 | **5,467** (65 / 5,342) | **7.28×** | `[PENDING]` | 31.9 MB/s |
+| `[T2] unseen_dual_harmonic` | 100,000 | 43,995 | 28,508 | 30,678 | 31,279 | **11,690** (182 / 11,447) | **2.68×** | `[PENDING]` | 8.0 MB/s |
+| `[T2] unseen_custom_lcg` | 100,000 | 100,053 | 100,064 | 100,005 | 100,012 | **125** (64 / 0) | **800.10×** | `skipped (EXACT)` | 56.9 MB/s |
+| `[T2] unseen_4ch_causal` | 200,000 | 100,313 | 47,704 | 57,511 | 60,010 | **11,531** (367 / 11,089) | **5.20×** | `[PENDING]` | 18.4 MB/s |
+| `[T3] iot_weather_5ch` | 200,000 | 96,960 | 47,016 | 57,075 | 62,203 | **17,326** (464 / 16,781) | **3.59×** | `[PENDING]` | 15.5 MB/s |
+| `[T3] sensor_3harmonic` | 100,000 | 37,730 | 18,396 | 25,421 | 25,694 | **13,621** (242 / 13,318) | **1.89×** | `[PENDING]` | 6.1 MB/s |
+| `[T3] iot_telemetry.csv` *(CSV lift!)* | 98,559 | 35,018 | 17,260 | 17,738 | 19,383 | **6,144** (454 / 5,568) | **3.15×** | `[PENDING]` | 19.4 MB/s |
+| `[T4] english_prose.txt` *(loss)* | 100,000 | 39,759 | 35,064 | 32,874 | 36,769 | 67,271 (1 / 67,209) | 0.55× *(loss)* | `[PENDING]` | 49.2 MB/s |
+| `[T4] crypto_random` *(Early-Exit)* | 100,000 | 100,053 | 100,064 | 100,005 | 100,012 | **100,052** (0 / 100,000) | 1.00× (+52 B) | `skipped (Gate)` | 110.3 MB/s |
+| `[T4] compressed_zst` *(Early-Exit)* | 36,797 | 36,830 | 36,860 | 36,801 | 36,807 | **36,849** (0 / 36,797) | 1.00× (+52 B) | `skipped (Gate)` | 127.0 MB/s |
 
-> *Figures generated in `evidence/visuals/fig1_phase1_compression_ratios.png` and `evidence/visuals/fig2_phase1_asymmetry_pareto.png`.*
+> *Figures generated in `evidence/visuals/fig1_exp003_compression_ratios.png`, `fig2_phase1_asymmetry_pareto.png`, `fig3_phase1_ablations.png`, and `fig4_ablationD_exact_vs_residual.png`. On an additional live unseen Seeded Challenge (`benchmarks/challenge.py --seed 424242 --csv`, 103,589 B), our pipeline achieved **3,692 B (28.06×; 6.38× smaller than `zstd -19`)** at **19.6 MB/s**.*
+>
+> **`KolLang` Expressiveness Verification (`EXP-003`):** Beyond classical templates, `KolLang` compiled 7–12 LoC non-elementary programs into compact `KolVM` bytecode: `xorshift32` PRNG (`100 KB → 186 B`, **537.7× vs. `zstd -19`**, 27.2 MB/s), piecewise `if/else` + `mem[]` Fibonacci-XOR + 1% noise (`100 KB → 790 B`, **126.6× vs. `zstd -19`**, 19.0 MB/s), and L1-polished `theta[0..2]` wave with 1.25% spikes (`40 KB → 4,032 B`, **2.46× vs. `zstd -19`**, 12.2 MB/s).
 
 ### 5.3 Compression vs. Decompression Asymmetry (Pareto Frontier)
 
@@ -280,8 +286,8 @@ Our zero-AI baseline races five general-purpose solvers per channel directly aga
 | **A. Robust RANSAC/L1 vs. Naive L2** | `t2_unseen_poly_spikes` | 72,214 B (0.0% exact) | **5,407 B** (47.3% exact) | **13.36× smaller** | `EXP-002` |
 | **B. Symbolic Residual Boosting** | `t2_dual_harmonic` / `t3_3harmonic` | 38,922 B / 41,079 B (L1 only) | **11,629 B / 13,560 B** (L2/L3) | **3.35× / 3.03× smaller** | `EXP-002` |
 | **C. Cross-Channel Causal Discovery** | `t2_4ch_causal` / `t3_weather_5ch` | 23,852 B / 22,558 B (Indep.) | **11,531 B / 17,326 B** (Causal) | **-51.66% / -23.19%** | `EXP-002` |
-| **D. Exact Synthesis Only vs. Residuals** | `[PENDING: Phase 2]` | `[PENDING]` | `[PENDING]` | Quantifies exact-match cliff | `[TBD]` |
-| **E. Classical-Only vs. Hybrid LLM** | `[PENDING: Phase 2]` | Phase 1 row (`EXP-002`) | `[PENDING]` | Isolates LLM contribution | `[TBD]` |
+| **D. Exact Synthesis Only vs. Residuals** | All 7 Tier-2 + Tier-3 files | **85.7% collapse** (6/7 fall back to `1.00×`) | **0.0% collapse** (**7.3×–800.0×** lossless) | Eliminates *KoLMogorov Test* cliff (`fig4`) | `EXP-003` |
+| **E. Classical-Only vs. Live Hybrid LLM** | `[PENDING: EXP-004]` | Zero-AI row (`EXP-003`) | `[PENDING: EXP-004]` | Isolates live LLM contribution | `[TBD]` |
 
 ---
 
@@ -296,12 +302,12 @@ Our zero-AI baseline races five general-purpose solvers per channel directly aga
 ### 6.2 Cross-Platform Bit-Exact Determinism Verification
 * `[PENDING: Phase 4 — Byte-for-byte SHA-256 verification across Windows x86-64, Linux x86-64/ARM64, and wasm32-unknown-unknown browser runtime.]`
 
-### 6.3 Negative Results: Where Our Approach Loses (`EXP-002`)
-Honest evaluation across Tiers 1–4 reveals three clear boundaries of our Phase 1 Classical system:
-1. **Unstructured Natural Prose (`t4_natural_english_prose.txt`):** Without a mathematical generating law or dictionary fallback (`MODE_ZSTD_FALLBACK`), bare rANS yields `67,101 B` vs. `zstd -19` at `36,036 B` (`0.54×`) and `brotli -11` at `32,874 B`. Natural language requires either LLM context coding or standard dictionary fallback.
-2. **ASCII-Encoded Structured Tables (`t3_iot_telemetry_ascii.csv`):** Because Phase 1's structural lifter operates on fixed-stride binary frames (`LIFT_FIXED_STRIDE`), human-readable ASCII CSVs bypass numeric lifting and lose to `zstd -19` (`42,993 B` vs. `19,383 B`, `0.45×`)—motivating `LIFT_CSV_SCHEMA` in Phase 2.
-3. **Incompressible Cryptographic / Pre-Compressed Blobs (`t4_crypto_random`, `t4_compressed_zst`):** Our 2 ms Early-Exit Gate correctly skips synthesis (\$0 cost) and incurs exactly **+52 bytes** of header overhead (`100,052 B` on `100,000 B`, `+0.052%`), obeying the Pigeonhole Principle.
-4. **Non-Elementary Math Constants (`t1_pi_ascii_50k.txt`):** Classical polynomial/FFT/LCG solvers cannot invent spigot or Chudnovsky formulas for $\pi$; bare rANS reaches `20,868 B` (within 0.5% of the $\log_2 10$ Shannon limit, edging out `zstd -19` at `21,963 B`), leaving massive headroom for Phase 2 LLM program synthesis.
+### 6.3 Negative Results: Where Our Approach Loses (`EXP-002` & `EXP-003`)
+Honest evaluation across Tiers 1–4 reveals the sharp boundaries of pure programmatic synthesis:
+1. **Unstructured Natural Prose (`t4_natural_english_prose.txt`):** Without a mathematical generating law or dictionary fallback (`MODE_ZSTD_FALLBACK`), bare rANS yields `67,271 B` vs. `zstd -19` at `36,769 B` (`0.55×`) and `brotli -11` at `32,874 B`. Natural language requires either dictionary fallback or neural context coding.
+2. **Non-Canonical / Floating-Point ASCII CSVs:** While `LIFT_CSV_SCHEMA` (`0x02`) flipped `t3_iot_telemetry_ascii.csv` from a `0.45×` loss (`EXP-002`) into a **3.15× win over `zstd -19`** (`6,144 B` in `EXP-003`), our strict canonical round-trip verifier intentionally rejects CSVs with arbitrary whitespace, leading zeros, or floating-point strings until fixed-decimal/schema extensions are added.
+3. **Incompressible Cryptographic / Pre-Compressed Blobs (`t4_crypto_random`, `t4_compressed_zst`):** Our 2 ms Early-Exit Gate skips synthesis (\$0 cost) and incurs exactly **+52 bytes** of header overhead (`100,052 B` on `100,000 B`, `+0.052%`), obeying the Pigeonhole Principle.
+4. **Non-Elementary Math Constants (`t1_pi_ascii_50k.txt`):** Classical polynomial/FFT/LCG solvers cannot invent spigot or Chudnovsky formulas for $\pi$; bare rANS reaches `20,868 B` (within 0.5% of the $\log_2 10$ Shannon limit, edging out `zstd -19` at `21,963 B`), leaving massive headroom for live `EXP-004` LLM synthesis.
 
 ### 6.4 Synthesis Cost, Memorization Bias & Practical Deployment Regime
 * **Economic Regime:** Because offline synthesis incurs seconds of compute and/or API cost, our approach is *not* a replacement for real-time streaming compressors (`lz4`, `zstd -3`). It targets **write-once, read-many** regimes (scientific dataset publishing, archival storage, firmware/edge distribution, procedural assets) where storage/bandwidth savings amortize over thousands of zero-AI decompressions.
@@ -365,3 +371,4 @@ Honest evaluation across Tiers 1–4 reveals three clear boundaries of our Phase
 | `v0.1.1` | 2026-12-09 | Architecture Brainstorm | Added `PROPOSED_SOLUTION.md` (7 architectural breakthroughs, `KolVM`/`KolLang` blueprint, 12-week plan) to the AI Session Boot Protocol; §4 remains `SKELETON` pending ADR lock-in (`DECISIONS.md`). | `PROPOSED_SOLUTION.md` |
 | `v0.2` | 2026-12-09 | Phase 0 Build & Verification | Locked §2.2 fixed constant $C_{\text{cli\_native}} = 199,680$ B and populated §4.1–§4.3 (`KolVM` v0.1, `.kol` v1 spec, 4 `#![no_std]` residual codecs) backed by verified `EXP-000` (commit `3b830e7`). | `evidence/runs/EXP-000_phase0_vm.json` |
 | `v0.3` | 2026-12-09 | Phase 1 Automation, Baselines & Ablations | Updated $C_{\text{cli\_native}} = 210{,}432$ B; populated §4.4.1–§4.4.2 (Microscope, Lifter, Classical Solvers), §5.1–§5.4 (12-file 4-tier Table 1–4 verified vs. `gzip/xz/brotli/zstd-19` + Ablations A/B/C), and §6.1/§6.3 honest negative results backed by `EXP-001` (`8626380`) & `EXP-002` (`3db3246`). | `evidence/runs/EXP-002_phase1_fixed_solvers.json`, `evidence/visuals/fig1–fig3` |
+| `v0.4` | 2026-12-09 | Phase 2 `LIFT_CSV_SCHEMA`, `KolLang`, Detective & Ablation D | Updated $C_{\text{cli\_native}} = 216{,}576$ B; locked §4.2 CSV lift & §4.4.3 `KolLang` + L1 polisher + pluggable Iterative LLM loop; updated Table 2 (`t3_iot_telemetry_ascii.csv`: `42,993 B → 6,144 B`, 3.15× vs `zstd-19`), locked Ablation D (`85.7%` exact-only collapse vs `0.0%`), added `KolLang` expressiveness metrics (`EXP-003`, `14c113a`). | `evidence/runs/EXP-003_phase2_csv_kollang_ablationD.json`, `fig1_exp003`, `fig4` |

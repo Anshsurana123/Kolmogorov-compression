@@ -9,9 +9,9 @@ An asymmetric lossless compression research project grounded in **Two-Part Minim
 ---
 
 ## Project Status
-* **Current Phase:** Phase 1 Complete (`EXP-002`, commit `3db3246`) → Preparing Phase 2 (`KolLang` Compiler + Iterative LLM Detective Loop).
-* **Completed:** Prior art deep research (`LITERATURE.md`), architecture blueprint (`PROPOSED_SOLUTION.md`), ADRs (`DECISIONS.md`), binary spec (`spec/FORMAT.md`), `#![no_std]` Rust `KolVM` v0.1 (`EXP-000`), and Automated Phase 1 Zero-AI Pipeline (`Microscope`, `Lifter`, `Classical Solvers` with RANSAC/L1 + Symbolic Residual Boosting + Cross-Channel Causal Discovery, 12-file 4-tier benchmark & 3 ablations in `EXP-001`/`EXP-002`).
-* **Experimental / In Progress:** Phase 2 (`KolLang` parser/compiler, pluggable Cloud/Local LLM Iterative MDL Detective Loop, ASCII CSV lifting, optional `MODE_ZSTD_FALLBACK`) and Phase 4 (randomized fuzzing + WebAssembly "Kolmogorov X-Ray" browser demo).
+* **Current Phase:** Phase 2 Infrastructure Complete (`EXP-003`, commit `14c113a`) → Ready for Live LLM Runs (`EXP-004`) & Phase 4 (Fuzzing + WebAssembly X-Ray Demo).
+* **Completed:** Prior art deep research (`LITERATURE.md`), architecture blueprint (`PROPOSED_SOLUTION.md`), ADRs (`DECISIONS.md`), `.kol` v1 spec (`spec/FORMAT.md`), `#![no_std]` Rust `KolVM` v0.1 + `LIFT_CSV_SCHEMA` (`EXP-000`), Automated Zero-AI Pipeline + Ablations A/B/C (`EXP-001`/`EXP-002`), and Phase 2 `KolLang` compiler + L1 polisher + disassembler + pluggable Cloud/Local LLM Detective loop + Seeded Challenge CLI + Ablation D (`EXP-003`).
+* **Experimental / Next:** Live `EXP-004` LLM synthesis run (supply `GEMINI_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` or local `ollama`), Phase 4 randomized fuzzing + Linux/Wasm cross-platform determinism check, and WebAssembly "Kolmogorov X-Ray" browser demo.
 
 ---
 
@@ -44,9 +44,16 @@ cargo test --workspace && cargo build --release -p kol-cli
 # 2. Run Phase 0 proof-of-life selftest (EXP-000)
 cargo run --release -p kol-cli -- selftest
 
-# 3. Sync Python env, run Phase 1 pytest suite, and reproduce EXP-002 4-tier benchmarks + paper figures
+# 3. Sync Python env, run full test suite (9 tests), and reproduce EXP-003 (CSV lift + Ablation D + KolLang)
 uv sync
 uv run pytest -v
-uv run python benchmarks/run_exp001.py --exp-id EXP-002 --out evidence/runs/EXP-002_phase1_fixed_solvers.json
-uv run python benchmarks/plot_exp001.py --input evidence/runs/EXP-002_phase1_fixed_solvers.json
+uv run python benchmarks/run_exp003_phase2.py
+uv run python benchmarks/plot_exp003.py
+
+# 4. Run live Seeded Proof-of-Discovery Challenge with ANY random seed!
+uv run python benchmarks/challenge.py --seed 424242 --csv
+
+# 5. Run live Phase 2 Iterative LLM Detective benchmark (EXP-004 — requires API key or Ollama)
+#    Set GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, or run local `ollama`:
+uv run python benchmarks/run_exp004_llm.py --provider gemini --model gemini-2.5-flash
 ```
