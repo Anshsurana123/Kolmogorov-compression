@@ -30,6 +30,7 @@ An asymmetric lossless compression research project grounded in **Two-Part Minim
 | `BENCHMARK_PROTOCOL.md` | 4-tier contamination-aware evaluation corpus (Scientific/IoT Telemetry hero domain) |
 | `AI_DEV_AUDIT.md` | Explicit audit trail of AI collaboration during development |
 | `CLAIMS_MATRIX.md` | 1-to-1 mapping from paper/resume claims to immutable evidence in `evidence/` |
+| `failed.md` | **Exhaustive Red-Team Audit:** 3rd-party benchmark failures (`EXP-007`), security panic PoCs (`EXP-006`), bugs & fix roadmap |
 | `spec/FORMAT.md` | Exact byte-level `.kol` v1 binary archive specification |
 | `future.md` | Phased synthesis roadmap & post-v1.0 research extensions |
 

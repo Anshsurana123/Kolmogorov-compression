@@ -9,6 +9,7 @@ dependencies = [
     "zstandard>=0.23",
     "brotli>=1.1",
     "matplotlib>=3.9",
+    "pyarrow>=18.0",
 ]
 
 [dependency-groups]
