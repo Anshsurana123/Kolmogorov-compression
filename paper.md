@@ -48,9 +48,9 @@ After reading, tell the user which **Project Phase** the paper is currently in a
 | :--- | :--- | :--- | :--- |
 | **Abstract** | `SKELETON` | Phase 3–4 complete (write last!) | 150–200 words |
 | **1. Introduction & Motivation** | `DRAFT` | Lock final contribution bullets in Phase 4 | 400–500 words |
-| **2. Theoretical Foundations & Formulation** | `DRAFT` | Lock exact VM constant $C$ & residual op in Phase 0–1 | 400–500 words |
+| **2. Theoretical Foundations & Formulation** | `DRAFT` (constant $C$ measured) | Lock final Wasm $C_{\text{wasm}}$ & optional `zstd` $C_{\text{full}}$ | 400–500 words |
 | **3. Related Work & Exact Gap** | `DRAFT` (citations verified) | Re-check if new 2026–2027 baselines added | 500–650 words |
-| **4. System Architecture & Method** | `SKELETON` | Phase 0 (VM/Format) + Phase 1 (Residuals) + Phase 2 (AI Loop) | 700–900 words |
+| **4. System Architecture & Method** | `DRAFT` (§4.1–§4.2 `EVIDENCE-LOCKED`; §4.3–§4.4 `SKELETON`) | Phase 1 (Microscope + Classical) + Phase 2 (`KolLang` + AI Loop) | 700–900 words |
 | **5. Experimental Protocol & Evaluation** | `SKELETON` | Phase 1 (Baselines) + Phase 3 (4-Tier Suite & Ablations) | 700–900 words |
 | **6. Security, Failure Modes & Limitations** | `SKELETON` | Phase 3–4 (Fuzzing, determinism tests, losing datasets) | 400–500 words |
 | **7. Future Work & Conclusion** | `DRAFT` | Lock after Phase 4 results | 250–350 words |
@@ -142,7 +142,7 @@ even if $\hat{x}$ predicts only a fraction of $x$ accurately.
 
 ### 2.2 Honest Accounting of the Additive Constant $C$ & The No-Oracle Rule
 Because $K_U(x)$ depends on the choice of universal machine $U$, hiding dataset-specific logic inside $U$ invalidates compression comparisons. We enforce two strict accounting invariants throughout this work:
-1. **Explicit Constant Reporting:** We report the compiled size $C = |U| = \text{[TBD]}$ bytes of our deterministic decompressor VM alongside all archive measurements (mirroring Hutter Prize discipline).
+1. **Explicit Constant Reporting:** We report the compiled size of our deterministic decompressor alongside all archive measurements (mirroring Hutter Prize discipline). As of Phase 0 (`EXP-000`, commit `3b830e7`), our stripped native Windows x86-64 CLI decompressor (`kol-cli.exe`, containing `KolVM`, CORDIC math, rANS + Sparse RLE residual decoders, and `SHA-256`) compiles to **$C_{\text{cli\_native}} = 199,680$ bytes (195.00 KB)**, while the core `#![no_std]` library (`kol-core`) takes only a single external dependency (`sha2`). Pure `wasm32` core size $C_{\text{wasm}}$ will be reported separately once compiled.
 2. **No-Oracle Rule:** The VM instruction set contains only general-purpose arithmetic, bitwise, control-flow, memory, and standard recurrence/signal primitives (`[ref: THEORY.md]`). No dataset-specific constants or built-in generators (e.g., built-in $\pi$ or domain templates) are permitted.
 
 ### 2.3 Incompressibility Bound & Mandatory Fallback
@@ -179,17 +179,26 @@ Embedding computation inside compressed formats carries well-documented security
 
 ## 4. System Architecture & Method
 
-> `[STATUS: SKELETON — Populate §4.1–§4.2 after Phase 0, §4.3 after Phase 1, and §4.4 after Phase 2. Add Figure 1 from evidence/visuals/.]`
+> `[STATUS: §4.1–§4.2 EVIDENCE-LOCKED (EXP-000, commit 3b830e7); §4.3–§4.4 SKELETON pending Phases 1–2. Add Figure 1 from evidence/visuals/.]`
 
-### 4.1 Deterministic Sandboxed Virtual Machine (VM)
-* `[TBD: Phase 0 — Specify implementation language (e.g., Rust + optional Wasm target), memory model, register/stack architecture, exact opcode table, bit-width, wrapping/fixed-point arithmetic rules ensuring bit-identical output across x86/ARM/Windows/Linux, and fixed compiled binary size C.]`
-* `[TBD: Phase 0 — Specify exact fuel metering formula F_max(N) and memory cap M_max preventing infinite loops and DoS bombs.]`
+### 4.1 Deterministic Sandboxed Virtual Machine (`KolVM` v0.1)
+To eliminate both floating-point cross-platform drift and executable-archive security flaws (*FORCEDENTRY* / zip bombs), we implemented `KolVM` inside `crates/kol-core` as a strictly `#![no_std]`, `#![forbid(unsafe_code)]` register virtual machine in Rust with zero OS syscalls, zero host FFI, and only `sha2` as an external crate dependency (`EXP-000`, commit `3b830e7`):
+* **Architecture & ISA:** 16 signed 64-bit registers (`r0..r15`), a bounded scratchpad (`max_scratch_words = 4,096`, 32 KB), and **31 general-purpose opcodes** (`0x00..=0x1E`, full table in `THEORY.md`) covering wrapping integer arithmetic, bitwise ops, signed/Euclidean div-mod, conditional jumps, scratchpad memory, `EMIT_U8`/`EMIT_I32LE`, and **DAG-enforced cross-channel causal reads** (`READ_CH_U8`, `READ_CH_I32LE`, which strictly trap if a program attempts to read `ch_idx >= current_channel`).
+* **Bit-Exact Non-FPU Fixed-Point Math (`I32F32`):** All non-linear math (`FX_MUL`, `FX_DIV`, `FX_SIN`, `FX_COS`, `FX_SQRT`) executes via pure integer `i64`/`i128`/`u128` arithmetic—using exact quadrant range-reduction into $[-\pi/2, \pi/2]$ paired with a 32-iteration integer CORDIC table (verified $< 64$ ULPs, i.e., $< 1.5 \times 10^{-8}$ error) and bit-by-bit integer `isqrt`. Zero hardware FPU or host `libm` calls are invoked, ensuring identical output across x86-64, ARM64, and `wasm32`.
+* **Fuel & Output Safety Bounds:** Every executed instruction decrements a caller-bounded fuel counter (default $F_{\max}(N) = 64N + 100{,}000$), trapping infinite loops cleanly with `VmError::OutOfFuel`. Output writes are checked against exact declared channel lengths (`VmError::OutputLimitExceeded`), and archive headers exceeding caller `max_output_bytes` (default 256 MB) are rejected *before* allocation.
 
-### 4.2 Self-Contained Binary Archive Format (`.kol`)
-* `[TBD: Phase 0 — Insert exact byte-level layout diagram from spec/FORMAT.md: Magic | Version | Mode Flag (PROGRAM+RESIDUAL / ZSTD_FALLBACK / RAW_FALLBACK) | Original Size (u64) | SHA-256 (32B) | Residual Codec ID | Program Length | Program Bytes | Residual Length | Residual Bytes.]`
+### 4.2 Self-Contained Binary Archive Format (`.kol` v1)
+Each `.kol` v1 archive (`spec/FORMAT.md`) begins with a **fixed 52-byte little-endian header**: 4-byte magic (`KOL1`), 1-byte version (`0x01`), 1-byte mode (`0x00 MODE_RAW_FALLBACK`, `0x01 MODE_PROGRAM_RESIDUAL`; `0x02 MODE_ZSTD_FALLBACK` reserved for Phase 1), 1-byte structural lift ID (`0x00 LIFT_NONE`, `0x01 LIFT_FIXED_STRIDE`), 1-byte channel count $M \in [1, 64]$, 8-byte `original_size`, **32-byte `SHA-256` integrity digest**, and 4-byte lift metadata.
+* Under `MODE_RAW_FALLBACK`, raw original bytes immediately follow the header (exact worst-case expansion **+52 bytes** on incompressible inputs, verified in `EXP-000`).
+* Under `MODE_PROGRAM_RESIDUAL`, $M$ sequential channel blocks store `channel_len`, `elem_width` (1, 2, or 4 bytes), `residual_codec_id`, `KolVM` bytecode, and encoded residual payload. Channels decode in strict ascending order so Channel $c$ may predict directly from bit-exact reconstructed Channels $0 \dots c-1$. After unlifting, `SHA-256(output)` is unconditionally verified against the header digest.
 
 ### 4.3 Residual Encoding & Fallback Selection
-* `[TBD: Phase 1 — Document residual transform options tested (bitwise XOR vs. modular byte delta vs. multi-byte stride delta) and residual entropy backends (zstd, rANS/arithmetic coding), plus exact decision rule for triggering MODE_ZSTD / MODE_RAW fallback.]`
+In Phase 0 (`EXP-000`), `kol-core` races four `#![no_std]` deterministic residual codecs per channel and embeds the strictly smallest payload:
+1. `0x00 EXACT_ZERO`: 0 residual bytes when prediction matches bit-for-bit.
+2. `0x01 SPARSE_RLE_PATCH`: varint `(zero_run, zigzag_delta)` pairs optimal for ultra-sparse diverse outliers.
+3. `0x02 MOD_ZIGZAG_RANS`: modular element deltas mapped via ZigZag (and LEB128 for 16/32-bit widths) into a compact `#![no_std]` byte-aligned rANS coder (scale $2^{12} = 4096$, bounded pre-allocation cap).
+4. `0x03 RAW_MOD_DELTA`: raw fallback for tiny channels.
+* `[TBD: Phase 1 — Add optional 0x04 MOD_DELTA_ZSTD and MODE_ZSTD_FALLBACK behind feature flag, and benchmark all residual codecs against zstd -19 across Tiers 1–4.]`
 
 ### 4.4 The Asymmetric "AI Detective" Synthesis Pipeline
 > `[Figure 1 Placeholder — evidence/visuals/fig1_architecture.png: Left side = Offline Compressor (Profiler → Classical Baseline → Iterative LLM Synthesizer ↔ Sandboxed VM + MDL Scorer → Residual Coder); Right side = Zero-AI Decompressor (.kol → Fuel-Metered VM + Residual Patcher → SHA-256 Verified Output).]`
@@ -335,3 +344,4 @@ Embedding computation inside compressed formats carries well-documented security
 | :--- | :--- | :--- | :--- | :--- |
 | `v0.1` | 2026-12-09 | Initial Setup & Deep Research | Created living paper skeleton, multi-session AI continuation guide, milestone editing playbook, theoretical formulation (§2), verified 2026 Related Work (§3), and 4-tier evaluation tables (§5). | `LITERATURE.md`, `future.md` |
 | `v0.1.1` | 2026-12-09 | Architecture Brainstorm | Added `PROPOSED_SOLUTION.md` (7 architectural breakthroughs, `KolVM`/`KolLang` blueprint, 12-week plan) to the AI Session Boot Protocol; §4 remains `SKELETON` pending ADR lock-in (`DECISIONS.md`). | `PROPOSED_SOLUTION.md` |
+| `v0.2` | 2026-12-09 | Phase 0 Build & Verification | Locked §2.2 fixed constant $C_{\text{cli\_native}} = 199,680$ B and populated §4.1–§4.3 (`KolVM` v0.1, `.kol` v1 spec, 4 `#![no_std]` residual codecs) backed by verified `EXP-000` (commit `3b830e7`). | `evidence/runs/EXP-000_phase0_vm.json` |

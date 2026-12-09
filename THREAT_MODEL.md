@@ -35,4 +35,4 @@
 
 | Date | Source | Malicious / Broken Input | Expected Defense | Result |
 | :--- | :--- | :--- | :--- | :--- |
-| 2026-12-09 | Phase 0 Unit Tests | Infinite `JMP 0` loop, runaway `EMIT` loop, OOB scratchpad, future-channel read, 1-bit archive flip | Clean `Err(...)` trap, zero panics | `[PENDING: Run EXP-000]` |
+| 2026-12-09 | Phase 0 Unit Tests + `EXP-000` (`3b830e7`) | Infinite `JMP 0` loop, runaway `EMIT` output bomb, forged 100 GB header DoS, OOB scratchpad load, future-channel read, invalid opcode `0xFF`, 1-bit `SHA-256` corruption | Clean `Err(...)` trap, zero panics, zero OOM | **6/6 PASS** (`evidence/runs/EXP-000_phase0_vm.json`) |
