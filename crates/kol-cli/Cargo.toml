@@ -1,0 +1,8 @@
+[package]
+name = "kol-cli"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-AI .kol decompressor CLI and Phase 0 verification runner"
+
+[dependencies]
+kol-core = { path = "../kol-core" }

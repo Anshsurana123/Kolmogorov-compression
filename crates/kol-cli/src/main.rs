@@ -1,0 +1,567 @@
+//! Zero-AI `.kol` v1 decompressor CLI & Phase 0 (`EXP-000`) verification suite.
+
+use std::env;
+use std::fs;
+use std::path::Path;
+use std::process;
+use std::time::Instant;
+
+use kol_core::archive::{
+    decompress, encode_raw_fallback, encode_with_recipes, ArchiveError, ArchiveMode, ChannelSpec,
+    DecompressLimits, LiftMode, HEADER_SIZE,
+};
+use kol_core::vm::{execute_vm, Opcode, ProgramBuilder, VmError, VmLimits, FX_ONE};
+
+fn hex_digest(bytes: &[u8; 32]) -> String {
+    let mut s = String::with_capacity(64);
+    for b in bytes {
+        s.push_str(&format!("{:02x}", b));
+    }
+    s
+}
+
+fn prog_linear_i32(slope: i64, intercept: i64) -> Vec<u8> {
+    let mut pb = ProgramBuilder::new();
+    pb.out_len(0)
+        .load_imm(1, 2)
+        .alu3(Opcode::Shr, 0, 0, 1)
+        .load_imm(2, 0)
+        .load_imm(3, intercept)
+        .load_imm(4, slope)
+        .load_imm(5, 1);
+    let lp = pb.pos();
+    pb.emit_i32le(3)
+        .alu3(Opcode::Add, 3, 3, 4)
+        .alu3(Opcode::Add, 2, 2, 5)
+        .alu3(Opcode::CmpLt, 6, 2, 0)
+        .jnz_back_to(6, lp)
+        .halt();
+    pb.build()
+}
+
+fn prog_cordic_sine_i32(amp_fx: i64, omega_fx: i64, offset_i32: i64) -> Vec<u8> {
+    let mut pb = ProgramBuilder::new();
+    pb.out_len(0)
+        .load_imm(1, 2)
+        .alu3(Opcode::Shr, 0, 0, 1)
+        .load_imm(2, 0)
+        .load_imm(3, 0)
+        .load_imm(4, omega_fx)
+        .load_imm(5, amp_fx)
+        .load_imm(6, offset_i32)
+        .load_imm(7, 32)
+        .load_imm(8, 1);
+    let lp = pb.pos();
+    pb.unary(Opcode::FxSin, 9, 3)
+        .alu3(Opcode::FxMul, 9, 9, 5)
+        .alu3(Opcode::Shr, 9, 9, 7)
+        .alu3(Opcode::Add, 9, 9, 6)
+        .emit_i32le(9)
+        .alu3(Opcode::Add, 3, 3, 4)
+        .alu3(Opcode::Add, 2, 2, 8)
+        .alu3(Opcode::CmpLt, 10, 2, 0)
+        .jnz_back_to(10, lp)
+        .halt();
+    pb.build()
+}
+
+fn prog_lcg_u32(seed: i64, mul: i64, inc: i64) -> Vec<u8> {
+    let mut pb = ProgramBuilder::new();
+    pb.out_len(0)
+        .load_imm(1, 2)
+        .alu3(Opcode::Shr, 0, 0, 1) // count
+        .load_imm(2, 0) // i
+        .load_imm(3, seed) // state
+        .load_imm(4, mul)
+        .load_imm(5, inc)
+        .load_imm(6, 0xFFFF_FFFF)
+        .load_imm(7, 1);
+    let lp = pb.pos();
+    pb.alu3(Opcode::Mul, 3, 3, 4)
+        .alu3(Opcode::Add, 3, 3, 5)
+        .alu3(Opcode::And, 3, 3, 6)
+        .emit_i32le(3)
+        .alu3(Opcode::Add, 2, 2, 7)
+        .alu3(Opcode::CmpLt, 8, 2, 0)
+        .jnz_back_to(8, lp)
+        .halt();
+    pb.build()
+}
+
+fn prog_causal_power_from_voltage() -> Vec<u8> {
+    // ch2[i] = (ch1[i] * ch1[i]) / 1000 + 50
+    let mut pb = ProgramBuilder::new();
+    pb.out_len(0)
+        .load_imm(1, 2)
+        .alu3(Opcode::Shr, 0, 0, 1)
+        .load_imm(2, 0)
+        .load_imm(3, 1000)
+        .load_imm(4, 50)
+        .load_imm(5, 1);
+    let lp = pb.pos();
+    pb.read_ch_i32le(6, 1, 2)
+        .alu3(Opcode::Mul, 6, 6, 6)
+        .alu3(Opcode::Div, 6, 6, 3)
+        .alu3(Opcode::Add, 6, 6, 4)
+        .emit_i32le(6)
+        .alu3(Opcode::Add, 2, 2, 5)
+        .alu3(Opcode::CmpLt, 7, 2, 0)
+        .jnz_back_to(7, lp)
+        .halt();
+    pb.build()
+}
+
+struct CaseResult {
+    name: &'static str,
+    tier: &'static str,
+    raw_bytes: usize,
+    archive_bytes: usize,
+    header_bytes: usize,
+    prog_bytes: usize,
+    residual_bytes: usize,
+    mode: &'static str,
+    codecs: String,
+    ratio: f64,
+    decompress_ms: f64,
+    decompress_mb_s: f64,
+    sha256_verified: bool,
+}
+
+fn bench_case(
+    name: &'static str,
+    tier: &'static str,
+    raw: &[u8],
+    lift: LiftMode,
+    specs: &[ChannelSpec],
+) -> CaseResult {
+    let limits = DecompressLimits::default();
+    let (archive, enc_summary) =
+        encode_with_recipes(raw, lift, specs, limits).expect("encoding failed");
+
+    // Warm-up + 20 timed decompressions for stable latency measurement.
+    let (decoded, _) = decompress(&archive, limits).expect("decompression failed");
+    assert_eq!(decoded, raw, "BIT-EXACT MISMATCH on {}", name);
+
+    let iters = 20u32;
+    let t0 = Instant::now();
+    for _ in 0..iters {
+        let (d, _) = decompress(&archive, limits).expect("decompression failed");
+        std::hint::black_box(d);
+    }
+    let elapsed_s = t0.elapsed().as_secs_f64() / (iters as f64);
+    let decompress_ms = elapsed_s * 1000.0;
+    let decompress_mb_s = (raw.len() as f64 / (1024.0 * 1024.0)) / elapsed_s.max(1e-9);
+
+    let codecs = if enc_summary.channels.is_empty() {
+        "RAW_PASSTHROUGH".to_string()
+    } else {
+        enc_summary
+            .channels
+            .iter()
+            .map(|c| c.residual_codec.name())
+            .collect::<Vec<_>>()
+            .join("+")
+    };
+
+    CaseResult {
+        name,
+        tier,
+        raw_bytes: raw.len(),
+        archive_bytes: archive.len(),
+        header_bytes: HEADER_SIZE,
+        prog_bytes: enc_summary.total_prog_bytes,
+        residual_bytes: enc_summary.total_residual_bytes,
+        mode: match enc_summary.mode {
+            ArchiveMode::RawFallback => "RAW_FALLBACK",
+            ArchiveMode::ProgramResidual => "PROGRAM_RESIDUAL",
+        },
+        codecs,
+        ratio: (raw.len() as f64) / (archive.len() as f64),
+        decompress_ms,
+        decompress_mb_s,
+        sha256_verified: true,
+    }
+}
+
+fn run_security_checks() -> Vec<(&'static str, bool)> {
+    let mut results = Vec::new();
+
+    // 1. Infinite loop fuel trap
+    let mut pb = ProgramBuilder::new();
+    let lp = pb.pos();
+    pb.jmp_back_to(lp);
+    let inf_ok = execute_vm(
+        &pb.build(),
+        64,
+        &[],
+        VmLimits {
+            max_fuel: 2000,
+            max_scratch_words: 64,
+        },
+    ) == Err(VmError::OutOfFuel);
+    results.push(("infinite_loop_fuel_trap", inf_ok));
+
+    // 2. Output bomb trap
+    let mut pb2 = ProgramBuilder::new();
+    pb2.load_imm(0, 65);
+    let lp2 = pb2.pos();
+    pb2.emit_u8(0).jmp_back_to(lp2);
+    let bomb_ok = execute_vm(&pb2.build(), 32, &[], VmLimits::default_for_output(32))
+        == Err(VmError::OutputLimitExceeded);
+    results.push(("output_bomb_trap", bomb_ok));
+
+    // 3. Forged 100GB header DoS rejection before allocation
+    let mut fake = encode_raw_fallback(b"hello");
+    let huge: u64 = 100 * 1024 * 1024 * 1024;
+    fake[8..16].copy_from_slice(&huge.to_le_bytes());
+    let hdr_ok = matches!(
+        decompress(&fake, DecompressLimits::default()),
+        Err(ArchiveError::OutputLimitExceeded { .. })
+    );
+    results.push(("forged_100gb_header_rejected", hdr_ok));
+
+    // 4. Future channel read trap
+    let mut pb3 = ProgramBuilder::new();
+    pb3.load_imm(1, 0).read_ch_u8(0, 0, 1).halt();
+    let ch_ok = execute_vm(&pb3.build(), 16, &[], VmLimits::default_for_output(16))
+        == Err(VmError::InvalidChannelAccess);
+    results.push(("future_channel_dag_trap", ch_ok));
+
+    // 5. OOB scratchpad memory trap
+    let mut pb4 = ProgramBuilder::new();
+    pb4.load_imm(0, 1_000_000);
+    let mut c4 = pb4.build();
+    c4.extend_from_slice(&[Opcode::MemLoad as u8, 1, 0]);
+    let mem_ok = execute_vm(&c4, 16, &[], VmLimits::default_for_output(16))
+        == Err(VmError::MemoryOutOfBounds);
+    results.push(("oob_scratchpad_trap", mem_ok));
+
+    // 6. 1-bit archive corruption caught by SHA-256
+    let mut good = encode_raw_fallback(b"bit-exact-integrity-test");
+    let last = good.len() - 1;
+    good[last] ^= 0x01;
+    let sha_ok = decompress(&good, DecompressLimits::default()) == Err(ArchiveError::ChecksumMismatch);
+    results.push(("bitflip_sha256_detected", sha_ok));
+
+    results
+}
+
+fn cmd_selftest(out_json: Option<&str>) {
+    let exe_bytes = env::current_exe()
+        .ok()
+        .and_then(|p| fs::metadata(p).ok())
+        .map(|m| m.len())
+        .unwrap_or(0);
+
+    let mut cases = Vec::new();
+
+    // Case 1: Exact linear i32 ramp (100 KB = 25,000 i32s)
+    {
+        let n = 25_000usize;
+        let mut raw = Vec::with_capacity(n * 4);
+        for i in 0..n {
+            raw.extend_from_slice(&((i as i32) * 13 + 77).to_le_bytes());
+        }
+        cases.push(bench_case(
+            "linear_i32_exact_100kb",
+            "Tier2_Clean",
+            &raw,
+            LiftMode::None,
+            &[ChannelSpec {
+                elem_width: 4,
+                bytecode: prog_linear_i32(13, 77),
+            }],
+        ));
+    }
+
+    // Case 2: Linear ramp + 2% sparse sensor spikes (100 KB)
+    {
+        let n = 25_000usize;
+        let mut raw = Vec::with_capacity(n * 4);
+        for i in 0..n {
+            let mut v = (i as i32) * 13 + 77;
+            if i % 50 == 17 {
+                v += 12345;
+            }
+            raw.extend_from_slice(&v.to_le_bytes());
+        }
+        cases.push(bench_case(
+            "linear_i32_2pct_spikes_100kb",
+            "Tier2_SparseNoise",
+            &raw,
+            LiftMode::None,
+            &[ChannelSpec {
+                elem_width: 4,
+                bytecode: prog_linear_i32(13, 77),
+            }],
+        ));
+    }
+
+    // Case 3: Noisy CORDIC sine wave (+/-3 dense noise, 100 KB)
+    {
+        let n = 25_000usize;
+        let prog = prog_cordic_sine_i32(2000 * FX_ONE, FX_ONE / 40, 5000);
+        let mut raw = execute_vm(&prog, n * 4, &[], VmLimits::default_for_output(n * 4))
+            .unwrap()
+            .output;
+        let mut lcg: u32 = 987654321;
+        for i in 0..n {
+            lcg = lcg.wrapping_mul(1664525).wrapping_add(1013904223);
+            let noise = ((lcg >> 24) % 7) as i32 - 3;
+            let off = i * 4;
+            let p = i32::from_le_bytes([raw[off], raw[off + 1], raw[off + 2], raw[off + 3]]);
+            raw[off..off + 4].copy_from_slice(&p.wrapping_add(noise).to_le_bytes());
+        }
+        cases.push(bench_case(
+            "cordic_sine_dense_noise_100kb",
+            "Tier2_DenseNoise",
+            &raw,
+            LiftMode::None,
+            &[ChannelSpec {
+                elem_width: 4,
+                bytecode: prog,
+            }],
+        ));
+    }
+
+    // Case 4: Deterministic LCG pseudorandom stream (100 KB — incompressible to zstd/gzip!)
+    {
+        let n = 25_000usize;
+        let mut raw = Vec::with_capacity(n * 4);
+        let mut st: u32 = 0x1234_5678;
+        for _ in 0..n {
+            st = st.wrapping_mul(1664525).wrapping_add(1013904223);
+            raw.extend_from_slice(&st.to_le_bytes());
+        }
+        cases.push(bench_case(
+            "lcg_pseudorandom_100kb",
+            "Tier2_AlgorithmicPRNG",
+            &raw,
+            LiftMode::None,
+            &[ChannelSpec {
+                elem_width: 4,
+                bytecode: prog_lcg_u32(0x1234_5678, 1664525, 1013904223),
+            }],
+        ));
+    }
+
+    // Case 5: 3-Channel IoT Telemetry Frame (120 KB = 10,000 rows x 12 B):
+    //   ch0: timestamp (linear + 1% jitter)
+    //   ch1: voltage (CORDIC sine + dense +/-2 noise)
+    //   ch2: power = (ch1^2)/1000 + 50 (Cross-Channel Causal Recipe + 1% spikes!)
+    {
+        let rows = 10_000usize;
+        let prog_ts = prog_linear_i32(100, 1_700_000_000);
+        let prog_v = prog_cordic_sine_i32(500 * FX_ONE, FX_ONE / 30, 2200);
+        let prog_p = prog_causal_power_from_voltage();
+
+        let pred_v = execute_vm(&prog_v, rows * 4, &[], VmLimits::default_for_output(rows * 4))
+            .unwrap()
+            .output;
+
+        let mut raw = Vec::with_capacity(rows * 12);
+        let mut lcg: u32 = 42424242;
+        for i in 0..rows {
+            let mut ts = 1_700_000_000i32 + (i as i32) * 100;
+            if i % 100 == 5 {
+                ts += 1;
+            }
+            lcg = lcg.wrapping_mul(1664525).wrapping_add(1013904223);
+            let v_noise = ((lcg >> 24) % 5) as i32 - 2;
+            let off = i * 4;
+            let v_base = i32::from_le_bytes([
+                pred_v[off],
+                pred_v[off + 1],
+                pred_v[off + 2],
+                pred_v[off + 3],
+            ]);
+            let v = v_base.wrapping_add(v_noise);
+            let mut p = (v * v) / 1000 + 50;
+            if i % 100 == 33 {
+                p += 250;
+            }
+            raw.extend_from_slice(&ts.to_le_bytes());
+            raw.extend_from_slice(&v.to_le_bytes());
+            raw.extend_from_slice(&p.to_le_bytes());
+        }
+        cases.push(bench_case(
+            "iot_3ch_causal_telemetry_120kb",
+            "Tier2_CrossChannelCausal",
+            &raw,
+            LiftMode::FixedStride,
+            &[
+                ChannelSpec {
+                    elem_width: 4,
+                    bytecode: prog_ts,
+                },
+                ChannelSpec {
+                    elem_width: 4,
+                    bytecode: prog_v,
+                },
+                ChannelSpec {
+                    elem_width: 4,
+                    bytecode: prog_p,
+                },
+            ],
+        ));
+    }
+
+    // Case 6: Negative Control — High-entropy incompressible stream (100 KB)
+    {
+        let mut raw = Vec::with_capacity(100_000);
+        let mut s: u64 = 0xCAFE_BABE_DEAD_BEEF;
+        for _ in 0..100_000 {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            raw.push((s & 0xFF) as u8);
+        }
+        cases.push(bench_case(
+            "random_noise_negative_control_100kb",
+            "Tier4_NegativeControl",
+            &raw,
+            LiftMode::None,
+            &[ChannelSpec {
+                elem_width: 1,
+                bytecode: vec![Opcode::Halt as u8],
+            }],
+        ));
+    }
+
+    let sec = run_security_checks();
+    let all_sec_pass = sec.iter().all(|(_, ok)| *ok);
+
+    println!("=== KolVM v0.1 Phase 0 Selftest (EXP-000) ===");
+    println!("kol-cli executable size (C_cli_native): {} bytes ({:.2} KB)", exe_bytes, exe_bytes as f64 / 1024.0);
+    println!();
+    println!(
+        "{:<36} | {:>8} | {:>8} | {:>6} | {:>5} | {:>7} | {:>8} | {}",
+        "Workload", "Raw(B)", "Kol(B)", "Prog", "Res", "Ratio", "Dec MB/s", "Codec(s)"
+    );
+    println!("{}", "-".repeat(118));
+    for c in &cases {
+        println!(
+            "{:<36} | {:>8} | {:>8} | {:>6} | {:>5} | {:>6.2}x | {:>8.1} | {}",
+            c.name,
+            c.raw_bytes,
+            c.archive_bytes,
+            c.prog_bytes,
+            c.residual_bytes,
+            c.ratio,
+            c.decompress_mb_s,
+            c.codecs
+        );
+    }
+    println!();
+    println!("Security & Integrity Traps ({}/{} PASSED):", sec.iter().filter(|(_, ok)| *ok).count(), sec.len());
+    for (name, ok) in &sec {
+        println!("  [{}] {}", if *ok { "PASS" } else { "FAIL" }, name);
+    }
+
+    if let Some(path) = out_json {
+        let mut json = String::new();
+        json.push_str("{\n");
+        json.push_str("  \"experiment_id\": \"EXP-000\",\n");
+        json.push_str("  \"phase\": \"Phase 0 — KolVM v0.1 Proof-of-Life & Security Verification\",\n");
+        json.push_str(&format!("  \"kol_cli_binary_bytes\": {},\n", exe_bytes));
+        json.push_str(&format!("  \"header_size_bytes\": {},\n", HEADER_SIZE));
+        json.push_str(&format!("  \"all_security_traps_passed\": {},\n", all_sec_pass));
+        json.push_str("  \"security_checks\": {\n");
+        for (i, (name, ok)) in sec.iter().enumerate() {
+            let comma = if i + 1 < sec.len() { "," } else { "" };
+            json.push_str(&format!("    \"{}\": {}{}\n", name, ok, comma));
+        }
+        json.push_str("  },\n");
+        json.push_str("  \"workloads\": [\n");
+        for (i, c) in cases.iter().enumerate() {
+            let comma = if i + 1 < cases.len() { "," } else { "" };
+            json.push_str(&format!(
+                "    {{\n      \"name\": \"{}\",\n      \"tier\": \"{}\",\n      \"raw_bytes\": {},\n      \"archive_bytes\": {},\n      \"header_bytes\": {},\n      \"prog_bytes\": {},\n      \"residual_bytes\": {},\n      \"mode\": \"{}\",\n      \"codecs\": \"{}\",\n      \"compression_ratio\": {:.4},\n      \"decompress_ms\": {:.4},\n      \"decompress_mb_s\": {:.2},\n      \"sha256_verified\": {}\n    }}{}\n",
+                c.name, c.tier, c.raw_bytes, c.archive_bytes, c.header_bytes,
+                c.prog_bytes, c.residual_bytes, c.mode, c.codecs,
+                c.ratio, c.decompress_ms, c.decompress_mb_s, c.sha256_verified, comma
+            ));
+        }
+        json.push_str("  ]\n}\n");
+        if let Some(parent) = Path::new(path).parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        fs::write(path, json).expect("failed to write JSON evidence");
+        println!("\nWrote immutable evidence to {}", path);
+    }
+
+    if !all_sec_pass {
+        eprintln!("SECURITY CHECK FAILED!");
+        process::exit(1);
+    }
+}
+
+fn cmd_inspect(path: &str) {
+    let bytes = fs::read(path).unwrap_or_else(|e| {
+        eprintln!("Failed to read {}: {}", path, e);
+        process::exit(1);
+    });
+    match decompress(&bytes, DecompressLimits::default()) {
+        Ok((_, summary)) => {
+            println!("File: {}", path);
+            println!("Format Version: v{}", summary.version);
+            println!("Mode: {:?} | Lift: {:?} | Channels: {}", summary.mode, summary.lift, summary.num_channels);
+            println!("Original: {} B -> Archive: {} B ({:.2}x)", summary.original_size, summary.archive_size, summary.original_size as f64 / summary.archive_size as f64);
+            println!("Breakdown: Header={} B, Program={} B, Residual={} B", HEADER_SIZE, summary.total_prog_bytes, summary.total_residual_bytes);
+            println!("SHA-256 Verified: {} (BIT-EXACT OK)", hex_digest(&summary.sha256));
+        }
+        Err(e) => {
+            eprintln!("DECOMPRESS / VERIFY FAILED: {:?}", e);
+            process::exit(1);
+        }
+    }
+}
+
+fn cmd_decompress(in_path: &str, out_path: &str) {
+    let bytes = fs::read(in_path).unwrap_or_else(|e| {
+        eprintln!("Failed to read {}: {}", in_path, e);
+        process::exit(1);
+    });
+    match decompress(&bytes, DecompressLimits::default()) {
+        Ok((decoded, summary)) => {
+            fs::write(out_path, &decoded).unwrap_or_else(|e| {
+                eprintln!("Failed to write {}: {}", out_path, e);
+                process::exit(1);
+            });
+            println!(
+                "Decompressed {} -> {} ({} B, SHA-256 {} VERIFIED)",
+                in_path,
+                out_path,
+                decoded.len(),
+                hex_digest(&summary.sha256)
+            );
+        }
+        Err(e) => {
+            eprintln!("DECOMPRESSION REJECTED: {:?}", e);
+            process::exit(1);
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    match args.get(1).map(|s| s.as_str()) {
+        Some("selftest") => {
+            let out = if args.get(2).map(|s| s.as_str()) == Some("--out") {
+                args.get(3).map(|s| s.as_str())
+            } else {
+                None
+            };
+            cmd_selftest(out);
+        }
+        Some("inspect") if args.len() == 3 => cmd_inspect(&args[2]),
+        Some("decompress") if args.len() == 4 => cmd_decompress(&args[2], &args[3]),
+        _ => {
+            eprintln!("Usage:");
+            eprintln!("  kol-cli selftest [--out <path.json>]");
+            eprintln!("  kol-cli inspect <archive.kol>");
+            eprintln!("  kol-cli decompress <archive.kol> <output.bin>");
+            process::exit(2);
+        }
+    }
+}
