@@ -8,6 +8,7 @@ import hashlib
 import json
 import struct
 import sys
+import tempfile
 from pathlib import Path
 
 import zstandard as zstd
@@ -18,7 +19,7 @@ sys.path.insert(0, str(REPO_ROOT / "benchmarks"))
 
 from generate_corpus import DATA_DIR, generate_corpus
 from kol.asm import Asm, Op, encode_u64
-from kol.compressor import compress_file_classical
+from kol.compressor import compress_file_classical, measure_halt_only_archive
 
 SAMPLES_DIR = REPO_ROOT / "web" / "samples"
 THIRD_PARTY_DIR = REPO_ROOT / "benchmarks" / "data" / "third_party"
@@ -91,12 +92,48 @@ def main() -> None:
     generate_corpus()
     zstd_c = zstd.ZstdCompressor(level=19)
 
+    # Load optional EXP-009 specialized codec numbers (FLAC -12 / WavPack -3) if already generated
+    exp9_path = REPO_ROOT / "evidence" / "runs" / "EXP-009_attribution_and_codecs.json"
+    exp9_sig: dict[str, tuple[str, int]] = {}
+    if exp9_path.exists():
+        e9 = json.loads(exp9_path.read_text(encoding="utf-8"))
+        for r in e9.get("section1_third_party_attribution", {}).get("view2_quantized_columnar", []):
+            sig = r.get("specialized_signal_codecs") or {}
+            wv = sig.get("best_wavpack3_bytes")
+            fl = sig.get("best_flac12_bytes")
+            if wv or fl:
+                cands = [(v, lbl) for v, lbl in ((fl, "FLAC -12"), (wv, "WavPack -3")) if v is not None]
+                best_v, best_l = min(cands)
+                if r["name"] == "mitbih_rec100_30k_i32_bin":
+                    exp9_sig["mitbih_rec100_30k_212.kol"] = (best_l, best_v)
+                elif r["name"] == "boston_weather_2025_i32_bin":
+                    exp9_sig["openmeteo_boston_2025_cmin.kol"] = (f"{best_l} (6ch PCM)", best_v)
+                    exp9_sig["openmeteo_boston_2025_cfull.kol"] = (f"{best_l} (6ch PCM)", best_v)
+        for r in e9.get("section2_core_corpus_attribution", []):
+            sig = r.get("specialized_signal_codecs") or {}
+            wv = sig.get("best_wavpack3_bytes")
+            fl = sig.get("best_flac12_bytes")
+            if wv or fl:
+                cands = [(v, lbl) for v, lbl in ((fl, "FLAC -12"), (wv, "WavPack -3")) if v is not None]
+                best_v, best_l = min(cands)
+                stem = r["filename"].rsplit(".", 1)[0] + ".kol"
+                exp9_sig[stem] = (best_l, best_v)
+
     showcase: list[tuple[Path, str, str, bool]] = []
     # Real genuine third-party weather CSV (both C_minimal zero-Zstd AND C_full!)
     om_path = THIRD_PARTY_DIR / "openmeteo_boston_2025.csv"
     if om_path.exists():
         showcase.append((om_path, "openmeteo_boston_2025_cmin.kol", "Tier 3 (Real 3rd-Party): Open-Meteo Boston 2025 CSV (C_minimal, 403 KB)", False))
         showcase.append((om_path, "openmeteo_boston_2025_cfull.kol", "Tier 3 (Real 3rd-Party): Open-Meteo Boston 2025 CSV (C_full, 403 KB)", True))
+
+    # Genuine 0%-VM third-party hospital ECG (first 30k 2-ch 12-bit 212 frames = 90 KB raw!)
+    ecg_path = THIRD_PARTY_DIR / "mitbih_record100.dat"
+    tmp_dir_obj = tempfile.TemporaryDirectory(prefix="kol_samples_tmp_")
+    tmp_dir = Path(tmp_dir_obj.name)
+    if ecg_path.exists():
+        ecg_30k = tmp_dir / "mitbih_rec100_30k_212.dat"
+        ecg_30k.write_bytes(ecg_path.read_bytes()[:90_000])
+        showcase.append((ecg_30k, "mitbih_rec100_30k_212.kol", "Tier 3 (Real 3rd-Party, 0% VM): PhysioNet MIT-BIH ECG 212 (90 KB)", False))
 
     showcase.extend(
         [
@@ -114,7 +151,13 @@ def main() -> None:
         raw = src.read_bytes()
         kol_path = SAMPLES_DIR / kol_name
         run = compress_file_classical(src, kol_path, enable_csv_lift=True, allow_zstd=allow_zstd)
+        halt_st = measure_halt_only_archive(src, tmp_dir / f"{kol_name}.halt", enable_csv_lift=True, allow_zstd=allow_zstd)
+        arc_b = int(run.pack_stats["archive_bytes"])
+        halt_b = int(halt_st["archive_bytes"])
+        vm_save = max(0, halt_b - arc_b)
+        vm_pct = round(100.0 * vm_save / max(halt_b, 1), 2)
         z_sz = len(zstd_c.compress(raw))
+        spec_lbl, spec_b = exp9_sig.get(kol_name, ("", 0))
         manifest.append(
             {
                 "title": title,
@@ -124,12 +167,18 @@ def main() -> None:
                 "requires_zstd": allow_zstd,
                 "raw_bytes": len(raw),
                 "zstd19_bytes": z_sz,
-                "archive_bytes": run.pack_stats["archive_bytes"],
+                "archive_bytes": arc_b,
+                "halt_only_bytes": halt_b,
+                "vm_program_savings_bytes": vm_save,
+                "vm_program_share_pct": vm_pct,
+                "specialized_baseline_label": spec_lbl,
+                "specialized_baseline_bytes": spec_b,
                 "expected_sha256": hashlib.sha256(raw).hexdigest(),
                 "lift_mode": run.lift_mode,
                 "solvers": run.chosen_solvers,
             }
         )
+    tmp_dir_obj.cleanup()
 
     attacks = [
         ("attack_infinite_loop.kol", "ATTACK: Infinite-Loop Halting Bomb (.kol)", build_infinite_loop_attack_kol(), 64),

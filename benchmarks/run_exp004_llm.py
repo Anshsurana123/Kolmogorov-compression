@@ -30,6 +30,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "python"))
 
 from generate_corpus import DATA_DIR, generate_corpus
+from kol.asm import Op
 from kol.baselines import run_all_baselines
 from kol.bridge import eval_channel_bytes, kol_cli_binary_size, pack_file
 from kol.compressor import compress_file, compress_file_classical
@@ -103,11 +104,12 @@ def main() -> None:
     parser.add_argument("--max-rounds", type=int, default=4, help="Max LLM refinement rounds per channel")
     parser.add_argument("--round1-samples", type=int, default=1, help="Optional Best-of-N sampling on Round 1")
     parser.add_argument("--thinking-budget", type=int, default=None, help="Optional Gemini thinkingBudget tokens")
+    parser.add_argument("--no-cache", action="store_true", help="Disable disk cache to force live uncached API calls")
     parser.add_argument("--exp-id", default="EXP-004", help="Immutable experiment ID for JSON and trace log")
     parser.add_argument("--out", default="evidence/runs/EXP-004_llm_detective.json")
     args = parser.parse_args()
 
-    cache_dir = REPO_ROOT / "evidence" / "traces" / "cache"
+    cache_dir = None if args.no_cache else (REPO_ROOT / "evidence" / "traces" / "cache")
     backend = create_backend(
         args.provider, args.model, cache_dir=cache_dir, thinking_budget=args.thinking_budget
     )
@@ -134,11 +136,11 @@ def main() -> None:
     total_compile_errors = 0
     total_vm_traps = 0
 
-    print(f"=== Running EXP-004 Live Hybrid LLM Detective ({backend.provider_name} / {backend.model_id}, K={args.max_rounds}) ===")
+    print(f"=== Running {args.exp_id} Live Hybrid LLM Detective ({backend.provider_name} / {backend.model_id}, K={args.max_rounds}) ===")
     print(
-        f"{'Dataset':<36} | {'Raw':>6} | {'zstd19':>6} | {'P1-Cls':>6} | {'R1-LLM':>6} | {'BestLLM':>7} | {'vs zstd':>7} | {'USD':>7} | {'Dec MB/s':>8}"
+        f"{'Dataset':<36} | {'Raw':>6} | {'zstd19':>6} | {'HALT':>6} | {'P1-Cls':>6} | {'R1-LLM':>6} | {'BestLLM':>7} | {'vsHALT':>6} | {'USD':>7} | {'Dec MB/s':>8}"
     )
-    print("-" * 118)
+    print("-" * 128)
 
     with tempfile.TemporaryDirectory(prefix="kol_exp004_") as tmp:
         tmp_dir = Path(tmp)
@@ -147,15 +149,19 @@ def main() -> None:
             raw = fpath.read_bytes()
             baselines = run_all_baselines(raw)
             zstd_b = baselines["zstd-19"].compressed_bytes
+            elem_width = 1 if fname.endswith(".txt") else 4
 
-            # 1. Measure Phase 1 Classical-Only baseline on this exact file
+            # 0. Measure Layer-2 Zero-Program HALT baseline (1-ch lift=none + HALT + residual codecs)
+            halt_ps = pack_file(fpath, tmp_dir / f"{fname}_halt.kol", "none", [(elem_width, bytes([Op.HALT]))])
+            halt_bytes = int(halt_ps["archive_bytes"])
+
+            # 1. Measure Phase 1 Classical-Only baseline on this exact file (with MDL Layout Guard)
             p1_run = compress_file_classical(fpath, tmp_dir / f"{fname}_p1.kol", enable_csv_lift=True)
             p1_bytes = p1_run.pack_stats["archive_bytes"]
             # Exact channel-only baseline bytes (fixes BUG-CODE-09 header-accounting mismatch!)
             p1_ch_bytes = int(p1_run.pack_stats["prog_bytes"]) + int(p1_run.pack_stats["residual_bytes"])
 
             # 2. Run Live Iterative LLM Detective directly on Channel 0 (single-channel non-elementary files)
-            elem_width = 1 if fname.endswith(".txt") else 4
             det = run_llm_detective_channel(
                 backend=backend,
                 ch_bytes=raw,
@@ -196,8 +202,8 @@ def main() -> None:
             grand_tokens += det.total_prompt_tokens + det.total_completion_tokens + det.total_thinking_tokens
 
             print(
-                f"{fname:<36} | {len(raw):>6} | {zstd_b:>6} | {p1_bytes:>6} | {r1_total:>6} | {final_b:>7} | "
-                f"{zstd_b/max(final_b,1):>6.2f}x | ${det.total_uncached_usd:>6.4f} | {final_ps['decompress_mb_s']:>8.1f}"
+                f"{fname:<36} | {len(raw):>6} | {zstd_b:>6} | {halt_bytes:>6} | {p1_bytes:>6} | {r1_total:>6} | {final_b:>7} | "
+                f"{halt_bytes/max(final_b,1):>5.2f}x | ${det.total_uncached_usd:>6.4f} | {final_ps['decompress_mb_s']:>8.1f}"
             )
 
             results.append(
@@ -208,12 +214,20 @@ def main() -> None:
                     "raw_bytes": len(raw),
                     "zstd19_bytes": zstd_b,
                     "xz9_bytes": baselines["xz-9"].compressed_bytes,
+                    "halt_zero_prog_bytes": halt_bytes,
+                    "halt_zero_prog_codec": halt_ps["codecs"],
                     "phase1_classical_bytes": p1_bytes,
+                    "phase1_classical_lift": p1_run.lift_mode,
+                    "phase1_classical_solvers": [s["solver"] for s in p1_run.chosen_solvers],
                     "llm_round1_single_shot_bytes": r1_total,
                     "hybrid_final_bytes": final_b,
+                    "hybrid_final_codec": final_ps["codecs"],
                     "llm_improved_over_classical": actually_improved,
-                    "gain_over_classical": round(p1_bytes / max(final_b, 1), 2),
-                    "gain_vs_zstd19": round(zstd_b / max(final_b, 1), 2),
+                    "llm_beat_halt": bool(actually_improved and final_b < halt_bytes),
+                    "llm_exact_match_pct": float(det.best_eval_stats.get("exact_match_pct", 0.0)) if actually_improved else 0.0,
+                    "gain_over_halt": round(halt_bytes / max(final_b, 1), 3),
+                    "gain_over_classical": round(p1_bytes / max(final_b, 1), 3),
+                    "gain_vs_zstd19": round(zstd_b / max(final_b, 1), 3),
                     "prog_bytes": final_ps["prog_bytes"],
                     "residual_bytes": final_ps["residual_bytes"],
                     "decompress_mb_s": final_ps["decompress_mb_s"],

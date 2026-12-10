@@ -152,3 +152,33 @@ def test_nonstationary_signals_and_solver_resilience(tmp_path: Path):
         lcg64[k] = s64
         s64 = (6364136223846793005 * s64 + 1442695040888963407) & 0xFFFF_FFFF_FFFF_FFFF
     assert _assert_beats_zstd(tmp_path, "lcg64", lcg64.astype("<u8").tobytes(), allow_zstd=False)["archive_bytes"] < 250
+
+
+def test_mdl_layout_guard_prevents_false_multichannel_split_on_bitwise_xor(tmp_path: Path):
+    """Verify the End-to-End MDL Layout Guard stops heuristic multi-channel binary splitting
+    from degrading 1-channel periodic bitwise streams (`(i*13) ^ (i>>2) + 500 + 1% glitches`,
+    which previously falsely split into 4 channels at 2,811 B vs 2,094 B 1-ch HALT)."""
+    from kol.compressor import measure_halt_only_archive
+
+    rng = np.random.default_rng(20261210)
+    n = 10_000
+    idx = np.arange(n, dtype=np.int64)
+    y = ((idx * 13) ^ (idx >> 2)) + 500
+    mask = rng.random(n) < 0.01
+    y[mask] += rng.integers(-500, 501, size=int(np.sum(mask)))
+    raw = y.astype("<i4").tobytes()
+
+    p_in = tmp_path / "bitwise_xor.bin"
+    p_kol = tmp_path / "bitwise_xor.kol"
+    p_halt = tmp_path / "bitwise_xor_halt.kol"
+    p_in.write_bytes(raw)
+
+    run = compress_file_classical(p_in, p_kol, enable_csv_lift=False, allow_zstd=True)
+    halt_st = measure_halt_only_archive(p_in, p_halt, enable_csv_lift=False, allow_zstd=True)
+
+    assert run.pack_stats["sha256_verified"] is True
+    assert halt_st["sha256_verified"] is True
+    # Must NOT suffer the pre-fix 2,811 B 4-channel regression; strictly <= 1-ch HALT!
+    assert run.pack_stats["archive_bytes"] <= halt_st["archive_bytes"]
+    assert run.pack_stats["archive_bytes"] <= 2150
+    assert run.num_channels == 1

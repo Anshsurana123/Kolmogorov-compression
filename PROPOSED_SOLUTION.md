@@ -1,8 +1,11 @@
 # Proposed Solution & Out-of-the-Box System Blueprint (`PROPOSED_SOLUTION.md`)
 
-> **Purpose:** Complete technical architecture for **The Kolmogorov File Compressor**, engineered specifically to overcome every failure mode documented in `LITERATURE.md` (*Delétang et al.*, *FineZip*, *The KoLMogorov Test*, *Brevis*, *OpenZL*, and *FORCEDENTRY*), while remaining realistically buildable, testable, and publishable within a **2–3 month timeline**.
+> **Purpose:** Initial Day-1 technical architecture proposal for **The Kolmogorov File Compressor**, engineered to address failure modes documented in `LITERATURE.md` (*Delétang et al.*, *FineZip*, *The KoLMogorov Test*, *Brevis*, *OpenZL*, and *FORCEDENTRY*).
 >
-> **Status:** Architectural Proposal (Ready for User Review → Lock chosen ADRs into `DECISIONS.md` and `spec/FORMAT.md` before Phase 0 coding).
+> **Status:** **Historical Pre-Implementation Blueprint (Archived for Provenance).** For the verified `v0.2` implementation and empirical reality check—including where reality diverged from this Day-1 blueprint—see `paper.md` (`v0.7`), `THEORY.md`, `EXP-008`, and `EXP-009`. Specifically:
+> 1. **Walkthrough B ($\pi$ spigot) did NOT achieve `EXACT_ZERO`:** Under linear DoS-safe fuel bounds ($F_{\max} = 64N + 100{,}000$) and bounded scratchpad (`4,096` words), $O(N^2)$ $\pi$ spigots hit the Levin $Kt$ wall, and neither classical solvers nor lightweight LLMs synthesized one (`t1_pi_ascii_50k.txt` settles at the $\log_2 10$ Shannon bound via `SplitEscapeRans`).
+> 2. **Real-world third-party data (`Open-Meteo`, `MIT-BIH ECG`, `NOAA`, `USGS`) proved 95.2%–100.0% Format Lifting + Classical DSP (`Delta`/`LPC-AR` + ZigZag + rANS):** Global closed-form `KolVM` programs contribute `0.00%` on ECG/buoy View 2 and `+4.64%–4.85%` on Boston weather via cross-channel causal coupling (`dew ≈ f(temp, hum)`), while dominating (`1.26×–781×` over Lift+DSP) on algorithmic, harmonic, and causally coupled telemetry (`EXP-009`).
+> 3. **Dual compiled Wasm footprints** landed at `79.61 KiB` ($C_{\text{wasm\_minimal}}$, zero-Zstd) and `141.69 KiB` ($C_{\text{wasm\_full}}$, with pure-Rust `ruzstd`), using pure self-contained integer LUT-Taylor/CORDIC Rust rather than external `fixed`/`cordic` crates.
 
 ---
 

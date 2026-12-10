@@ -18,8 +18,8 @@
       "wasm32_sha256": "7ddabcdab4ea348dfe6308d2320d70507b3b776f9e8f7bf157317db91aee1fea",
       "bit_exact_match": true,
       "disasm_channels": 7,
-      "wasm_ms": 108.861,
-      "wasm_mb_s": 3.53,
+      "wasm_ms": 46.314,
+      "wasm_mb_s": 8.31,
       "total_fuel": 219034
     },
     {
@@ -32,9 +32,23 @@
       "wasm32_sha256": "7ddabcdab4ea348dfe6308d2320d70507b3b776f9e8f7bf157317db91aee1fea",
       "bit_exact_match": true,
       "disasm_channels": 7,
-      "wasm_ms": 43.067,
-      "wasm_mb_s": 8.93,
+      "wasm_ms": 15.186,
+      "wasm_mb_s": 25.34,
       "total_fuel": 219034
+    },
+    {
+      "file": "mitbih_rec100_30k_212.kol",
+      "engine": "C_wasm_minimal",
+      "type": "bit_exact_parity",
+      "raw_bytes": 90000,
+      "archive_bytes": 28708,
+      "native_x86_sha256": "a82b08dd979eb4c8d0627625504e305afd15126717f11afa4580f0da8c16626e",
+      "wasm32_sha256": "a82b08dd979eb4c8d0627625504e305afd15126717f11afa4580f0da8c16626e",
+      "bit_exact_match": true,
+      "disasm_channels": 2,
+      "wasm_ms": 3.55,
+      "wasm_mb_s": 24.18,
+      "total_fuel": 2
     },
     {
       "file": "t2_unseen_4ch_causal_telemetry.kol",
@@ -46,8 +60,8 @@
       "wasm32_sha256": "48837d49f4f3859ea8e5fb7d73422281e806f3ddb010452367bb826064fa1c1a",
       "bit_exact_match": true,
       "disasm_channels": 4,
-      "wasm_ms": 18.892,
-      "wasm_mb_s": 10.1,
+      "wasm_ms": 10.742,
+      "wasm_mb_s": 17.76,
       "total_fuel": 450045
     },
     {
@@ -60,8 +74,8 @@
       "wasm32_sha256": "f49f1feb5a459fde89057bb31f95875b8fc8420c6a400631468a3cdb40111027",
       "bit_exact_match": true,
       "disasm_channels": 5,
-      "wasm_ms": 9.789,
-      "wasm_mb_s": 9.6,
+      "wasm_ms": 4.795,
+      "wasm_mb_s": 19.6,
       "total_fuel": 211271
     },
     {
@@ -74,8 +88,8 @@
       "wasm32_sha256": "dd8b1d1ab2f7ebf6ede1b86e293906f86703b100509993e329c640404e580ea1",
       "bit_exact_match": true,
       "disasm_channels": 5,
-      "wasm_ms": 22.798,
-      "wasm_mb_s": 8.37,
+      "wasm_ms": 13.949,
+      "wasm_mb_s": 13.67,
       "total_fuel": 640071
     },
     {
@@ -88,8 +102,8 @@
       "wasm32_sha256": "c5fb7355eb81e60cf3b5741c35e42b468f585c5130e259e4e9e9545f06bc84ad",
       "bit_exact_match": true,
       "disasm_channels": 1,
-      "wasm_ms": 5.692,
-      "wasm_mb_s": 16.76,
+      "wasm_ms": 2.098,
+      "wasm_mb_s": 45.45,
       "total_fuel": 175011
     },
     {
@@ -102,8 +116,8 @@
       "wasm32_sha256": "1ae5b75ddc83878e2658e1189320f9d28ae547ca471905894ac4b1d2191f72e0",
       "bit_exact_match": true,
       "disasm_channels": 1,
-      "wasm_ms": 21.577,
-      "wasm_mb_s": 4.42,
+      "wasm_ms": 11.49,
+      "wasm_mb_s": 8.3,
       "total_fuel": 575024
     },
     {
@@ -116,8 +130,8 @@
       "wasm32_sha256": "b50ac47f5cc7761e43aa889663b4430b978bb1acb02ccc3f45e62e3712c6cc44",
       "bit_exact_match": true,
       "disasm_channels": 0,
-      "wasm_ms": 1.019,
-      "wasm_mb_s": 93.64,
+      "wasm_ms": 0.559,
+      "wasm_mb_s": 170.45,
       "total_fuel": 0
     },
     {
@@ -125,35 +139,35 @@
       "type": "adversarial_trap",
       "trapped": true,
       "error": "Vm(OutOfFuel)",
-      "wasm_ms": 2.527
+      "wasm_ms": 1.123
     },
     {
       "file": "attack_100gb_header_bomb.kol",
       "type": "adversarial_trap",
       "trapped": true,
       "error": "OutputLimitExceeded { declared: 107374182400, limit: 268435456 }",
-      "wasm_ms": 0.006
+      "wasm_ms": 0.002
     },
     {
       "file": "attack_overflow_64.kol",
       "type": "adversarial_trap",
       "trapped": true,
       "error": "TruncatedPayload",
-      "wasm_ms": 0.006
+      "wasm_ms": 0.005
     },
     {
       "file": "attack_overflow_wasm32.kol",
       "type": "adversarial_trap",
       "trapped": true,
       "error": "TruncatedPayload",
-      "wasm_ms": 0.007
+      "wasm_ms": 0.004
     },
     {
       "file": "attack_readch_wasm32.kol",
       "type": "adversarial_trap",
       "trapped": true,
       "error": "Vm(InvalidChannelAccess)",
-      "wasm_ms": 0.04
+      "wasm_ms": 0.035
     }
   ]
 }

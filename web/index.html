@@ -19,8 +19,9 @@
     .pill { font-family: var(--mono); font-size: 0.76rem; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--ok); }
     select { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 5px 9px; font-family: var(--mono); font-size: 0.78rem; cursor: pointer; }
     main { max-width: 1260px; margin: 0 auto; padding: 22px 24px 48px; display: grid; grid-template-columns: 350px 1fr; gap: 20px; }
+    main > section { min-width: 0; }
     @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; min-width: 0; }
     .card h2 { margin: 0 0 12px; font-size: 0.92rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
     .preset-btn { width: 100%; text-align: left; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; cursor: pointer; transition: border-color .15s, background .15s; font-size: 0.84rem; }
     .preset-btn:hover { border-color: var(--accent); background: #1d2940; }
@@ -45,8 +46,9 @@
     th, td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: left; }
     th { color: var(--muted); font-weight: 600; }
     .split-pre { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .split-pre > div { min-width: 0; }
     @media (max-width: 900px) { .split-pre { grid-template-columns: 1fr; } }
-    pre { background: #0a0e16; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-family: var(--mono); font-size: 0.75rem; overflow-x: auto; max-height: 280px; margin: 8px 0 0; color: #c7d7f2; white-space: pre; }
+    pre { background: #0a0e16; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-family: var(--mono); font-size: 0.75rem; overflow-x: auto; max-height: 280px; margin: 8px 0 0; color: #c7d7f2; white-space: pre-wrap; overflow-wrap: anywhere; }
     .dl-btn { background: var(--accent); color: #051124; border: none; border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer; font-size: 0.83rem; }
     .dl-btn:disabled { opacity: 0.4; cursor: not-allowed; }
   </style>
@@ -55,7 +57,7 @@
   <header>
     <div>
       <h1>Kolmogorov X-Ray — Zero-AI Sandboxed Decompressor (v0.2)</h1>
-      <div class="sub">100% client-side Rust <code>#![no_std]</code> WebAssembly VM (41 opcodes, I32F32 LUT-Taylor + CORDIC + rANS/LPC + SHA-256). Zero AI, zero unsafe, zero backend.</div>
+      <div class="sub">100% client-side Rust <code>#![no_std]</code> WebAssembly decompressor: Layer 1 Format Lifting + Layer 2 Classical DSP (Delta/LPC+rANS) + Layer 3 Sandboxed 41-op <code>KolVM</code>. Zero AI, zero unsafe, zero backend.</div>
     </div>
     <div class="controls">
       <label class="kpi-label" for="wasmProfile">Engine:</label>
@@ -108,10 +110,15 @@
         <div id="barLegend" class="legend"></div>
       </div>
 
+      <div id="attributionWrap" style="display:none; margin-bottom:16px; padding:10px 13px; border-radius:9px; border:1px solid var(--border); background:var(--panel-2); font-family:var(--mono); font-size:0.78rem;">
+        <div class="kpi-label" style="margin-bottom:5px;">Component Attribution (Who Actually Did the Compression Work?)</div>
+        <div id="attributionText"></div>
+      </div>
+
       <div id="channelsWrap" style="display:none; margin-bottom:16px;">
-        <div class="kpi-label">Per-Channel Execution &amp; Residual Codecs</div>
+        <div class="kpi-label">Per-Channel Execution, Layer Role &amp; Residual Codecs</div>
         <table>
-          <thead><tr><th>Ch</th><th>Width</th><th>Len (B)</th><th>Prog (B)</th><th>Residual (B)</th><th>Codec</th><th>Fuel</th></tr></thead>
+          <thead><tr><th>Ch</th><th>Role</th><th>Width</th><th>Len (B)</th><th>Prog (B)</th><th>Residual (B)</th><th>Codec</th><th>Fuel</th></tr></thead>
           <tbody id="channelsBody"></tbody>
         </table>
       </div>
@@ -232,6 +239,7 @@
         document.getElementById("kpiSpeed").textContent = "—";
         document.getElementById("kpiFuel").textContent = "RESET";
         document.getElementById("breakdownWrap").style.display = "none";
+        document.getElementById("attributionWrap").style.display = "none";
         document.getElementById("channelsWrap").style.display = "none";
         document.getElementById("disasmBox").textContent = "Wasm instance automatically re-instantiated.";
         document.getElementById("previewBox").textContent = String(trapErr);
@@ -248,6 +256,7 @@
         document.getElementById("kpiSpeed").textContent = `${dtMs.toFixed(2)} ms`;
         document.getElementById("kpiFuel").textContent = "TRAPPED";
         document.getElementById("breakdownWrap").style.display = "none";
+        document.getElementById("attributionWrap").style.display = "none";
         document.getElementById("channelsWrap").style.display = "none";
         document.getElementById("disasmBox").textContent =
           disasmList.length
@@ -294,6 +303,29 @@
         legend.appendChild(sp);
       });
 
+      // Transparent 3-Layer Component Attribution panel (Lift+DSP HALT vs. KolVM programs + specialized codecs)
+      const attrWrap = document.getElementById("attributionWrap");
+      const attrText = document.getElementById("attributionText");
+      if (presetMeta && typeof presetMeta.halt_only_bytes === "number" && presetMeta.halt_only_bytes > 0) {
+        attrWrap.style.display = "block";
+        const haltB = presetMeta.halt_only_bytes;
+        const vmSave = presetMeta.vm_program_savings_bytes || 0;
+        const vmPct = typeof presetMeta.vm_program_share_pct === "number" ? presetMeta.vm_program_share_pct : 0;
+        const activeCh = (meta.channels || []).filter((c) => c.prog_bytes > 1).length;
+        const totalCh = (meta.channels || []).length;
+        let line =
+          `L2 Lift + DSP ONLY (1B HALT): ${haltB.toLocaleString()} B  |  ` +
+          `L3 KolVM Program Contribution: ${vmSave > 0 ? "+" : ""}${vmSave.toLocaleString()} B (${vmPct.toFixed(1)}% reduction over HALT; ${activeCh}/${totalCh} active VM ch)`;
+        if (presetMeta.specialized_baseline_label && presetMeta.specialized_baseline_bytes > 0) {
+          const spRatio = presetMeta.specialized_baseline_bytes / Math.max(meta.archive_size, 1);
+          line += `  |  vs. ${presetMeta.specialized_baseline_label} (${presetMeta.specialized_baseline_bytes.toLocaleString()} B): ${spRatio.toFixed(2)}x`;
+        }
+        attrText.textContent = line;
+        attrText.style.color = vmPct >= 10.0 ? "var(--ok)" : (vmPct > 0.0 ? "var(--warn)" : "var(--muted)");
+      } else {
+        attrWrap.style.display = "none";
+      }
+
       // Per-channel table (safe DOM construction — zero innerHTML!)
       const tbody = document.getElementById("channelsBody");
       clearEl(tbody);
@@ -301,17 +333,24 @@
         document.getElementById("channelsWrap").style.display = "block";
         meta.channels.forEach((c) => {
           const tr = document.createElement("tr");
+          const isHalt = c.prog_bytes <= 1;
+          const roleTxt = isHalt ? "DSP/Residual (HALT)" : "KolVM Program";
           [
             `ch[${c.ch}]`,
+            roleTxt,
             `${c.elem_width}B`,
             c.len.toLocaleString(),
             String(c.prog_bytes),
             c.residual_bytes.toLocaleString(),
             c.codec,
             c.fuel_used.toLocaleString(),
-          ].forEach((cellTxt) => {
+          ].forEach((cellTxt, idx) => {
             const td = document.createElement("td");
             td.textContent = cellTxt;
+            if (idx === 1) {
+              td.style.color = isHalt ? "var(--muted)" : "var(--accent)";
+              td.style.fontWeight = isHalt ? "400" : "700";
+            }
             tr.appendChild(td);
           });
           tbody.appendChild(tr);

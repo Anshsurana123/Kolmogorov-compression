@@ -380,6 +380,65 @@ def compress_file(
         allow_zstd=allow_zstd,
         schema_bytes=layout.schema_bytes,
     )
+
+    # End-to-End MDL Layout Guard: never allow a heuristic multi-channel binary split
+    # (`framed` / `stride`) to perform worse than unlifted 1-channel compression!
+    # Fixes false 4-channel splits on periodic bitwise streams (e.g., `(i*13) ^ (i>>2)`).
+    if layout.lift_mode in ("framed", "stride") and len(layout.channels) > 1:
+        w_single = 4 if (len(raw) >= 16 and len(raw) % 4 == 0) else 1
+        halt_1ch = eval_channel_bytes(
+            raw, w_single, bytes([Op.HALT]), allow_v2=allow_v2, allow_zstd=allow_zstd
+        )
+        if halt_1ch.get("ok") and int(halt_1ch["total_bytes"]) + 64 < int(pack_stats["archive_bytes"]):
+            cand_1ch, _ = solve_channel_classical(
+                raw,
+                elem_width=w_single,
+                allow_v2=allow_v2,
+                allow_zstd=allow_zstd,
+                is_numeric=(w_single > 1),
+            )
+            alt_kol = out_kol_path.with_name(out_kol_path.name + ".1ch_guard.tmp")
+            try:
+                alt_stats = pack_file(
+                    in_path,
+                    alt_kol,
+                    "none",
+                    [(w_single, cand_1ch.bytecode)],
+                    version=version,
+                    allow_zstd=allow_zstd,
+                )
+                if int(alt_stats["archive_bytes"]) < int(pack_stats["archive_bytes"]):
+                    alt_kol.replace(out_kol_path)
+                    pack_stats = alt_stats
+                    layout = LiftedLayout(
+                        lift_mode="none",
+                        schema_bytes=None,
+                        channels=[
+                            LiftedChannel(
+                                w_single, raw, w_single > 1, 0, f"raw_1ch_mdl_guard(w={w_single})"
+                            )
+                        ],
+                        col_order=[0],
+                        description=f"Raw(1ch MDL guard, w={w_single})",
+                    )
+                    c_st = cand_1ch.eval_stats or {}
+                    chosen_info = [
+                        {
+                            "ch": 0,
+                            "file_col": 0,
+                            "elem_width": w_single,
+                            "col_desc": f"raw_1ch_mdl_guard(w={w_single})",
+                            "solver": cand_1ch.solver_name,
+                            "desc": cand_1ch.description,
+                            "prog_bytes": len(cand_1ch.bytecode),
+                            "residual_bytes": c_st.get("residual_bytes", -1),
+                            "codec": c_st.get("codec", "UNKNOWN"),
+                        }
+                    ]
+            finally:
+                if alt_kol.exists():
+                    alt_kol.unlink()
+
     comp_ms = (time.perf_counter() - t0) * 1000.0
     return CompressionRun(
         input_path=str(in_path),
@@ -395,6 +454,62 @@ def compress_file(
         llm_tokens=total_llm_tokens,
         llm_improved_channels=llm_improved,
     )
+
+
+def measure_halt_only_archive(
+    in_path: Path,
+    out_kol_path: Path,
+    enable_csv_lift: bool = True,
+    version: int = 2,
+    allow_zstd: bool = True,
+    enable_framed_lift: bool = True,
+) -> dict:
+    """Pack `in_path` using ONLY Layer 1 (Structural Lifting) + Layer 2 (Classical DSP/Residual Coding),
+    with a 1-byte `Op.HALT` on every channel (zero `KolVM` generative program synthesis).
+
+    Used for strict component attribution (EXP-009, X-Ray UI) isolating Lifting+DSP vs. KolVM programs.
+    """
+    raw = in_path.read_bytes()
+    report = inspect_file(raw, detect_best_i32_stride)
+    if report.early_exit_incompressible:
+        return pack_file(in_path, out_kol_path, "none", [], version=version, allow_zstd=allow_zstd)
+
+    layout = _select_layout(raw, report, enable_csv_lift, enable_framed_lift, version)
+    if layout is None:
+        return pack_file(
+            in_path, out_kol_path, "none", [(1, bytes([Op.HALT]))], version=version, allow_zstd=allow_zstd
+        )
+
+    halt_specs = [(ch.elem_width, bytes([Op.HALT])) for ch in layout.channels]
+    pack_stats = pack_file(
+        in_path,
+        out_kol_path,
+        layout.lift_mode,
+        halt_specs,
+        version=version,
+        allow_zstd=allow_zstd,
+        schema_bytes=layout.schema_bytes,
+    )
+    # Apply the same 1-channel MDL layout guard to HALT-only baseline for apples-to-apples fairness!
+    if layout.lift_mode in ("framed", "stride") and len(layout.channels) > 1:
+        w_single = 4 if (len(raw) >= 16 and len(raw) % 4 == 0) else 1
+        alt_kol = out_kol_path.with_name(out_kol_path.name + ".1ch_halt.tmp")
+        try:
+            alt_stats = pack_file(
+                in_path,
+                alt_kol,
+                "none",
+                [(w_single, bytes([Op.HALT]))],
+                version=version,
+                allow_zstd=allow_zstd,
+            )
+            if int(alt_stats["archive_bytes"]) < int(pack_stats["archive_bytes"]):
+                alt_kol.replace(out_kol_path)
+                pack_stats = alt_stats
+        finally:
+            if alt_kol.exists():
+                alt_kol.unlink()
+    return pack_stats
 
 
 def compress_file_classical(

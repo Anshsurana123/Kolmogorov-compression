@@ -1,0 +1,1303 @@
+{
+  "experiment_id": "EXP-009",
+  "timestamp_utc": "2026-12-10T11:01:34.060019+00:00",
+  "git_sha": "44306e9",
+  "total_elapsed_s": 209.82,
+  "c_cli_native_bytes": 713216,
+  "section1_third_party_attribution": {
+    "view1_raw_as_downloaded": [
+      {
+        "name": "openmeteo_boston_2025.csv",
+        "description": "Open-Meteo ERA5 Boston 2025 hourly weather CSV",
+        "raw_bytes": 403464,
+        "l0_zstd19_bytes": 95678,
+        "l0_xz9_bytes": 73800,
+        "l0_brotli11_bytes": 80854,
+        "l0_best_general_bytes": 73800,
+        "l2_halt_lift_dsp_cmin_bytes": 36508,
+        "l2_halt_lift_dsp_cfull_bytes": 35040,
+        "l3_kol_cmin_bytes": 34882,
+        "l3_kol_cfull_bytes": 33414,
+        "lift_mode": "table",
+        "vm_program_savings_cmin_bytes": 1626,
+        "vm_program_savings_cfull_bytes": 1626,
+        "vm_program_share_pct_cmin": 4.45,
+        "vm_program_share_pct_cfull": 4.64,
+        "lift_plus_dsp_share_pct_of_zstd_gain": 97.39,
+        "kol_vs_halt_cfull": 1.0487,
+        "kol_vs_zstd19_cfull": 2.863,
+        "channel_summary": {
+          "num_channels": 7,
+          "num_halt_or_fallback_channels": 4,
+          "num_active_vm_program_channels": 3,
+          "active_vm_solvers": [
+            {
+              "ch": 0,
+              "file_col": 0,
+              "solver": "lcg_u64",
+              "prog_bytes": 52,
+              "residual_bytes": 0,
+              "codec": "EXACT_ZERO",
+              "desc": "LCG64: x0=28928160, a=1, c=60 (mod 2^64)"
+            },
+            {
+              "ch": 2,
+              "file_col": 2,
+              "solver": "poly_const",
+              "prog_bytes": 36,
+              "residual_bytes": 4243,
+              "codec": "LPC_AR_ZIGZAG_RANS",
+              "desc": "y[i] = 70"
+            },
+            {
+              "ch": 3,
+              "file_col": 3,
+              "solver": "causal_bi_ch1_ch2_s1000",
+              "prog_bytes": 96,
+              "residual_bytes": 3574,
+              "codec": "LPC_AR_ZIGZAG_RANS",
+              "desc": "ch_out = (1*ch[1]*ch[2] + 866*ch[1] + 2046*ch[2] + -194134) // 1000"
+            }
+          ]
+        },
+        "sha256_verified": true
+      },
+      {
+        "name": "mitbih_record100.dat",
+        "description": "PhysioNet MIT-BIH Record 100 2-ch 360 Hz human hospital ECG (212 format)",
+        "raw_bytes": 1950000,
+        "l0_zstd19_bytes": 974577,
+        "l0_xz9_bytes": 835328,
+        "l0_brotli11_bytes": 892390,
+        "l0_best_general_bytes": 835328,
+        "l2_halt_lift_dsp_cmin_bytes": 617340,
+        "l2_halt_lift_dsp_cfull_bytes": 617340,
+        "l3_kol_cmin_bytes": 617340,
+        "l3_kol_cfull_bytes": 617340,
+        "lift_mode": "framed",
+        "vm_program_savings_cmin_bytes": 0,
+        "vm_program_savings_cfull_bytes": 0,
+        "vm_program_share_pct_cmin": 0.0,
+        "vm_program_share_pct_cfull": 0.0,
+        "lift_plus_dsp_share_pct_of_zstd_gain": 100.0,
+        "kol_vs_halt_cfull": 1.0,
+        "kol_vs_zstd19_cfull": 1.579,
+        "channel_summary": {
+          "num_channels": 2,
+          "num_halt_or_fallback_channels": 2,
+          "num_active_vm_program_channels": 0,
+          "active_vm_solvers": []
+        },
+        "sha256_verified": true,
+        "specialized_signal_codecs": {
+          "pcm_min": 481,
+          "pcm_max": 1311,
+          "flac12_interleaved": {
+            "bytes": 662726,
+            "sha256_verified": true,
+            "sample_fmt": "s16le",
+            "mode": "interleaved"
+          },
+          "flac12_mono_sum": {
+            "bytes": 672232,
+            "sha256_verified": true,
+            "sample_fmt": "s16le",
+            "mode": "per_col_mono"
+          },
+          "wavpack3_interleaved": {
+            "bytes": 679051,
+            "sha256_verified": true,
+            "sample_fmt": "s16le",
+            "mode": "interleaved"
+          },
+          "wavpack3_mono_sum": {
+            "bytes": 682198,
+            "sha256_verified": true,
+            "sample_fmt": "s16le",
+            "mode": "per_col_mono"
+          },
+          "best_flac12_bytes": 662726,
+          "best_wavpack3_bytes": 679051,
+          "best_signal_codec_bytes": 662726
+        },
+        "kol_vs_best_signal_codec": 1.074
+      },
+      {
+        "name": "noaa_buoy_41009.txt",
+        "description": "NOAA NDBC Station 41009 ocean weather buoy fixed-width telemetry",
+        "raw_bytes": 604420,
+        "l0_zstd19_bytes": 50116,
+        "l0_xz9_bytes": 43192,
+        "l0_brotli11_bytes": 48912,
+        "l0_best_general_bytes": 43192,
+        "l2_halt_lift_dsp_cmin_bytes": 46301,
+        "l2_halt_lift_dsp_cfull_bytes": 24754,
+        "l3_kol_cmin_bytes": 46248,
+        "l3_kol_cfull_bytes": 24701,
+        "lift_mode": "table",
+        "vm_program_savings_cmin_bytes": 53,
+        "vm_program_savings_cfull_bytes": 53,
+        "vm_program_share_pct_cmin": 0.11,
+        "vm_program_share_pct_cfull": 0.21,
+        "lift_plus_dsp_share_pct_of_zstd_gain": 99.79,
+        "kol_vs_halt_cfull": 1.0021,
+        "kol_vs_zstd19_cfull": 2.029,
+        "channel_summary": {
+          "num_channels": 19,
+          "num_halt_or_fallback_channels": 17,
+          "num_active_vm_program_channels": 2,
+          "active_vm_solvers": [
+            {
+              "ch": 0,
+              "file_col": 0,
+              "solver": "poly_const",
+              "prog_bytes": 36,
+              "residual_bytes": 0,
+              "codec": "EXACT_ZERO",
+              "desc": "y[i] = 2026"
+            },
+            {
+              "ch": 11,
+              "file_col": 10,
+              "solver": "causal_quad_ch10_s100",
+              "prog_bytes": 71,
+              "residual_bytes": 1276,
+              "codec": "LPC_AR_ZIGZAG_RANS",
+              "desc": "ch_out = (-1*ch[10]^2 + 137*ch[10] + 3703) // 100"
+            }
+          ]
+        },
+        "sha256_verified": true
+      },
+      {
+        "name": "usgs_earthquakes_week.csv",
+        "description": "USGS Real-Time Global Earthquake Catalog 7-day seismic CSV",
+        "raw_bytes": 502638,
+        "l0_zstd19_bytes": 128264,
+        "l0_xz9_bytes": 117420,
+        "l0_brotli11_bytes": 118795,
+        "l0_best_general_bytes": 117420,
+        "l2_halt_lift_dsp_cmin_bytes": 192632,
+        "l2_halt_lift_dsp_cfull_bytes": 105060,
+        "l3_kol_cmin_bytes": 191908,
+        "l3_kol_cfull_bytes": 104596,
+        "lift_mode": "table",
+        "vm_program_savings_cmin_bytes": 724,
+        "vm_program_savings_cfull_bytes": 464,
+        "vm_program_share_pct_cmin": 0.38,
+        "vm_program_share_pct_cfull": 0.44,
+        "lift_plus_dsp_share_pct_of_zstd_gain": 98.04,
+        "kol_vs_halt_cfull": 1.0044,
+        "kol_vs_zstd19_cfull": 1.226,
+        "channel_summary": {
+          "num_channels": 22,
+          "num_halt_or_fallback_channels": 21,
+          "num_active_vm_program_channels": 1,
+          "active_vm_solvers": [
+            {
+              "ch": 6,
+              "file_col": 12,
+              "solver": "causal_lin_ch0_s1",
+              "prog_bytes": 56,
+              "residual_bytes": 8788,
+              "codec": "MOD_DELTA_ZSTD",
+              "desc": "ch_out = (1*ch[0] + 0) // 1"
+            }
+          ]
+        },
+        "sha256_verified": true
+      }
+    ],
+    "view2_quantized_columnar": [
+      {
+        "name": "boston_weather_2025_i32_bin",
+        "description": "Open-Meteo ERA5 Boston 2025 (6 vars)",
+        "rows": 8760,
+        "cols": 6,
+        "raw_bytes": 210240,
+        "l0_zstd19_bytes": 60294,
+        "l1_col_delta1_shuf_zstd": 43961,
+        "l1_col_delta2_shuf_zstd": 45323,
+        "l1_col_lpc4_shuf_zstd": 44480,
+        "l1_parquet_v2_zstd19": 57920,
+        "l1_best_shuf_domain_bytes": 43961,
+        "specialized_signal_codecs": {
+          "pcm_min": -235,
+          "pcm_max": 10371,
+          "flac12_interleaved": {
+            "bytes": 46843,
+            "sha256_verified": true,
+            "sample_fmt": "s16le",
+            "mode": "interleaved"
+          },
+          "flac12_mono_sum": {
+            "bytes": 87241,
+            "sha256_verified": true,
+            "sample_fmt": "s16le",
+            "mode": "per_col_mono"
+          },
+          "wavpack3_interleaved": {
+            "bytes": 39389,
+            "sha256_verified": true,
+            "sample_fmt": "s16le",
+            "mode": "interleaved"
+          },
+          "wavpack3_mono_sum": {
+            "bytes": 39056,
+            "sha256_verified": true,
+            "sample_fmt": "s16le",
+            "mode": "per_col_mono"
+          },
+          "best_flac12_bytes": 46843,
+          "best_wavpack3_bytes": 39056,
+          "best_signal_codec_bytes": 39056
+        },
+        "l2_halt_lift_dsp_cmin_bytes": 36021,
+        "l2_halt_lift_dsp_cfull_bytes": 34553,
+        "l3_kol_cmin_bytes": 34345,
+        "l3_kol_cfull_bytes": 32877,
+        "vm_program_savings_cmin_bytes": 1676,
+        "vm_program_savings_cfull_bytes": 1676,
+        "vm_program_share_pct_cmin": 4.65,
+        "vm_program_share_pct_cfull": 4.85,
+        "kol_vs_halt_cmin": 1.0488,
+        "kol_vs_halt_cfull": 1.051,
+        "halt_vs_best_shuf_domain": 1.22,
+        "kol_cmin_vs_best_signal_codec": 1.137,
+        "kol_cfull_vs_best_signal_codec": 1.188,
+        "halt_cmin_vs_best_signal_codec": 1.084,
+        "channel_summary": {
+          "num_channels": 6,
+          "num_halt_or_fallback_channels": 4,
+          "num_active_vm_program_channels": 2,
+          "active_vm_solvers": [
+            {
+              "ch": 1,
+              "file_col": 1,
+              "solver": "poly_const",
+              "prog_bytes": 36,
+              "residual_bytes": 4243,
+              "codec": "LPC_AR_ZIGZAG_RANS",
+              "desc": "y[i] = 70"
+            },
+            {
+              "ch": 2,
+              "file_col": 2,
+              "solver": "causal_bi_ch0_ch1_s1000",
+              "prog_bytes": 96,
+              "residual_bytes": 3559,
+              "codec": "LPC_AR_ZIGZAG_RANS",
+              "desc": "ch_out = (1*ch[0]*ch[1] + 866*ch[0] + 2045*ch[1] + -194096) // 1000"
+            }
+          ]
+        },
+        "sha256_verified": true
+      },
+      {
+        "name": "mitbih_rec100_30k_i32_bin",
+        "description": "PhysioNet MIT-BIH Record 100 ECG (2 leads, 30k samples)",
+        "rows": 30000,
+        "cols": 2,
+        "raw_bytes": 240000,
+        "l0_zstd19_bytes": 51209,
+        "l1_col_delta1_shuf_zstd": 38506,
+        "l1_col_delta2_shuf_zstd": 40481,
+        "l1_col_lpc4_shuf_zstd": 39505,
+        "l1_parquet_v2_zstd19": 47834,
+        "l1_best_shuf_domain_bytes": 38506,
+        "specialized_signal_codecs": {
+          "pcm_min": 885,
+          "pcm_max": 1248,
+          "flac12_interleaved": {
+            "bytes": 37960,
+            "sha256_verified": true,
+            "sample_fmt": "s16le",
+            "mode": "interleaved"
+          },
+          "flac12_mono_sum": {
+            "bytes": 46309,
+            "sha256_verified": true,
+            "sample_fmt": "s16le",
+            "mode": "per_col_mono"
+          },
+          "wavpack3_interleaved": {
+            "bytes": 31077,
+            "sha256_verified": true,
+            "sample_fmt": "s16le",
+            "mode": "interleaved"
+          },
+          "wavpack3_mono_sum": {
+            "bytes": 31508,
+            "sha256_verified": true,
+            "sample_fmt": "s16le",
+            "mode": "per_col_mono"
+          },
+          "best_flac12_bytes": 37960,
+          "best_wavpack3_bytes": 31077,
+          "best_signal_codec_bytes": 31077
+        },
+        "l2_halt_lift_dsp_cmin_bytes": 28696,
+        "l2_halt_lift_dsp_cfull_bytes": 28696,
+        "l3_kol_cmin_bytes": 28696,
+        "l3_kol_cfull_bytes": 28696,
+        "vm_program_savings_cmin_bytes": 0,
+        "vm_program_savings_cfull_bytes": 0,
+        "vm_program_share_pct_cmin": 0.0,
+        "vm_program_share_pct_cfull": 0.0,
+        "kol_vs_halt_cmin": 1.0,
+        "kol_vs_halt_cfull": 1.0,
+        "halt_vs_best_shuf_domain": 1.342,
+        "kol_cmin_vs_best_signal_codec": 1.083,
+        "kol_cfull_vs_best_signal_codec": 1.083,
+        "halt_cmin_vs_best_signal_codec": 1.083,
+        "channel_summary": {
+          "num_channels": 2,
+          "num_halt_or_fallback_channels": 2,
+          "num_active_vm_program_channels": 0,
+          "active_vm_solvers": []
+        },
+        "sha256_verified": true
+      },
+      {
+        "name": "noaa_buoy_41009_i32_bin",
+        "description": "NOAA Buoy 41009 clean met telemetry (5 vars)",
+        "rows": 6266,
+        "cols": 5,
+        "raw_bytes": 125320,
+        "l0_zstd19_bytes": 17326,
+        "l1_col_delta1_shuf_zstd": 13669,
+        "l1_col_delta2_shuf_zstd": 14945,
+        "l1_col_lpc4_shuf_zstd": 17152,
+        "l1_parquet_v2_zstd19": 15919,
+        "l1_best_shuf_domain_bytes": 13669,
+        "specialized_signal_codecs": {
+          "pcm_min": 10,
+          "pcm_max": 10257,
+          "flac12_interleaved": {
+            "bytes": 22427,
+            "sha256_verified": true,
+            "sample_fmt": "s16le",
+            "mode": "interleaved"
+          },
+          "flac12_mono_sum": {
+            "bytes": 55615,
+            "sha256_verified": true,
+            "sample_fmt": "s16le",
+            "mode": "per_col_mono"
+          },
+          "wavpack3_interleaved": {
+            "bytes": 16629,
+            "sha256_verified": true,
+            "sample_fmt": "s16le",
+            "mode": "interleaved"
+          },
+          "wavpack3_mono_sum": {
+            "bytes": 15975,
+            "sha256_verified": true,
+            "sample_fmt": "s16le",
+            "mode": "per_col_mono"
+          },
+          "best_flac12_bytes": 22427,
+          "best_wavpack3_bytes": 15975,
+          "best_signal_codec_bytes": 15975
+        },
+        "l2_halt_lift_dsp_cmin_bytes": 8271,
+        "l2_halt_lift_dsp_cfull_bytes": 8271,
+        "l3_kol_cmin_bytes": 8271,
+        "l3_kol_cfull_bytes": 8271,
+        "vm_program_savings_cmin_bytes": 0,
+        "vm_program_savings_cfull_bytes": 0,
+        "vm_program_share_pct_cmin": 0.0,
+        "vm_program_share_pct_cfull": 0.0,
+        "kol_vs_halt_cmin": 1.0,
+        "kol_vs_halt_cfull": 1.0,
+        "halt_vs_best_shuf_domain": 1.653,
+        "kol_cmin_vs_best_signal_codec": 1.931,
+        "kol_cfull_vs_best_signal_codec": 1.931,
+        "halt_cmin_vs_best_signal_codec": 1.931,
+        "channel_summary": {
+          "num_channels": 5,
+          "num_halt_or_fallback_channels": 5,
+          "num_active_vm_program_channels": 0,
+          "active_vm_solvers": []
+        },
+        "sha256_verified": true
+      }
+    ]
+  },
+  "section2_core_corpus_attribution": [
+    {
+      "filename": "t1_fibonacci_mod32.bin",
+      "tier": "Tier1_KnownMath",
+      "raw_bytes": 100000,
+      "l0_zstd19_bytes": 100012,
+      "l0_xz9_bytes": 100064,
+      "l0_brotli11_bytes": 100005,
+      "l2_halt_lift_dsp_cmin_bytes": 100052,
+      "l2_halt_lift_dsp_cfull_bytes": 65262,
+      "l3_kol_cmin_bytes": 135,
+      "l3_kol_cfull_bytes": 135,
+      "vm_program_savings_cmin_bytes": 99917,
+      "vm_program_savings_cfull_bytes": 65127,
+      "kol_vs_halt_cmin": 741.126,
+      "kol_vs_halt_cfull": 483.422,
+      "kol_vs_zstd19_cfull": 740.83,
+      "channel_summary": {
+        "num_channels": 1,
+        "num_halt_or_fallback_channels": 0,
+        "num_active_vm_program_channels": 1,
+        "active_vm_solvers": [
+          {
+            "ch": 0,
+            "file_col": 0,
+            "solver": "rec2_u32",
+            "prog_bytes": 76,
+            "residual_bytes": 0,
+            "codec": "EXACT_ZERO",
+            "desc": "Rec2: x[n]=1*x[n-1]+1*x[n-2]+0 (mod 2^32)"
+          }
+        ]
+      },
+      "sha256_verified": true,
+      "specialized_signal_codecs": {
+        "pcm_min": -2147362183,
+        "pcm_max": 2147335432,
+        "wavpack3_interleaved": {
+          "bytes": 101355,
+          "sha256_verified": true,
+          "sample_fmt": "s32le",
+          "mode": "interleaved"
+        },
+        "wavpack3_mono_sum": {
+          "bytes": 101355,
+          "sha256_verified": true,
+          "sample_fmt": "s32le",
+          "mode": "per_col_mono"
+        },
+        "best_flac12_bytes": null,
+        "best_wavpack3_bytes": 101355,
+        "best_signal_codec_bytes": 101355
+      },
+      "kol_cfull_vs_best_signal_codec": 750.778
+    },
+    {
+      "filename": "t1_pi_ascii_50k.txt",
+      "tier": "Tier1_KnownMath",
+      "raw_bytes": 50000,
+      "l0_zstd19_bytes": 21963,
+      "l0_xz9_bytes": 21956,
+      "l0_brotli11_bytes": 21246,
+      "l2_halt_lift_dsp_cmin_bytes": 20866,
+      "l2_halt_lift_dsp_cfull_bytes": 20866,
+      "l3_kol_cmin_bytes": 20866,
+      "l3_kol_cfull_bytes": 20866,
+      "vm_program_savings_cmin_bytes": 0,
+      "vm_program_savings_cfull_bytes": 0,
+      "kol_vs_halt_cmin": 1.0,
+      "kol_vs_halt_cfull": 1.0,
+      "kol_vs_zstd19_cfull": 1.053,
+      "channel_summary": {
+        "num_channels": 1,
+        "num_halt_or_fallback_channels": 1,
+        "num_active_vm_program_channels": 0,
+        "active_vm_solvers": []
+      },
+      "sha256_verified": true
+    },
+    {
+      "filename": "t2_unseen_poly_sparse_spikes.bin",
+      "tier": "Tier2_UnseenNoisy",
+      "raw_bytes": 100000,
+      "l0_zstd19_bytes": 39773,
+      "l0_xz9_bytes": 30652,
+      "l0_brotli11_bytes": 52694,
+      "l2_halt_lift_dsp_cmin_bytes": 8642,
+      "l2_halt_lift_dsp_cfull_bytes": 5041,
+      "l3_kol_cmin_bytes": 4700,
+      "l3_kol_cfull_bytes": 2096,
+      "vm_program_savings_cmin_bytes": 3942,
+      "vm_program_savings_cfull_bytes": 2945,
+      "kol_vs_halt_cmin": 1.839,
+      "kol_vs_halt_cfull": 2.405,
+      "kol_vs_zstd19_cfull": 18.976,
+      "channel_summary": {
+        "num_channels": 1,
+        "num_halt_or_fallback_channels": 0,
+        "num_active_vm_program_channels": 1,
+        "active_vm_solvers": [
+          {
+            "ch": 0,
+            "file_col": 0,
+            "solver": "poly_quad_ransac_s1000",
+            "prog_bytes": 66,
+            "residual_bytes": 3282,
+            "codec": "MOD_DELTA_ZSTD",
+            "desc": "y[i] = (2*i^2 + 24*i + -4247) // 1000"
+          }
+        ]
+      },
+      "sha256_verified": true,
+      "specialized_signal_codecs": {
+        "pcm_min": -45816,
+        "pcm_max": 1286345,
+        "flac12_interleaved": {
+          "bytes": 41819,
+          "sha256_verified": true,
+          "sample_fmt": "s24le",
+          "mode": "interleaved"
+        },
+        "flac12_mono_sum": {
+          "bytes": 41819,
+          "sha256_verified": true,
+          "sample_fmt": "s24le",
+          "mode": "per_col_mono"
+        },
+        "wavpack3_interleaved": {
+          "bytes": 25679,
+          "sha256_verified": true,
+          "sample_fmt": "s24le",
+          "mode": "interleaved"
+        },
+        "wavpack3_mono_sum": {
+          "bytes": 25679,
+          "sha256_verified": true,
+          "sample_fmt": "s24le",
+          "mode": "per_col_mono"
+        },
+        "best_flac12_bytes": 41819,
+        "best_wavpack3_bytes": 25679,
+        "best_signal_codec_bytes": 25679
+      },
+      "kol_cfull_vs_best_signal_codec": 12.251
+    },
+    {
+      "filename": "t2_unseen_dual_harmonic_noisy.bin",
+      "tier": "Tier2_UnseenNoisy",
+      "raw_bytes": 100000,
+      "l0_zstd19_bytes": 31279,
+      "l0_xz9_bytes": 28508,
+      "l0_brotli11_bytes": 30678,
+      "l2_halt_lift_dsp_cmin_bytes": 14593,
+      "l2_halt_lift_dsp_cfull_bytes": 14593,
+      "l3_kol_cmin_bytes": 11604,
+      "l3_kol_cfull_bytes": 11604,
+      "vm_program_savings_cmin_bytes": 2989,
+      "vm_program_savings_cfull_bytes": 2989,
+      "kol_vs_halt_cmin": 1.258,
+      "kol_vs_halt_cfull": 1.258,
+      "kol_vs_zstd19_cfull": 2.696,
+      "channel_summary": {
+        "num_channels": 1,
+        "num_halt_or_fallback_channels": 0,
+        "num_active_vm_program_channels": 1,
+        "active_vm_solvers": [
+          {
+            "ch": 0,
+            "file_col": 0,
+            "solver": "harmonic_boost_L2",
+            "prog_bytes": 188,
+            "residual_bytes": 11355,
+            "codec": "SPLIT_ESCAPE_RANS",
+            "desc": "2-layer boosted harmonics"
+          }
+        ]
+      },
+      "sha256_verified": true,
+      "specialized_signal_codecs": {
+        "pcm_min": 2531,
+        "pcm_max": 8329,
+        "flac12_interleaved": {
+          "bytes": 22020,
+          "sha256_verified": true,
+          "sample_fmt": "s16le",
+          "mode": "interleaved"
+        },
+        "flac12_mono_sum": {
+          "bytes": 22020,
+          "sha256_verified": true,
+          "sample_fmt": "s16le",
+          "mode": "per_col_mono"
+        },
+        "wavpack3_interleaved": {
+          "bytes": 15475,
+          "sha256_verified": true,
+          "sample_fmt": "s16le",
+          "mode": "interleaved"
+        },
+        "wavpack3_mono_sum": {
+          "bytes": 15475,
+          "sha256_verified": true,
+          "sample_fmt": "s16le",
+          "mode": "per_col_mono"
+        },
+        "best_flac12_bytes": 22020,
+        "best_wavpack3_bytes": 15475,
+        "best_signal_codec_bytes": 15475
+      },
+      "kol_cfull_vs_best_signal_codec": 1.334
+    },
+    {
+      "filename": "t2_unseen_custom_lcg.bin",
+      "tier": "Tier2_UnseenNoisy",
+      "raw_bytes": 100000,
+      "l0_zstd19_bytes": 100012,
+      "l0_xz9_bytes": 100064,
+      "l0_brotli11_bytes": 100005,
+      "l2_halt_lift_dsp_cmin_bytes": 100052,
+      "l2_halt_lift_dsp_cfull_bytes": 51150,
+      "l3_kol_cmin_bytes": 128,
+      "l3_kol_cfull_bytes": 128,
+      "vm_program_savings_cmin_bytes": 99924,
+      "vm_program_savings_cfull_bytes": 51022,
+      "kol_vs_halt_cmin": 781.656,
+      "kol_vs_halt_cfull": 399.609,
+      "kol_vs_zstd19_cfull": 781.344,
+      "channel_summary": {
+        "num_channels": 1,
+        "num_halt_or_fallback_channels": 0,
+        "num_active_vm_program_channels": 1,
+        "active_vm_solvers": [
+          {
+            "ch": 0,
+            "file_col": 0,
+            "solver": "lcg_u32",
+            "prog_bytes": 69,
+            "residual_bytes": 0,
+            "codec": "EXACT_ZERO",
+            "desc": "LCG: x0=193699064, a=1151401, c=298419 (mask=0xffffffff)"
+          }
+        ]
+      },
+      "sha256_verified": true,
+      "specialized_signal_codecs": {
+        "pcm_min": -2147378356,
+        "pcm_max": 2147435782,
+        "wavpack3_interleaved": {
+          "bytes": 100893,
+          "sha256_verified": true,
+          "sample_fmt": "s32le",
+          "mode": "interleaved"
+        },
+        "wavpack3_mono_sum": {
+          "bytes": 100893,
+          "sha256_verified": true,
+          "sample_fmt": "s32le",
+          "mode": "per_col_mono"
+        },
+        "best_flac12_bytes": null,
+        "best_wavpack3_bytes": 100893,
+        "best_signal_codec_bytes": 100893
+      },
+      "kol_cfull_vs_best_signal_codec": 788.227
+    },
+    {
+      "filename": "t2_unseen_4ch_causal_telemetry.bin",
+      "tier": "Tier2_UnseenNoisy",
+      "raw_bytes": 200000,
+      "l0_zstd19_bytes": 60010,
+      "l0_xz9_bytes": 47704,
+      "l0_brotli11_bytes": 57511,
+      "l2_halt_lift_dsp_cmin_bytes": 21733,
+      "l2_halt_lift_dsp_cfull_bytes": 21706,
+      "l3_kol_cmin_bytes": 11669,
+      "l3_kol_cfull_bytes": 11669,
+      "vm_program_savings_cmin_bytes": 10064,
+      "vm_program_savings_cfull_bytes": 10037,
+      "kol_vs_halt_cmin": 1.862,
+      "kol_vs_halt_cfull": 1.86,
+      "kol_vs_zstd19_cfull": 5.143,
+      "channel_summary": {
+        "num_channels": 4,
+        "num_halt_or_fallback_channels": 0,
+        "num_active_vm_program_channels": 4,
+        "active_vm_solvers": [
+          {
+            "ch": 0,
+            "file_col": 0,
+            "solver": "poly_linear_ransac",
+            "prog_bytes": 46,
+            "residual_bytes": 1953,
+            "codec": "MOD_ZIGZAG_RANS",
+            "desc": "y[i] = 50*i + 1730000000"
+          },
+          {
+            "ch": 1,
+            "file_col": 1,
+            "solver": "harmonic_L1",
+            "prog_bytes": 85,
+            "residual_bytes": 3780,
+            "codec": "MOD_ZIGZAG_RANS",
+            "desc": "1-harmonic (w1=0.01930, A1=419.9, off=3300)"
+          },
+          {
+            "ch": 2,
+            "file_col": 2,
+            "solver": "harmonic_L1",
+            "prog_bytes": 85,
+            "residual_bytes": 3733,
+            "codec": "MOD_ZIGZAG_RANS",
+            "desc": "1-harmonic (w1=0.00770, A1=309.9, off=1200)"
+          },
+          {
+            "ch": 3,
+            "file_col": 3,
+            "solver": "causal_bi_ch1_ch2_s1000",
+            "prog_bytes": 86,
+            "residual_bytes": 1817,
+            "codec": "SPLIT_ESCAPE_RANS",
+            "desc": "ch_out = (1*ch[1]*ch[2] + 0*ch[1] + 1*ch[2] + 23475) // 1000"
+          }
+        ]
+      },
+      "sha256_verified": true,
+      "specialized_signal_codecs": {
+        "pcm_min": 888,
+        "pcm_max": 1730624950,
+        "wavpack3_interleaved": {
+          "bytes": 55749,
+          "sha256_verified": true,
+          "sample_fmt": "s32le",
+          "mode": "interleaved"
+        },
+        "wavpack3_mono_sum": {
+          "bytes": 45218,
+          "sha256_verified": true,
+          "sample_fmt": "s32le",
+          "mode": "per_col_mono"
+        },
+        "best_flac12_bytes": null,
+        "best_wavpack3_bytes": 45218,
+        "best_signal_codec_bytes": 45218
+      },
+      "kol_cfull_vs_best_signal_codec": 3.875
+    },
+    {
+      "filename": "t3_iot_weather_station_5ch.bin",
+      "tier": "Tier2b_SyntheticIoT",
+      "raw_bytes": 200000,
+      "l0_zstd19_bytes": 62203,
+      "l0_xz9_bytes": 47016,
+      "l0_brotli11_bytes": 57075,
+      "l2_halt_lift_dsp_cmin_bytes": 23907,
+      "l2_halt_lift_dsp_cfull_bytes": 23907,
+      "l3_kol_cmin_bytes": 18014,
+      "l3_kol_cfull_bytes": 18014,
+      "vm_program_savings_cmin_bytes": 5893,
+      "vm_program_savings_cfull_bytes": 5893,
+      "kol_vs_halt_cmin": 1.327,
+      "kol_vs_halt_cfull": 1.327,
+      "kol_vs_zstd19_cfull": 3.453,
+      "channel_summary": {
+        "num_channels": 5,
+        "num_halt_or_fallback_channels": 0,
+        "num_active_vm_program_channels": 5,
+        "active_vm_solvers": [
+          {
+            "ch": 0,
+            "file_col": 0,
+            "solver": "lcg_u32",
+            "prog_bytes": 64,
+            "residual_bytes": 0,
+            "codec": "EXACT_ZERO",
+            "desc": "LCG: x0=1733000000, a=1, c=60 (mask=0xffffffff)"
+          },
+          {
+            "ch": 1,
+            "file_col": 2,
+            "solver": "harmonic_L1",
+            "prog_bytes": 86,
+            "residual_bytes": 5917,
+            "codec": "SPLIT_ESCAPE_RANS",
+            "desc": "1-harmonic (w1=0.00436, A1=1400.1, off=6000)"
+          },
+          {
+            "ch": 2,
+            "file_col": 3,
+            "solver": "harmonic_boost_L2",
+            "prog_bytes": 184,
+            "residual_bytes": 4849,
+            "codec": "SPLIT_ESCAPE_RANS",
+            "desc": "2-layer boosted harmonics"
+          },
+          {
+            "ch": 3,
+            "file_col": 1,
+            "solver": "causal_bi_ch1_ch2_s100",
+            "prog_bytes": 83,
+            "residual_bytes": 3514,
+            "codec": "LPC_AR_ZIGZAG_RANS",
+            "desc": "ch_out = (0*ch[1]*ch[2] + -21*ch[1] + 105*ch[2] + 210646) // 100"
+          },
+          {
+            "ch": 4,
+            "file_col": 4,
+            "solver": "causal_bi_ch1_ch3_s10000",
+            "prog_bytes": 88,
+            "residual_bytes": 3117,
+            "codec": "MOD_ZIGZAG_RANS",
+            "desc": "ch_out = (1*ch[1]*ch[3] + 0*ch[1] + 9998*ch[3] + -3592) // 10000"
+          }
+        ]
+      },
+      "sha256_verified": true,
+      "specialized_signal_codecs": {
+        "pcm_min": 698,
+        "pcm_max": 1733599940,
+        "wavpack3_interleaved": {
+          "bytes": 54429,
+          "sha256_verified": true,
+          "sample_fmt": "s32le",
+          "mode": "interleaved"
+        },
+        "wavpack3_mono_sum": {
+          "bytes": 44217,
+          "sha256_verified": true,
+          "sample_fmt": "s32le",
+          "mode": "per_col_mono"
+        },
+        "best_flac12_bytes": null,
+        "best_wavpack3_bytes": 44217,
+        "best_signal_codec_bytes": 44217
+      },
+      "kol_cfull_vs_best_signal_codec": 2.455
+    },
+    {
+      "filename": "t3_sensor_3harmonic_vibration.bin",
+      "tier": "Tier2b_SyntheticIoT",
+      "raw_bytes": 100000,
+      "l0_zstd19_bytes": 25694,
+      "l0_xz9_bytes": 18396,
+      "l0_brotli11_bytes": 25421,
+      "l2_halt_lift_dsp_cmin_bytes": 18193,
+      "l2_halt_lift_dsp_cfull_bytes": 18193,
+      "l3_kol_cmin_bytes": 13582,
+      "l3_kol_cfull_bytes": 13582,
+      "vm_program_savings_cmin_bytes": 4611,
+      "vm_program_savings_cfull_bytes": 4611,
+      "kol_vs_halt_cmin": 1.339,
+      "kol_vs_halt_cfull": 1.339,
+      "kol_vs_zstd19_cfull": 1.892,
+      "channel_summary": {
+        "num_channels": 1,
+        "num_halt_or_fallback_channels": 0,
+        "num_active_vm_program_channels": 1,
+        "active_vm_solvers": [
+          {
+            "ch": 0,
+            "file_col": 0,
+            "solver": "harmonic_boost_L3",
+            "prog_bytes": 239,
+            "residual_bytes": 13282,
+            "codec": "SPLIT_ESCAPE_RANS",
+            "desc": "3-layer boosted harmonics"
+          }
+        ]
+      },
+      "sha256_verified": true,
+      "specialized_signal_codecs": {
+        "pcm_min": 7330,
+        "pcm_max": 13030,
+        "flac12_interleaved": {
+          "bytes": 24667,
+          "sha256_verified": true,
+          "sample_fmt": "s16le",
+          "mode": "interleaved"
+        },
+        "flac12_mono_sum": {
+          "bytes": 24667,
+          "sha256_verified": true,
+          "sample_fmt": "s16le",
+          "mode": "per_col_mono"
+        },
+        "wavpack3_interleaved": {
+          "bytes": 18183,
+          "sha256_verified": true,
+          "sample_fmt": "s16le",
+          "mode": "interleaved"
+        },
+        "wavpack3_mono_sum": {
+          "bytes": 18183,
+          "sha256_verified": true,
+          "sample_fmt": "s16le",
+          "mode": "per_col_mono"
+        },
+        "best_flac12_bytes": 24667,
+        "best_wavpack3_bytes": 18183,
+        "best_signal_codec_bytes": 18183
+      },
+      "kol_cfull_vs_best_signal_codec": 1.339
+    },
+    {
+      "filename": "t3_iot_telemetry_ascii.csv",
+      "tier": "Tier2b_SyntheticIoT",
+      "raw_bytes": 98559,
+      "l0_zstd19_bytes": 19383,
+      "l0_xz9_bytes": 17260,
+      "l0_brotli11_bytes": 17738,
+      "l2_halt_lift_dsp_cmin_bytes": 8108,
+      "l2_halt_lift_dsp_cfull_bytes": 8108,
+      "l3_kol_cmin_bytes": 6292,
+      "l3_kol_cfull_bytes": 6292,
+      "vm_program_savings_cmin_bytes": 1816,
+      "vm_program_savings_cfull_bytes": 1816,
+      "kol_vs_halt_cmin": 1.289,
+      "kol_vs_halt_cfull": 1.289,
+      "kol_vs_zstd19_cfull": 3.081,
+      "channel_summary": {
+        "num_channels": 5,
+        "num_halt_or_fallback_channels": 0,
+        "num_active_vm_program_channels": 5,
+        "active_vm_solvers": [
+          {
+            "ch": 0,
+            "file_col": 0,
+            "solver": "lcg_u32",
+            "prog_bytes": 64,
+            "residual_bytes": 0,
+            "codec": "EXACT_ZERO",
+            "desc": "LCG: x0=1733000000, a=1, c=60 (mask=0xffffffff)"
+          },
+          {
+            "ch": 1,
+            "file_col": 2,
+            "solver": "harmonic_L1",
+            "prog_bytes": 86,
+            "residual_bytes": 1953,
+            "codec": "SPLIT_ESCAPE_RANS",
+            "desc": "1-harmonic (w1=0.00436, A1=1399.9, off=6000)"
+          },
+          {
+            "ch": 2,
+            "file_col": 3,
+            "solver": "harmonic_boost_L2",
+            "prog_bytes": 184,
+            "residual_bytes": 1597,
+            "codec": "SPLIT_ESCAPE_RANS",
+            "desc": "2-layer boosted harmonics"
+          },
+          {
+            "ch": 3,
+            "file_col": 1,
+            "solver": "causal_bi_ch1_ch2_s10000",
+            "prog_bytes": 87,
+            "residual_bytes": 1043,
+            "codec": "MOD_ZIGZAG_RANS",
+            "desc": "ch_out = (0*ch[1]*ch[2] + -2107*ch[1] + 10517*ch[2] + 21079676) // 10000"
+          },
+          {
+            "ch": 4,
+            "file_col": 4,
+            "solver": "causal_bi_ch1_ch3_s10000",
+            "prog_bytes": 96,
+            "residual_bytes": 1017,
+            "codec": "MOD_ZIGZAG_RANS",
+            "desc": "ch_out = (1*ch[1]*ch[3] + -2*ch[1] + 9995*ch[3] + 4949) // 10000"
+          }
+        ]
+      },
+      "sha256_verified": true,
+      "specialized_signal_codecs": {
+        "pcm_min": 797,
+        "pcm_max": 1733191940,
+        "wavpack3_interleaved": {
+          "bytes": 17725,
+          "sha256_verified": true,
+          "sample_fmt": "s32le",
+          "mode": "interleaved"
+        },
+        "wavpack3_mono_sum": {
+          "bytes": 14799,
+          "sha256_verified": true,
+          "sample_fmt": "s32le",
+          "mode": "per_col_mono"
+        },
+        "best_flac12_bytes": null,
+        "best_wavpack3_bytes": 14799,
+        "best_signal_codec_bytes": 14799
+      },
+      "kol_cfull_vs_best_signal_codec": 2.352
+    },
+    {
+      "filename": "t4_natural_english_prose.txt",
+      "tier": "Tier4_NegativeControl",
+      "raw_bytes": 152089,
+      "l0_zstd19_bytes": 49211,
+      "l0_xz9_bytes": 48492,
+      "l0_brotli11_bytes": 46487,
+      "l2_halt_lift_dsp_cmin_bytes": 87114,
+      "l2_halt_lift_dsp_cfull_bytes": 49263,
+      "l3_kol_cmin_bytes": 87114,
+      "l3_kol_cfull_bytes": 49263,
+      "vm_program_savings_cmin_bytes": 0,
+      "vm_program_savings_cfull_bytes": 0,
+      "kol_vs_halt_cmin": 1.0,
+      "kol_vs_halt_cfull": 1.0,
+      "kol_vs_zstd19_cfull": 0.999,
+      "channel_summary": {
+        "num_channels": 1,
+        "num_halt_or_fallback_channels": 1,
+        "num_active_vm_program_channels": 0,
+        "active_vm_solvers": []
+      },
+      "sha256_verified": true
+    },
+    {
+      "filename": "t4_crypto_random_noise.bin",
+      "tier": "Tier4_NegativeControl",
+      "raw_bytes": 100000,
+      "l0_zstd19_bytes": 100012,
+      "l0_xz9_bytes": 100064,
+      "l0_brotli11_bytes": 100005,
+      "l2_halt_lift_dsp_cmin_bytes": 100052,
+      "l2_halt_lift_dsp_cfull_bytes": 100052,
+      "l3_kol_cmin_bytes": 100052,
+      "l3_kol_cfull_bytes": 100052,
+      "vm_program_savings_cmin_bytes": 0,
+      "vm_program_savings_cfull_bytes": 0,
+      "kol_vs_halt_cmin": 1.0,
+      "kol_vs_halt_cfull": 1.0,
+      "kol_vs_zstd19_cfull": 1.0,
+      "channel_summary": {
+        "num_channels": 1,
+        "num_halt_or_fallback_channels": 1,
+        "num_active_vm_program_channels": 0,
+        "active_vm_solvers": []
+      },
+      "sha256_verified": true
+    },
+    {
+      "filename": "t4_already_compressed_zst.bin",
+      "tier": "Tier4_NegativeControl",
+      "raw_bytes": 49230,
+      "l0_zstd19_bytes": 49240,
+      "l0_xz9_bytes": 49292,
+      "l0_brotli11_bytes": 49234,
+      "l2_halt_lift_dsp_cmin_bytes": 49282,
+      "l2_halt_lift_dsp_cfull_bytes": 49282,
+      "l3_kol_cmin_bytes": 49282,
+      "l3_kol_cfull_bytes": 49282,
+      "vm_program_savings_cmin_bytes": 0,
+      "vm_program_savings_cfull_bytes": 0,
+      "kol_vs_halt_cmin": 1.0,
+      "kol_vs_halt_cfull": 1.0,
+      "kol_vs_zstd19_cfull": 0.999,
+      "channel_summary": {
+        "num_channels": 1,
+        "num_halt_or_fallback_channels": 1,
+        "num_active_vm_program_channels": 0,
+        "active_vm_solvers": []
+      },
+      "sha256_verified": true
+    }
+  ],
+  "section3_entropy_coder_isolation": [
+    {
+      "name": "boston_weather_2025_i32_bin",
+      "delta1_shuf_zstd19_bytes": 43961,
+      "delta1_zigzag_shuf_zstd19_bytes": 36546,
+      "delta1_zigzag_varint_zstd19_bytes": 38646,
+      "kol_l2_halt_cmin_bytes": 36021,
+      "kol_l2_halt_codecs": "LPC_AR_ZIGZAG_RANS+LPC_AR_ZIGZAG_RANS+LPC_AR_ZIGZAG_RANS+LPC_AR_ZIGZAG_RANS+DELTA_ZIGZAG_RANS+LPC_AR_ZIGZAG_RANS",
+      "gain_from_zigzag_alone_with_zstd": 1.203,
+      "gain_from_varint_zigzag_zstd": 1.138,
+      "gain_from_kol_l2_rans_over_shuf_zstd": 1.22,
+      "gain_from_kol_l2_rans_over_zz_var_zstd": 1.073
+    },
+    {
+      "name": "mitbih_rec100_30k_i32_bin",
+      "delta1_shuf_zstd19_bytes": 38506,
+      "delta1_zigzag_shuf_zstd19_bytes": 28755,
+      "delta1_zigzag_varint_zstd19_bytes": 28828,
+      "kol_l2_halt_cmin_bytes": 28696,
+      "kol_l2_halt_codecs": "DELTA_ZIGZAG_RANS+DELTA_ZIGZAG_RANS",
+      "gain_from_zigzag_alone_with_zstd": 1.339,
+      "gain_from_varint_zigzag_zstd": 1.336,
+      "gain_from_kol_l2_rans_over_shuf_zstd": 1.342,
+      "gain_from_kol_l2_rans_over_zz_var_zstd": 1.005
+    },
+    {
+      "name": "noaa_buoy_41009_i32_bin",
+      "delta1_shuf_zstd19_bytes": 13669,
+      "delta1_zigzag_shuf_zstd19_bytes": 9542,
+      "delta1_zigzag_varint_zstd19_bytes": 9554,
+      "kol_l2_halt_cmin_bytes": 8271,
+      "kol_l2_halt_codecs": "DELTA_ZIGZAG_RANS+DELTA_ZIGZAG_RANS+DELTA_ZIGZAG_RANS+DELTA_ZIGZAG_RANS+LPC_AR_ZIGZAG_RANS",
+      "gain_from_zigzag_alone_with_zstd": 1.433,
+      "gain_from_varint_zigzag_zstd": 1.431,
+      "gain_from_kol_l2_rans_over_shuf_zstd": 1.653,
+      "gain_from_kol_l2_rans_over_zz_var_zstd": 1.155
+    }
+  ],
+  "section4_alp_float_comparison": [
+    {
+      "name": "real_openmeteo_temp_f64",
+      "description": "Real Open-Meteo Boston 2025 temperature_2m as raw IEEE-754 f64 (decimal-origin)",
+      "raw_bytes": 70080,
+      "dtype": "<f8",
+      "zstd19_bytes": 12375,
+      "byte_shuffle_zstd19_bytes": 13837,
+      "alp_for_bitpack_bytes": 9866,
+      "alp_delta_zstd_bytes": 5891,
+      "alp_best_bytes": 5891,
+      "alp_exception_pct": 0.21,
+      "alp_params": "e=1,f=0",
+      "kol_cmin_bytes": 32464,
+      "kol_cfull_bytes": 12427,
+      "kol_cfull_codecs": "ZSTD_FALLBACK",
+      "kol_vs_alp_for": 0.794,
+      "kol_vs_alp_best": 0.474,
+      "sha256_verified": true
+    },
+    {
+      "name": "real_openmeteo_pressure_f64",
+      "description": "Real Open-Meteo Boston 2025 surface_pressure as raw IEEE-754 f64 (decimal-origin)",
+      "raw_bytes": 70080,
+      "dtype": "<f8",
+      "zstd19_bytes": 12264,
+      "byte_shuffle_zstd19_bytes": 14438,
+      "alp_for_bitpack_bytes": 9823,
+      "alp_delta_zstd_bytes": 5334,
+      "alp_best_bytes": 5334,
+      "alp_exception_pct": 0.0,
+      "alp_params": "e=1,f=0",
+      "kol_cmin_bytes": 24440,
+      "kol_cfull_bytes": 12316,
+      "kol_cfull_codecs": "ZSTD_FALLBACK",
+      "kol_vs_alp_for": 0.798,
+      "kol_vs_alp_best": 0.433,
+      "sha256_verified": true
+    },
+    {
+      "name": "real_usgs_latitude_f64",
+      "description": "Real USGS 7-day earthquake latitude as raw IEEE-754 f64 (decimal-origin, unsorted)",
+      "raw_bytes": 20296,
+      "dtype": "<f8",
+      "zstd19_bytes": 11890,
+      "byte_shuffle_zstd19_bytes": 17025,
+      "alp_for_bitpack_bytes": 14947,
+      "alp_delta_zstd_bytes": 14296,
+      "alp_best_bytes": 14296,
+      "alp_exception_pct": 0.0,
+      "alp_params": "e=12,f=0",
+      "kol_cmin_bytes": 16985,
+      "kol_cfull_bytes": 11942,
+      "kol_cfull_codecs": "ZSTD_FALLBACK",
+      "kol_vs_alp_for": 1.252,
+      "kol_vs_alp_best": 1.197,
+      "sha256_verified": true
+    },
+    {
+      "name": "real_usgs_depth_f64",
+      "description": "Real USGS 7-day earthquake depth_km as raw IEEE-754 f64 (decimal-origin)",
+      "raw_bytes": 20296,
+      "dtype": "<f8",
+      "zstd19_bytes": 8174,
+      "byte_shuffle_zstd19_bytes": 13794,
+      "alp_for_bitpack_bytes": 10793,
+      "alp_delta_zstd_bytes": 7880,
+      "alp_best_bytes": 7880,
+      "alp_exception_pct": 15.14,
+      "alp_params": "e=4,f=0",
+      "kol_cmin_bytes": 16879,
+      "kol_cfull_bytes": 8226,
+      "kol_cfull_codecs": "ZSTD_FALLBACK",
+      "kol_vs_alp_for": 1.312,
+      "kol_vs_alp_best": 0.958,
+      "sha256_verified": true
+    },
+    {
+      "name": "synth_transcendental_sine_f32",
+      "description": "Transcendental 50 + 20*sin(0.02*t) as IEEE-754 f32 (full non-decimal mantissa)",
+      "raw_bytes": 40000,
+      "dtype": "<f4",
+      "zstd19_bytes": 34167,
+      "byte_shuffle_zstd19_bytes": 21009,
+      "alp_for_bitpack_bytes": 32605,
+      "alp_delta_zstd_bytes": 17577,
+      "alp_best_bytes": 17577,
+      "alp_exception_pct": 0.0,
+      "alp_params": "e=6,f=0",
+      "kol_cmin_bytes": 18419,
+      "kol_cfull_bytes": 10333,
+      "kol_cfull_codecs": "MOD_DELTA_ZSTD",
+      "kol_vs_alp_for": 3.155,
+      "kol_vs_alp_best": 1.701,
+      "sha256_verified": true
+    },
+    {
+      "name": "synth_transcendental_sine_f64",
+      "description": "Transcendental 50 + 20*sin(0.02*t) as IEEE-754 f64 (full 53-bit non-decimal mantissa)",
+      "raw_bytes": 80000,
+      "dtype": "<f8",
+      "zstd19_bytes": 73777,
+      "byte_shuffle_zstd19_bytes": 58617,
+      "alp_for_bitpack_bytes": 90097,
+      "alp_delta_zstd_bytes": 73815,
+      "alp_best_bytes": 73815,
+      "alp_exception_pct": 99.99,
+      "alp_params": "e=0,f=0",
+      "kol_cmin_bytes": 57164,
+      "kol_cfull_bytes": 43327,
+      "kol_cfull_codecs": "MOD_DELTA_ZSTD",
+      "kol_vs_alp_for": 2.079,
+      "kol_vs_alp_best": 1.704,
+      "sha256_verified": true
+    }
+  ],
+  "section5_exp004c_postfix_audit": [
+    {
+      "filename": "t2_llm_piecewise_regime_noisy.bin",
+      "raw_bytes": 40000,
+      "zstd19_bytes": 10491,
+      "halt_1ch_zero_prog_bytes": 4655,
+      "halt_1ch_codec": "DELTA_ZIGZAG_RANS",
+      "pre_fix_exp004c_classical_bytes": 3079,
+      "post_fix_classical_bytes": 3079,
+      "post_fix_classical_lift": "none",
+      "post_fix_classical_num_channels": 1,
+      "post_fix_classical_solvers": [
+        "piecewise_linear_2seg"
+      ],
+      "exp004c_llm_bytes": 3073,
+      "exp004c_llm_source": "for i in range(0, N):\n    if i < 3741:\n        emit(3 * i + 1000)\n    else:\n        emit(-2 * i + 32482)",
+      "exp004c_llm_bytes_saved_vs_1ch_halt": 1582,
+      "sha256_verified": true
+    },
+    {
+      "filename": "t2_llm_modular_sawtooth_spikes.bin",
+      "raw_bytes": 40000,
+      "zstd19_bytes": 2941,
+      "halt_1ch_zero_prog_bytes": 1391,
+      "halt_1ch_codec": "MOD_DELTA_ZSTD",
+      "pre_fix_exp004c_classical_bytes": 1391,
+      "post_fix_classical_bytes": 1391,
+      "post_fix_classical_lift": "none",
+      "post_fix_classical_num_channels": 1,
+      "post_fix_classical_solvers": [
+        "zero_prog_ar_or_codec"
+      ],
+      "exp004c_llm_bytes": 1182,
+      "exp004c_llm_source": "# theta_init = []\nfor i in range(N):\n    emit((200 + i * 185) % 5200)",
+      "exp004c_llm_bytes_saved_vs_1ch_halt": 209,
+      "sha256_verified": true
+    },
+    {
+      "filename": "t2_llm_bitwise_xor_glitches.bin",
+      "raw_bytes": 40000,
+      "zstd19_bytes": 13117,
+      "halt_1ch_zero_prog_bytes": 2094,
+      "halt_1ch_codec": "MOD_DELTA_ZSTD",
+      "pre_fix_exp004c_classical_bytes": 2811,
+      "post_fix_classical_bytes": 2088,
+      "post_fix_classical_lift": "none",
+      "post_fix_classical_num_channels": 1,
+      "post_fix_classical_solvers": [
+        "poly_quad_ransac_s1"
+      ],
+      "exp004c_llm_bytes": 2092,
+      "exp004c_llm_source": "for i in range(0, N):\n    emit(i * theta[0] + 500)",
+      "exp004c_llm_bytes_saved_vs_1ch_halt": 2,
+      "sha256_verified": true
+    }
+  ]
+}

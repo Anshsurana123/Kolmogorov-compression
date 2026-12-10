@@ -1,0 +1,272 @@
+{
+  "experiment_id": "EXP-004e",
+  "timestamp_utc": "2026-12-10T11:03:09.029570+00:00",
+  "git_sha": "44306e9",
+  "provider": "gemini",
+  "model_id": "gemini-3.5-flash-lite",
+  "max_rounds": 4,
+  "kol_cli_binary_bytes": 713216,
+  "total_tokens": 45958,
+  "total_estimated_usd": 0.00499,
+  "total_compile_errors_repaired": 0,
+  "total_vm_traps_caught": 0,
+  "all_sha256_verified": true,
+  "trace_log": "evidence\\traces\\EXP-004e_gemini_gemini-3.5-flash-lite.jsonl",
+  "datasets": [
+    {
+      "filename": "t2_llm_piecewise_regime_noisy.bin",
+      "tier": "Tier2_NonElementary_LLM",
+      "description": "Unseen piecewise regime switch at non-quantile i=3741 + dense [-2,+2] noise (requires if/else branch)",
+      "raw_bytes": 40000,
+      "zstd19_bytes": 10491,
+      "xz9_bytes": 6484,
+      "halt_zero_prog_bytes": 4655,
+      "halt_zero_prog_codec": "DELTA_ZIGZAG_RANS",
+      "phase1_classical_bytes": 3079,
+      "phase1_classical_lift": "none",
+      "phase1_classical_solvers": [
+        "piecewise_linear_2seg"
+      ],
+      "llm_round1_single_shot_bytes": 3073,
+      "hybrid_final_bytes": 3073,
+      "hybrid_final_codec": "MOD_ZIGZAG_RANS",
+      "llm_improved_over_classical": true,
+      "llm_beat_halt": true,
+      "llm_exact_match_pct": 20.32,
+      "gain_over_halt": 1.515,
+      "gain_over_classical": 1.002,
+      "gain_vs_zstd19": 3.414,
+      "prog_bytes": 88,
+      "residual_bytes": 2925,
+      "decompress_mb_s": 26.65,
+      "sha256_verified": true,
+      "rounds_run": 1,
+      "compile_errors_caught": 0,
+      "vm_traps_caught": 0,
+      "prompt_tokens": 1641,
+      "completion_tokens": 99,
+      "thinking_tokens": 0,
+      "latency_ms": 1273.8,
+      "uncached_latency_ms": 1273.8,
+      "estimated_usd": 0.000204,
+      "uncached_estimated_usd": 0.000204,
+      "best_kollang_source": "for i in range(0, N):\n    if i < 3741:\n        emit(3 * i + 1000)\n    else:\n        emit(-2 * i + 32482)",
+      "round_statuses": [
+        {
+          "round": 1,
+          "status": "OK",
+          "total_bytes": 3013,
+          "codec": "MOD_ZIGZAG_RANS",
+          "error": ""
+        }
+      ]
+    },
+    {
+      "filename": "t2_llm_modular_sawtooth_spikes.bin",
+      "tier": "Tier2_NonElementary_LLM",
+      "description": "Unseen discontinuous modular sawtooth ((i*37)%1000)*5+200 + 1.5% spikes (breaks smooth poly/FFT)",
+      "raw_bytes": 40000,
+      "zstd19_bytes": 2941,
+      "xz9_bytes": 2168,
+      "halt_zero_prog_bytes": 1391,
+      "halt_zero_prog_codec": "MOD_DELTA_ZSTD",
+      "phase1_classical_bytes": 1391,
+      "phase1_classical_lift": "none",
+      "phase1_classical_solvers": [
+        "zero_prog_ar_or_codec"
+      ],
+      "llm_round1_single_shot_bytes": 1391,
+      "hybrid_final_bytes": 1238,
+      "hybrid_final_codec": "MOD_DELTA_ZSTD",
+      "llm_improved_over_classical": true,
+      "llm_beat_halt": true,
+      "llm_exact_match_pct": 1.77,
+      "gain_over_halt": 1.124,
+      "gain_over_classical": 1.124,
+      "gain_vs_zstd19": 2.376,
+      "prog_bytes": 71,
+      "residual_bytes": 1107,
+      "decompress_mb_s": 21.52,
+      "sha256_verified": true,
+      "rounds_run": 4,
+      "compile_errors_caught": 0,
+      "vm_traps_caught": 0,
+      "prompt_tokens": 14987,
+      "completion_tokens": 408,
+      "thinking_tokens": 0,
+      "latency_ms": 6750.5,
+      "uncached_latency_ms": 6750.5,
+      "estimated_usd": 0.001663,
+      "uncached_estimated_usd": 0.001663,
+      "best_kollang_source": "# theta_init = [200, 185, 27, 500]\nfor i in range(0, N):\n    p = i % theta[3]\n    val = theta[0] + (p % theta[2]) * theta[1]\n    emit(val)",
+      "round_statuses": [
+        {
+          "round": 1,
+          "status": "OK",
+          "total_bytes": 1702,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 2,
+          "status": "OK",
+          "total_bytes": 1719,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 3,
+          "status": "OK",
+          "total_bytes": 1178,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 4,
+          "status": "OK",
+          "total_bytes": 1178,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        }
+      ]
+    },
+    {
+      "filename": "t2_llm_bitwise_xor_glitches.bin",
+      "tier": "Tier2_NonElementary_LLM",
+      "description": "Unseen bitwise law ((i*13) ^ (i>>2)) + 500 + 1% glitches (breaks poly/FFT/LCG)",
+      "raw_bytes": 40000,
+      "zstd19_bytes": 13117,
+      "xz9_bytes": 11948,
+      "halt_zero_prog_bytes": 2094,
+      "halt_zero_prog_codec": "MOD_DELTA_ZSTD",
+      "phase1_classical_bytes": 2088,
+      "phase1_classical_lift": "none",
+      "phase1_classical_solvers": [
+        "poly_quad_ransac_s1"
+      ],
+      "llm_round1_single_shot_bytes": 2088,
+      "hybrid_final_bytes": 2088,
+      "hybrid_final_codec": "MOD_DELTA_ZSTD",
+      "llm_improved_over_classical": false,
+      "llm_beat_halt": false,
+      "llm_exact_match_pct": 0.0,
+      "gain_over_halt": 1.003,
+      "gain_over_classical": 1.0,
+      "gain_vs_zstd19": 6.282,
+      "prog_bytes": 43,
+      "residual_bytes": 1985,
+      "decompress_mb_s": 30.28,
+      "sha256_verified": true,
+      "rounds_run": 4,
+      "compile_errors_caught": 0,
+      "vm_traps_caught": 0,
+      "prompt_tokens": 15146,
+      "completion_tokens": 366,
+      "thinking_tokens": 0,
+      "latency_ms": 4837.0,
+      "uncached_latency_ms": 4837.0,
+      "estimated_usd": 0.001661,
+      "uncached_estimated_usd": 0.001661,
+      "best_kollang_source": "",
+      "round_statuses": [
+        {
+          "round": 1,
+          "status": "OK",
+          "total_bytes": 2051,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 2,
+          "status": "OK",
+          "total_bytes": 2039,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 3,
+          "status": "OK",
+          "total_bytes": 2051,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        },
+        {
+          "round": 4,
+          "status": "OK",
+          "total_bytes": 2048,
+          "codec": "MOD_DELTA_ZSTD",
+          "error": ""
+        }
+      ]
+    },
+    {
+      "filename": "t1_pi_ascii_50k.txt",
+      "tier": "Tier1_KnownMath",
+      "description": "First 50,000 ASCII digits of pi (Phase 1 Classical control; Phase 2 target)",
+      "raw_bytes": 50000,
+      "zstd19_bytes": 21963,
+      "xz9_bytes": 21956,
+      "halt_zero_prog_bytes": 20866,
+      "halt_zero_prog_codec": "SPLIT_ESCAPE_RANS",
+      "phase1_classical_bytes": 20866,
+      "phase1_classical_lift": "none",
+      "phase1_classical_solvers": [
+        "byte_codec_or_zstd_fallback"
+      ],
+      "llm_round1_single_shot_bytes": 20866,
+      "hybrid_final_bytes": 20866,
+      "hybrid_final_codec": "SPLIT_ESCAPE_RANS",
+      "llm_improved_over_classical": false,
+      "llm_beat_halt": false,
+      "llm_exact_match_pct": 0.0,
+      "gain_over_halt": 1.0,
+      "gain_over_classical": 1.0,
+      "gain_vs_zstd19": 1.053,
+      "prog_bytes": 1,
+      "residual_bytes": 20804,
+      "decompress_mb_s": 34.8,
+      "sha256_verified": true,
+      "rounds_run": 4,
+      "compile_errors_caught": 0,
+      "vm_traps_caught": 0,
+      "prompt_tokens": 12872,
+      "completion_tokens": 439,
+      "thinking_tokens": 0,
+      "latency_ms": 20813.0,
+      "uncached_latency_ms": 20813.0,
+      "estimated_usd": 0.001462,
+      "uncached_estimated_usd": 0.001462,
+      "best_kollang_source": "",
+      "round_statuses": [
+        {
+          "round": 1,
+          "status": "OK",
+          "total_bytes": 25025,
+          "codec": "LPC_AR_ZIGZAG_RANS",
+          "error": ""
+        },
+        {
+          "round": 2,
+          "status": "OK",
+          "total_bytes": 25113,
+          "codec": "LPC_AR_ZIGZAG_RANS",
+          "error": ""
+        },
+        {
+          "round": 3,
+          "status": "OK",
+          "total_bytes": 24749,
+          "codec": "LPC_AR_ZIGZAG_RANS",
+          "error": ""
+        },
+        {
+          "round": 4,
+          "status": "OK",
+          "total_bytes": 23008,
+          "codec": "LPC_AR_ZIGZAG_RANS",
+          "error": ""
+        }
+      ]
+    }
+  ]
+}

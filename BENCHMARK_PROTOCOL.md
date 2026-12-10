@@ -15,10 +15,13 @@
 
 ---
 
-## 2. Four Mandatory Reporting Axes
+## 2. Five Mandatory Reporting Axes
 
 Every experiment (`EXP-XXX`) logged in `EXPERIMENTS.md` and `evidence/runs/` MUST report:
-1. **Bit-Budget Breakdown:** `raw_bytes`, `total_kol_bytes` (`header + bytecode + residual`), ratio vs. `gzip -9`, `bzip2 -9`, `xz -9`, `brotli -11`, `zstd -19`, and **Ours (Classical Non-AI Baseline)**, alongside fixed decompressor constant $C_{\text{minimal}}$.
+1. **Bit-Budget Breakdown:** `raw_bytes`, `total_kol_bytes` (`header + schema + bytecode + residual`), ratio vs. `gzip -9`, `bzip2 -9`, `xz -9`, `brotli -11`, `zstd -19`, and **Ours (Classical Non-AI Baseline)**, alongside dual fixed decompressor constants $C_{\text{wasm\_minimal}}$ and $C_{\text{wasm\_full}}$.
 2. **Asymmetry Profile:** Compression time (ms/s), LLM calls & USD API cost (if any), vs. **Zero-AI Decompression time (ms), throughput (MB/s), and peak RAM (MB)**.
 3. **100% Bit-Exact Verification:** `SHA-256(original) == SHA-256(decompressed)` pass/fail (any failure halts the run and logs a bug).
 4. **Environment & Seed Reproducibility:** Git commit SHA, `evidence/env.txt` fingerprint, exact random seeds, and exact prompt version / LLM model snapshot ID.
+5. **Component Attribution & Specialized Domain Codecs (`EXP-009` Rule):** Every multi-layer benchmark MUST report:
+   * **Layer-2 Zero-Program Control (`HALT` + Lift + Residual Codecs ONLY):** Separates bytes saved by format lifting + classical DSP (`Delta`/`LPC-AR` + ZigZag + rANS) from marginal bytes saved by `KolVM` program synthesis (`vm_program_savings_bytes` and `vm_program_share_pct`).
+   * **Specialized Lossless Domain Baselines:** Compare lifted numeric/signal channels against real **`FLAC -12`**, **`WavPack -3`** (integer signals), **`ALP`** (IEEE-754 floats), and **`ZigZag + Zstd`** (isolating ZigZag + rANS vs. byte-shuffle + Zstd)—never claiming victory over blind byte-stream codecs (`zstd -19`, `xz -9`) without showing the narrowed margin against domain-specialized codecs!
