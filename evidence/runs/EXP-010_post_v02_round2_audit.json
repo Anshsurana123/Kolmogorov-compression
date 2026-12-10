@@ -1,0 +1,144 @@
+{
+  "experiment_id": "EXP-010",
+  "title": "Post-v0.2 Round-2 Adversarial Security, Compiler, Spec, and Codec Audit",
+  "timestamp_utc": "2026-12-10T12:31:26.935707+00:00",
+  "git_sha": "c062ba0",
+  "checks": {
+    "BUG_NEW_SEC_06_wasm32_oom_trap": {
+      "bug_id": "BUG-NEW-SEC-06",
+      "severity": "CRITICAL",
+      "reproduced": true,
+      "trials": {
+        "declared_128mib": {
+          "poc_archive_bytes": 61,
+          "caller_max_output_mib": 256,
+          "trapped": false,
+          "rc": -1,
+          "error": "ChecksumMismatch",
+          "wasm_mem_mib": 2177.4
+        },
+        "declared_250mib": {
+          "poc_archive_bytes": 61,
+          "caller_max_output_mib": 256,
+          "trapped": true,
+          "error": "RuntimeError: unreachable",
+          "wasm_mem_mib": 2251.4
+        }
+      }
+    },
+    "BUG_NEW_COMP_01_kollang_clobber": {
+      "bug_id": "BUG-NEW-COMP-01",
+      "severity": "CRITICAL",
+      "reproduced": true,
+      "cases": {
+        "x = y + x (3+10)": {
+          "expected": 13,
+          "actual": 6
+        },
+        "a = 500 - a (500-100)": {
+          "expected": 400,
+          "actual": 0
+        },
+        "s = 1664525*s + 1013904223": {
+          "expected": 1025555898,
+          "actual": 1403473928
+        },
+        "m = min(k, m) (min(99,5))": {
+          "expected": 5,
+          "actual": 99
+        },
+        "c = (5 < c) (5<10)": {
+          "expected": 1,
+          "actual": 0
+        }
+      }
+    },
+    "BUG_NEW_SEC_07_chunked_fuel_dos": {
+      "bug_id": "BUG-NEW-SEC-07",
+      "severity": "HIGH",
+      "reproduced": true,
+      "archive_bytes": 152110,
+      "declared_orig_bytes": 2000,
+      "normal_fuel_budget": 228000,
+      "actual_vm_instructions_executed": 196006000,
+      "amplification_factor": 859.7,
+      "decompress_ms": 1194.04,
+      "cli_returncode": 0
+    },
+    "BUG_NEW_SPEC_01_cleanroom_crash": {
+      "bug_id": "BUG-NEW-SPEC-01",
+      "severity": "HIGH",
+      "reproduced": true,
+      "codec_used": "DELTA_ZIGZAG_RANS",
+      "cleanroom_error": "IndexError: index out of range"
+    },
+    "BUG_NEW_SEC_08_wasm_disasm_before_limits": {
+      "bug_id": "BUG-NEW-SEC-08",
+      "severity": "HIGH",
+      "reproduced": true,
+      "input_bytes": 50059,
+      "caller_max_output_bytes": 1024,
+      "rc": -1,
+      "error": "OutputLimitExceeded { declared: 107374182400, limit: 1024 }",
+      "disasm_json_bytes": 640002
+    },
+    "BUG_NEW_SEC_04_zstd_trailing_smuggling": {
+      "reproduced": true,
+      "original_arc_bytes": 116,
+      "smuggled_extra_bytes": 3600,
+      "cli_returncode": 0
+    },
+    "BUG_NEW_SEC_05_lift_none_multichannel_smuggling": {
+      "reproduced": true,
+      "num_channels_accepted": 10,
+      "cli_returncode": 0
+    },
+    "BUG_NEW_SEC_09_table_metadata_and_tail_smuggling": {
+      "reproduced": true,
+      "smuggled_descriptor_bytes": [
+        171,
+        255,
+        205
+      ],
+      "smuggled_rawstr_tail": "XYZ!",
+      "cli_returncode": 0
+    },
+    "BUG_NEW_CODE_15_polisher_mixed_prior": {
+      "bug_id": "BUG-NEW-CODE-15",
+      "severity": "HIGH",
+      "reproduced": true,
+      "expected_theta": [
+        3.0,
+        7.0
+      ],
+      "actual_theta_opt": [
+        0.0,
+        0.0
+      ],
+      "exact_match_pct": 0.0
+    },
+    "PERF_BUG_01_mod_delta_zstd_no_zigzag": {
+      "bug_id": "PERF-BUG-01",
+      "severity": "HIGH",
+      "reproduced": true,
+      "signed_d1_shuf_zstd19_bytes": 26212,
+      "zigzag_d1_shuf_zstd19_bytes": 21595,
+      "savings_pct": 17.61,
+      "rust_eval_codec": "DELTA_ZIGZAG_RANS",
+      "rust_eval_bytes": 21382
+    }
+  },
+  "positive_audits": {
+    "q64_vm_constants": {
+      "all_exact_zero_ulp": true,
+      "FX_TAU_Q64_ulp_diff": 0,
+      "FX_PI_Q64_ulp_diff": 0,
+      "FX_LN2_Q64_ulp_diff": 0,
+      "SIN_LUT_STEP_Q64_ulp_diff": 0
+    }
+  },
+  "summary": {
+    "total_defect_checks": 10,
+    "total_reproduced": 10
+  }
+}
