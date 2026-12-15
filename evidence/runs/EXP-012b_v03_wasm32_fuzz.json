@@ -1,0 +1,166 @@
+{
+  "experiment_id": "EXP-012b_wasm32_fuzz",
+  "iters_per_binary": 50000,
+  "total_wasm_inputs": 100000,
+  "all_passed": true,
+  "minimal": {
+    "label": "C_wasm_minimal",
+    "wasm_file": "kol_wasm.wasm",
+    "wasm_bytes": 83693,
+    "iters": 50000,
+    "elapsed_ms": 71590.14,
+    "inputs_per_sec": 698,
+    "wasm_traps": 0,
+    "ram_violations": 0,
+    "peak_wasm_mem_bytes": 1703936,
+    "ram_ceiling_bytes": 17825792,
+    "poc_results": [
+      {
+        "name": "BUG-SEC-01 (u64 wrap prog_len)",
+        "rejected": true,
+        "disasm_len": 2,
+        "wasm_mem_bytes": 1179648,
+        "error": "TruncatedPayload"
+      },
+      {
+        "name": "BUG-SEC-02 (wasm32 u32 wrap prog_len)",
+        "rejected": true,
+        "disasm_len": 2,
+        "wasm_mem_bytes": 1179648,
+        "error": "TruncatedPayload"
+      },
+      {
+        "name": "BUG-SEC-03 (wasm32 READ_CH_I32LE off+4 wrap)",
+        "rejected": true,
+        "disasm_len": 107,
+        "wasm_mem_bytes": 1179648,
+        "error": "Vm(InvalidChannelAccess)"
+      },
+      {
+        "name": "BUG-NEW-SEC-05 (LiftMode::None 2-ch smuggling)",
+        "rejected": true,
+        "disasm_len": 2,
+        "wasm_mem_bytes": 1179648,
+        "error": "InvalidChannelCount(2)"
+      },
+      {
+        "name": "BUG-NEW-SEC-06 (61 B 250 MiB OOM bomb)",
+        "rejected": true,
+        "disasm_len": 14,
+        "wasm_mem_bytes": 263520256,
+        "error": "ChecksumMismatch"
+      },
+      {
+        "name": "BUG-NEW-SEC-07 (ChunkedStream empty-chunk DoS)",
+        "rejected": true,
+        "disasm_len": 2,
+        "wasm_mem_bytes": 1179648,
+        "error": "SizeMismatch"
+      },
+      {
+        "name": "BUG-NEW-SEC-08 (50 KB rejected disasm bomb)",
+        "rejected": true,
+        "disasm_len": 2,
+        "wasm_mem_bytes": 1179648,
+        "error": "OutputLimitExceeded { declared: 107374182400, limit: 1048576 }"
+      }
+    ],
+    "trap_histogram": {
+      "OutputLimitExceeded": 14439,
+      "TruncatedHeader": 4010,
+      "InvalidMagic": 5453,
+      "TruncatedPayload": 7403,
+      "TrailingBytes": 4150,
+      "InvalidHeaderField": 5372,
+      "SizeMismatch": 192,
+      "Residual": 5278,
+      "Vm": 2749,
+      "ChecksumMismatch": 683,
+      "UnsupportedMode": 72,
+      "UnsupportedLift": 62,
+      "UnsupportedVersion": 83,
+      "InvalidChannelCount": 51,
+      "OkValid": 3
+    }
+  },
+  "full": {
+    "label": "C_wasm_full",
+    "wasm_file": "kol_wasm_full.wasm",
+    "wasm_bytes": 147316,
+    "iters": 50000,
+    "elapsed_ms": 75717.53,
+    "inputs_per_sec": 660,
+    "wasm_traps": 0,
+    "ram_violations": 0,
+    "peak_wasm_mem_bytes": 1703936,
+    "ram_ceiling_bytes": 17825792,
+    "poc_results": [
+      {
+        "name": "BUG-SEC-01 (u64 wrap prog_len)",
+        "rejected": true,
+        "disasm_len": 2,
+        "wasm_mem_bytes": 1179648,
+        "error": "TruncatedPayload"
+      },
+      {
+        "name": "BUG-SEC-02 (wasm32 u32 wrap prog_len)",
+        "rejected": true,
+        "disasm_len": 2,
+        "wasm_mem_bytes": 1179648,
+        "error": "TruncatedPayload"
+      },
+      {
+        "name": "BUG-SEC-03 (wasm32 READ_CH_I32LE off+4 wrap)",
+        "rejected": true,
+        "disasm_len": 107,
+        "wasm_mem_bytes": 1179648,
+        "error": "Vm(InvalidChannelAccess)"
+      },
+      {
+        "name": "BUG-NEW-SEC-05 (LiftMode::None 2-ch smuggling)",
+        "rejected": true,
+        "disasm_len": 2,
+        "wasm_mem_bytes": 1179648,
+        "error": "InvalidChannelCount(2)"
+      },
+      {
+        "name": "BUG-NEW-SEC-06 (61 B 250 MiB OOM bomb)",
+        "rejected": true,
+        "disasm_len": 14,
+        "wasm_mem_bytes": 263520256,
+        "error": "ChecksumMismatch"
+      },
+      {
+        "name": "BUG-NEW-SEC-07 (ChunkedStream empty-chunk DoS)",
+        "rejected": true,
+        "disasm_len": 2,
+        "wasm_mem_bytes": 1179648,
+        "error": "SizeMismatch"
+      },
+      {
+        "name": "BUG-NEW-SEC-08 (50 KB rejected disasm bomb)",
+        "rejected": true,
+        "disasm_len": 2,
+        "wasm_mem_bytes": 1179648,
+        "error": "OutputLimitExceeded { declared: 107374182400, limit: 1048576 }"
+      }
+    ],
+    "trap_histogram": {
+      "OutputLimitExceeded": 14439,
+      "TruncatedHeader": 4010,
+      "InvalidMagic": 5453,
+      "TruncatedPayload": 7403,
+      "TrailingBytes": 4150,
+      "InvalidHeaderField": 5372,
+      "SizeMismatch": 192,
+      "Residual": 5278,
+      "Vm": 2749,
+      "ChecksumMismatch": 683,
+      "UnsupportedMode": 72,
+      "UnsupportedLift": 62,
+      "UnsupportedVersion": 83,
+      "InvalidChannelCount": 51,
+      "OkValid": 3
+    }
+  }
+}

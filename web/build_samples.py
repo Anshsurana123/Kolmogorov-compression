@@ -133,7 +133,7 @@ def main() -> None:
     if ecg_path.exists():
         ecg_30k = tmp_dir / "mitbih_rec100_30k_212.dat"
         ecg_30k.write_bytes(ecg_path.read_bytes()[:90_000])
-        showcase.append((ecg_30k, "mitbih_rec100_30k_212.kol", "Tier 3 (Real 3rd-Party, 0% VM): PhysioNet MIT-BIH ECG 212 (90 KB)", False))
+        showcase.append((ecg_30k, "mitbih_rec100_30k_212.kol", "Tier 3 (Real 3rd-Party, L3 KolVM-CL): PhysioNet MIT-BIH ECG 212 (90 KB)", False))
 
     showcase.extend(
         [

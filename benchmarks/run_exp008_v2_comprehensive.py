@@ -444,12 +444,19 @@ def main() -> None:
     wasm_min_b = (REPO_ROOT / "web" / "kol_wasm.wasm").stat().st_size
     wasm_full_b = (REPO_ROOT / "web" / "kol_wasm_full.wasm").stat().st_size
 
-    out_path = REPO_ROOT / "evidence" / "runs" / "EXP-008_v2_comprehensive.json"
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", type=Path, default=REPO_ROOT / "evidence" / "runs" / "EXP-008_v2_comprehensive.json")
+    ap.add_argument("--exp-id", default="EXP-008")
+    args = ap.parse_args()
+
+    out_path = args.out
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(
         json.dumps(
             {
-                "experiment_id": "EXP-008",
+                "experiment_id": args.exp_id,
                 "timestamp_utc": datetime.now(timezone.utc).isoformat(),
                 "git_sha": _git_sha(),
                 "total_elapsed_s": round(time.perf_counter() - t_all, 2),

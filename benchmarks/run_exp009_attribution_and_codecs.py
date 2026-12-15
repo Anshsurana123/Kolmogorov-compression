@@ -359,7 +359,7 @@ def _load_third_party_view2_datasets() -> list[tuple[str, str, list[str], list[n
     out.append((
         "boston_weather_2025",
         "Open-Meteo ERA5 Boston 2025 (6 vars)",
-        ["temp", "hum", "dew", "pres", "wind", "rad"],
+        ["temp", "hum", "dew", "pres", "rad", "wind"],
         [np.ascontiguousarray(mat_om[:, c], dtype="<i4") for c in range(6)],
         True,
     ))
@@ -898,12 +898,19 @@ def main() -> None:
             f"(vs HALT: {r['exp004c_llm_bytes_saved_vs_1ch_halt']:+d} B)"
         )
 
-    out_path = REPO_ROOT / "evidence" / "runs" / "EXP-009_attribution_and_codecs.json"
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", type=Path, default=REPO_ROOT / "evidence" / "runs" / "EXP-009_attribution_and_codecs.json")
+    ap.add_argument("--exp-id", default="EXP-009")
+    args = ap.parse_args()
+
+    out_path = args.out
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(
         json.dumps(
             {
-                "experiment_id": "EXP-009",
+                "experiment_id": args.exp_id,
                 "timestamp_utc": datetime.now(timezone.utc).isoformat(),
                 "git_sha": _git_sha(),
                 "total_elapsed_s": round(time.perf_counter() - t0, 2),

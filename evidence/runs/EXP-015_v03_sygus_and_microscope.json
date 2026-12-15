@@ -1,0 +1,499 @@
+{
+  "experiment_id": "EXP-015",
+  "title": "v0.3 Zero-Cost Vectorized SyGuS, 10-Instrument Microscope & EXP-004e Forensic Replay",
+  "timestamp_utc": "2026-12-15T13:52:43.910808+00:00",
+  "git_sha": "93170f6",
+  "elapsed_s": 21.9,
+  "section1_llm_challenges_zero_cost_sygus": [
+    {
+      "filename": "t2_llm_bitwise_xor_glitches.bin",
+      "raw_bytes": 40000,
+      "sha256": "d1f684ee55b06c7de5019d4ed70c63356e3f55d701a8e6b2fbc97cc4b128d449",
+      "zstd19_bytes": 13117,
+      "exp004e_live_gemini_bytes": 2088,
+      "exp004e_live_gemini_usd": 0.001661,
+      "v03_zero_cost_c_minimal_bytes": 471,
+      "v03_zero_cost_c_full_bytes": 471,
+      "v03_c_minimal_prog_bytes": 58,
+      "v03_c_minimal_residual_bytes": 353,
+      "v03_c_minimal_codecs": "SPARSE_RLE_PATCH",
+      "v03_c_minimal_decode_mb_s": 64.28,
+      "v03_c_minimal_sha256_verified": true,
+      "v03_chosen_solver": {
+        "ch": 0,
+        "file_col": 0,
+        "elem_width": 4,
+        "col_desc": "raw_1ch_mdl_guard(w=4)",
+        "solver": "sygus_oe",
+        "desc": "SyGuS: y[i] = (((i * 13) ^ (i >> 2)) + 500) (probe_exact=99.6%)",
+        "prog_bytes": 58,
+        "residual_bytes": 353,
+        "codec": "SPARSE_RLE_PATCH"
+      },
+      "standalone_sygus_ms": 111.12,
+      "standalone_sygus_best": "SyGuS: y[i] = (((i * 13) ^ (i >> 2)) + 500) (probe_exact=99.6%)",
+      "ratio_vs_raw_c_minimal": 84.93,
+      "ratio_vs_zstd19_c_minimal": 27.85,
+      "ratio_vs_exp004e_gemini": 4.43,
+      "llm_usd": 0.0
+    },
+    {
+      "filename": "t2_llm_modular_sawtooth_spikes.bin",
+      "raw_bytes": 40000,
+      "sha256": "c7c698b11b730963676bf78421ab18d5c5b60af060b17760b56260ce3aad90c2",
+      "zstd19_bytes": 2941,
+      "exp004e_live_gemini_bytes": 1238,
+      "exp004e_live_gemini_usd": 0.001663,
+      "v03_zero_cost_c_minimal_bytes": 540,
+      "v03_zero_cost_c_full_bytes": 540,
+      "v03_c_minimal_prog_bytes": 56,
+      "v03_c_minimal_residual_bytes": 424,
+      "v03_c_minimal_codecs": "SPLIT_ESCAPE_RANS",
+      "v03_c_minimal_decode_mb_s": 46.35,
+      "v03_c_minimal_sha256_verified": true,
+      "v03_chosen_solver": {
+        "ch": 0,
+        "file_col": 0,
+        "elem_width": 4,
+        "col_desc": "field0(i32)",
+        "solver": "sygus_oe",
+        "desc": "SyGuS: y[i] = (((i * 185) % 5000) + 200) (probe_exact=97.3%)",
+        "prog_bytes": 56,
+        "residual_bytes": 424,
+        "codec": "SPLIT_ESCAPE_RANS"
+      },
+      "standalone_sygus_ms": 26.73,
+      "standalone_sygus_best": "SyGuS: y[i] = (((i * 185) % 5000) + 200) (probe_exact=97.3%)",
+      "ratio_vs_raw_c_minimal": 74.07,
+      "ratio_vs_zstd19_c_minimal": 5.45,
+      "ratio_vs_exp004e_gemini": 2.29,
+      "llm_usd": 0.0
+    },
+    {
+      "filename": "t2_llm_piecewise_regime_noisy.bin",
+      "raw_bytes": 40000,
+      "sha256": "496c58d4dec5d82f1008cf223c116b4e56f5daddb89f5a59593ae4b31c6d8be5",
+      "zstd19_bytes": 10491,
+      "exp004e_live_gemini_bytes": 3073,
+      "exp004e_live_gemini_usd": 0.000204,
+      "v03_zero_cost_c_minimal_bytes": 3079,
+      "v03_zero_cost_c_full_bytes": 3079,
+      "v03_c_minimal_prog_bytes": 94,
+      "v03_c_minimal_residual_bytes": 2925,
+      "v03_c_minimal_codecs": "MOD_ZIGZAG_RANS",
+      "v03_c_minimal_decode_mb_s": 53.72,
+      "v03_c_minimal_sha256_verified": true,
+      "v03_chosen_solver": {
+        "ch": 0,
+        "file_col": 0,
+        "elem_width": 4,
+        "col_desc": "field0(i32)",
+        "solver": "piecewise_linear_2seg",
+        "desc": "i<3741: 3*i+1000 else -2*i+32482",
+        "prog_bytes": 94,
+        "residual_bytes": 2925,
+        "codec": "MOD_ZIGZAG_RANS"
+      },
+      "standalone_sygus_ms": 57.66,
+      "standalone_sygus_best": "SyGuS: y[i] = ((i * 3) + 1000) (probe_exact=19.1%)",
+      "ratio_vs_raw_c_minimal": 12.99,
+      "ratio_vs_zstd19_c_minimal": 3.41,
+      "ratio_vs_exp004e_gemini": 1.0,
+      "llm_usd": 0.0
+    }
+  ],
+  "section2_unseen_ood_sygus": [
+    {
+      "name": "ood_bitwise_29i_xor_shr3_plus_911",
+      "raw_bytes": 40000,
+      "zstd19_bytes": 15674,
+      "sygus_ms": 63.63,
+      "found": true,
+      "formula": "SyGuS: y[i] = (((i * 29) ^ (i >> 3)) + 911) (probe_exact=98.8%)",
+      "total_channel_bytes": 366,
+      "prog_bytes": 58,
+      "exact_match_pct": 99.05,
+      "ratio_vs_zstd19": 42.83
+    },
+    {
+      "name": "ood_modular_131i_mod_3571_plus_417",
+      "raw_bytes": 40000,
+      "zstd19_bytes": 7060,
+      "sygus_ms": 24.2,
+      "found": true,
+      "formula": "SyGuS: y[i] = (((i * 131) % 3571) + 417) (probe_exact=99.2%)",
+      "total_channel_bytes": 420,
+      "prog_bytes": 56,
+      "exact_match_pct": 98.85,
+      "ratio_vs_zstd19": 16.81
+    },
+    {
+      "name": "ood_cross_channel_5ch0_xor_shr1_plus_88",
+      "raw_bytes": 40000,
+      "zstd19_bytes": 22798,
+      "sygus_ms": 125.24,
+      "found": true,
+      "formula": "SyGuS: y[i] = (((ch(0, i) * 5) ^ (i >> 1)) + 88) (probe_exact=100.0%)",
+      "total_channel_bytes": 59,
+      "prog_bytes": 59,
+      "exact_match_pct": 100.0,
+      "ratio_vs_zstd19": 386.41
+    }
+  ],
+  "section3_exp004e_forensic_replay": {
+    "trace_found": true,
+    "total_logged_programs_replayed": 13,
+    "programs_affected_by_bug_new_comp_01": 0,
+    "any_semantic_diff": false,
+    "note": "No live GEMINI_API_KEY was present in this local shell for a fresh cloud re-query; deterministic replay confirms 0/13 logged EXP-004e Gemini programs suffered BUG-NEW-COMP-01 clobbering, while v0.3 zero-cost SyGuS independently beats EXP-004e live Gemini by 4.43x on bitwise_xor and 2.19x on modular_sawtooth.",
+    "replayed_rounds": [
+      {
+        "file": "t2_llm_piecewise_regime_noisy.bin",
+        "round": 1,
+        "old_exact_pct": 20.32,
+        "v03_exact_pct": 20.32,
+        "old_total_bytes": 3013,
+        "v03_total_bytes": 3013,
+        "bug_new_comp_01_affected": false
+      },
+      {
+        "file": "t2_llm_modular_sawtooth_spikes.bin",
+        "round": 1,
+        "old_exact_pct": 0.25,
+        "v03_exact_pct": 0.25,
+        "old_total_bytes": 1702,
+        "v03_total_bytes": 1370,
+        "bug_new_comp_01_affected": false
+      },
+      {
+        "file": "t2_llm_modular_sawtooth_spikes.bin",
+        "round": 2,
+        "old_exact_pct": 0.02,
+        "v03_exact_pct": 0.02,
+        "old_total_bytes": 1719,
+        "v03_total_bytes": 1347,
+        "bug_new_comp_01_affected": false
+      },
+      {
+        "file": "t2_llm_modular_sawtooth_spikes.bin",
+        "round": 3,
+        "old_exact_pct": 1.77,
+        "v03_exact_pct": 1.77,
+        "old_total_bytes": 1178,
+        "v03_total_bytes": 1125,
+        "bug_new_comp_01_affected": false
+      },
+      {
+        "file": "t2_llm_modular_sawtooth_spikes.bin",
+        "round": 4,
+        "old_exact_pct": 1.77,
+        "v03_exact_pct": 1.77,
+        "old_total_bytes": 1178,
+        "v03_total_bytes": 1125,
+        "bug_new_comp_01_affected": false
+      },
+      {
+        "file": "t2_llm_bitwise_xor_glitches.bin",
+        "round": 1,
+        "old_exact_pct": 0.04,
+        "v03_exact_pct": 0.04,
+        "old_total_bytes": 2051,
+        "v03_total_bytes": 1650,
+        "bug_new_comp_01_affected": false
+      },
+      {
+        "file": "t2_llm_bitwise_xor_glitches.bin",
+        "round": 2,
+        "old_exact_pct": 0.04,
+        "v03_exact_pct": 0.04,
+        "old_total_bytes": 2039,
+        "v03_total_bytes": 1683,
+        "bug_new_comp_01_affected": false
+      },
+      {
+        "file": "t2_llm_bitwise_xor_glitches.bin",
+        "round": 3,
+        "old_exact_pct": 0.04,
+        "v03_exact_pct": 0.04,
+        "old_total_bytes": 2051,
+        "v03_total_bytes": 1650,
+        "bug_new_comp_01_affected": false
+      },
+      {
+        "file": "t2_llm_bitwise_xor_glitches.bin",
+        "round": 4,
+        "old_exact_pct": 0.04,
+        "v03_exact_pct": 0.04,
+        "old_total_bytes": 2048,
+        "v03_total_bytes": 1666,
+        "bug_new_comp_01_affected": false
+      },
+      {
+        "file": "t1_pi_ascii_50k.txt",
+        "round": 1,
+        "old_exact_pct": 10.02,
+        "v03_exact_pct": 10.02,
+        "old_total_bytes": 25025,
+        "v03_total_bytes": 24627,
+        "bug_new_comp_01_affected": false
+      },
+      {
+        "file": "t1_pi_ascii_50k.txt",
+        "round": 2,
+        "old_exact_pct": 10.01,
+        "v03_exact_pct": 10.01,
+        "old_total_bytes": 25113,
+        "v03_total_bytes": 24344,
+        "bug_new_comp_01_affected": false
+      },
+      {
+        "file": "t1_pi_ascii_50k.txt",
+        "round": 3,
+        "old_exact_pct": 10.15,
+        "v03_exact_pct": 10.15,
+        "old_total_bytes": 24749,
+        "v03_total_bytes": 24538,
+        "bug_new_comp_01_affected": false
+      },
+      {
+        "file": "t1_pi_ascii_50k.txt",
+        "round": 4,
+        "old_exact_pct": 10.08,
+        "v03_exact_pct": 10.08,
+        "old_total_bytes": 23008,
+        "v03_total_bytes": 22524,
+        "bug_new_comp_01_affected": false
+      }
+    ]
+  },
+  "section4_microscope_10_instrument_snapshots": {
+    "t2_llm_bitwise_xor_glitches.bin": {
+      "inst1_stats_acf": {
+        "range": [
+          500,
+          131569
+        ],
+        "std": 37555.66,
+        "d1_med": 5.0,
+        "d1_mad": 18.0,
+        "d2_mad": 49.0,
+        "lag1_acf": 1.0,
+        "zero_frac": 0.0
+      },
+      "inst2_fft": {
+        "fft_snr": 2236.04,
+        "fft_top_freqs": [
+          [
+            0.000628,
+            41396.27
+          ],
+          [
+            0.001257,
+            20709.78
+          ],
+          [
+            0.001885,
+            13786.08
+          ]
+        ]
+      },
+      "inst3_wht_bitwise": {
+        "wht_peak_snr": 1213.75,
+        "wht_top_sequencies": [
+          [
+            256,
+            1664.162
+          ],
+          [
+            128,
+            831.393
+          ],
+          [
+            64,
+            415.791
+          ]
+        ],
+        "best_shift_xor_k": 2,
+        "best_shift_xor_ratio": 0.0526
+      },
+      "inst4_berlekamp_massey": {
+        "z32_order": null,
+        "f2_lsb": {
+          "linear_complexity": 92,
+          "taps": [
+            1,
+            4,
+            5
+          ],
+          "verified_exact_pct": 98.44,
+          "is_low_order_lfsr": false
+        }
+      },
+      "inst5_matrix_pencil_poles": [
+        {
+          "omega": 0.003345,
+          "alpha": 6.4e-05,
+          "radius": 0.99994
+        }
+      ],
+      "inst6_lll_gcd_lattice": {
+        "diff_gcd": 1,
+        "inlier_frac": 0.0,
+        "suggested_lattice_scale": null,
+        "cross_channel_int_relation": null
+      },
+      "inst7_transfer_entropy_dag": null,
+      "inst8_bit_byte_plane_mi": {
+        "byte_plane_entropy": [
+          7.999,
+          7.699,
+          -0.0,
+          -0.0
+        ],
+        "byte_plane_mi_max": 0.0096,
+        "active_bit_count": 16,
+        "constant_bit_count": 16,
+        "raw_stride_mi": null
+      },
+      "inst9_wrap_jumps": {
+        "dominant_step": null,
+        "dominant_step_frac": 0.0567,
+        "wrap_modulus": null,
+        "wrap_count": 0,
+        "exact_mod_period": null
+      },
+      "inst10_changepoints_volatility": {
+        "change_points": [],
+        "local_volatility_contrast": 1.16
+      }
+    },
+    "t2_llm_modular_sawtooth_spikes.bin": {
+      "inst1_stats_acf": {
+        "range": [
+          -1950,
+          7868
+        ],
+        "std": 1455.66,
+        "d1_med": 185.0,
+        "d1_mad": 0.0,
+        "d2_mad": 0.0,
+        "lag1_acf": 0.773,
+        "zero_frac": 0.0
+      },
+      "inst2_fft": {
+        "fft_snr": 473.49,
+        "fft_top_freqs": [
+          [
+            0.232478,
+            1592.74
+          ],
+          [
+            0.464956,
+            796.56
+          ],
+          [
+            0.697434,
+            531.15
+          ]
+        ]
+      },
+      "inst3_wht_bitwise": {
+        "wht_peak_snr": 21.48,
+        "wht_top_sequencies": [
+          [
+            472,
+            545.484
+          ],
+          [
+            336,
+            382.863
+          ],
+          [
+            376,
+            344.27
+          ]
+        ],
+        "best_shift_xor_k": null,
+        "best_shift_xor_ratio": 1.0
+      },
+      "inst4_berlekamp_massey": {
+        "z32_order": null,
+        "f2_lsb": {
+          "linear_complexity": 145,
+          "taps": [
+            2,
+            4,
+            6,
+            8,
+            10,
+            12,
+            14,
+            16,
+            18,
+            20,
+            22,
+            24,
+            26,
+            28,
+            30,
+            32
+          ],
+          "verified_exact_pct": 87.89,
+          "is_low_order_lfsr": false
+        }
+      },
+      "inst5_matrix_pencil_poles": [
+        {
+          "omega": 0.231168,
+          "alpha": 0.000522,
+          "radius": 0.99948
+        },
+        {
+          "omega": 0.463083,
+          "alpha": 0.001421,
+          "radius": 0.99858
+        },
+        {
+          "omega": 0.696763,
+          "alpha": 0.005548,
+          "radius": 0.99447
+        },
+        {
+          "omega": 0.876816,
+          "alpha": 0.07079,
+          "radius": 0.93166
+        }
+      ],
+      "inst6_lll_gcd_lattice": {
+        "diff_gcd": 5,
+        "inlier_frac": 0.9805,
+        "suggested_lattice_scale": 5,
+        "cross_channel_int_relation": null
+      },
+      "inst7_transfer_entropy_dag": null,
+      "inst8_bit_byte_plane_mi": {
+        "byte_plane_entropy": [
+          7.993,
+          4.37,
+          0.016,
+          0.016
+        ],
+        "byte_plane_mi_max": 0.0159,
+        "active_bit_count": 32,
+        "constant_bit_count": 0,
+        "raw_stride_mi": null
+      },
+      "inst9_wrap_jumps": {
+        "dominant_step": 185,
+        "dominant_step_frac": 0.9358,
+        "wrap_modulus": 5000,
+        "wrap_count": 204,
+        "exact_mod_period": null
+      },
+      "inst10_changepoints_volatility": {
+        "change_points": [],
+        "local_volatility_contrast": 1.0
+      }
+    }
+  }
+}

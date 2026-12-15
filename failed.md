@@ -3,7 +3,7 @@
 > [!IMPORTANT]
 > **Historical Status vs. Live Post-v0.2 Audit:**
 > - **Round 1 (Sections 1–9 below, pre-v0.2 `EXP-006`/`EXP-007`):** Preserved append-only as historical engineering evidence. All 11 pre-v0.2 security/code bugs (`BUG-SEC-01`–`03`, `BUG-CODE-01`–`14`) were remediated in **v0.2** (`EXP-008`, `EXP-005b`), flipping third-party View 1 from `0/4` → `4/4` wins and View 2 from `0/6` → `4/4` wins (with `EXP-009` subsequently isolating that 95.2%–100.0% of real-world third-party compression came from Layers 1+2 Lift+DSP rather than Layer-3 `KolVM`).
-> - **Round 2 (Section 10 below, post-v0.2 `EXP-010`, 2026-12-10):** A brand-new adversarial audit of `v0.2` (`HEAD`) uncovered **10 reproducible security, compiler, spec, and performance defects** (including a **61-byte Wasm32 OOM trap** and **silent `KolLang` register-clobbering miscompilation**) that bypass all existing 19/19 Rust tests, 24/24 Python tests, and the 200k native / 10k Wasm fuzzers. All 10 are logged with immutable PoC proof in [`benchmarks/redteam_audit_v2_round2.py`](benchmarks/redteam_audit_v2_round2.py) → [`evidence/runs/EXP-010_post_v02_round2_audit.json`](evidence/runs/EXP-010_post_v02_round2_audit.json).
+> - **Round 2 (Section 10 below, post-v0.2 `EXP-010`, 2026-12-10 — REMEDIATED in `v0.3`):** A brand-new adversarial audit of `v0.2` uncovered **10 reproducible security, compiler, spec, and performance defects** (including a **61-byte Wasm32 OOM trap** and **silent `KolLang` register-clobbering miscompilation**) that bypassed v0.2's 19/19 Rust tests, 24/24 Python tests, and 200k native / 10k Wasm fuzzers (`EXP-010_post_v02_round2_audit.json`). **All 10/10 defects were remediated and verified in `v0.3`** (`EXP-011`: `0/10` reproduced; `EXP-012`/`EXP-012b`: 200k native + 100k dual-Wasm32 fuzz = `0` panics/traps/RAM violations; `0/1,000` `KolLang` differential miscompilations; 25/25 `std` + 24/24 `no_std` Rust + 39/39 `pytest` PASS).
 
 > [!CAUTION]
 > **#1 CRITICAL REALITY CHECK (HISTORICAL ROUND 1, PRE-v0.2) — SELF-GENERATED DATA ONLY (HOME-FIELD ADVANTAGE):**
@@ -326,9 +326,14 @@ Proven directly in `EXP-004` (`evidence/runs/EXP-004_llm_detective.json`) and `E
 
 ---
 
-## 10. Round-2 Post-v0.2 Adversarial Audit (`EXP-010`, 2026-12-10 — LIVE OPEN DEFECTS)
+## 10. Round-2 Post-v0.2 Adversarial Audit (`EXP-010`, 2026-12-10 — REMEDIATED IN `v0.3`)
 
-> **Reproducible Audit Script:** [`benchmarks/redteam_audit_v2_round2.py`](benchmarks/redteam_audit_v2_round2.py) → **Immutable Evidence:** [`evidence/runs/EXP-010_post_v02_round2_audit.json`](evidence/runs/EXP-010_post_v02_round2_audit.json) (`10 / 10` defects reproduced on `HEAD`, while `19/19` Rust tests, `24/24` Python tests, 200k native fuzz, and 10k Wasm fuzz all PASS). Full code-level fix blueprints are detailed in [`whatnext.md`](whatnext.md) §2 & §5.
+> **Historical Audit Snapshot (`EXP-010`):** [`benchmarks/redteam_audit_v2_round2.py`](benchmarks/redteam_audit_v2_round2.py) → [`evidence/runs/EXP-010_post_v02_round2_audit.json`](evidence/runs/EXP-010_post_v02_round2_audit.json) (`10 / 10` defects reproduced on v0.2 `HEAD`).
+>
+> **v0.3 Remediation Verification (`EXP-011`, `EXP-012`, `EXP-012b`, `EXP-015` — 2026-12-10):** **ALL 12/12 items below (`BUG-NEW-SEC-04..09`, `BUG-NEW-COMP-01`, `BUG-NEW-SPEC-01..03`, `BUG-NEW-CODE-15/16`, `PERF-BUG-01`, `TEST-BLIND-01`) are FIXED & VERIFIED:**
+> - [`evidence/runs/EXP-011_v03_round2_remediation_audit.json`](evidence/runs/EXP-011_v03_round2_remediation_audit.json): **`0 / 10` defects reproduced** (`BUG-NEW-SEC-06` 250 MiB Wasm = `trapped: false`, `251.3 MiB`; `BUG-NEW-COMP-01` = 5/5 exact + `0/1000` differential miscompilations in `tests/test_kollang_differential.py`; `BUG-NEW-SEC-07` rejected; `BUG-NEW-SPEC-01` 0 errors; `BUG-NEW-SEC-08` `disasm_json_bytes: 2`; `BUG-NEW-SEC-04/05/09` all rejected; `BUG-NEW-CODE-15` `[3.0, 7.0]` 100% exact; `PERF-BUG-01` `21,382 B` beating ZigZag-Zstd `21,595 B`).
+> - [`evidence/runs/EXP-012_v03_security_fuzz.json`](evidence/runs/EXP-012_v03_security_fuzz.json) & [`evidence/runs/EXP-012b_v03_wasm32_fuzz.json`](evidence/runs/EXP-012b_v03_wasm32_fuzz.json): **200,000 native (`% 0x2A`, 13/13 canonical checks) + 50,000 `kol_wasm.wasm` + 50,000 `kol_wasm_full.wasm` fuzz inputs = `0` panics, `0` Wasm traps, `0` RAM violations (`1.63 MiB` peak vs `17.00 MiB` cap), `0` silent bypasses**.
+> - **25/25 Rust `std` + 24/24 Rust `--no-default-features` + 39/39 `pytest` PASS.** The original historical `EXP-010` table is preserved verbatim below for audit traceability.
 
 | ID | Severity | Location | Live Reproduced PoC Result (`EXP-010`) |
 | :--- | :---: | :--- | :--- |

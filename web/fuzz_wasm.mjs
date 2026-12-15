@@ -1,8 +1,11 @@
 /**
  * 32-Bit WebAssembly Adversarial Security Fuzzer & Regression PoC Verifier (`web/fuzz_wasm.mjs`).
  *
- * Specifically targets 32-bit `usize` wrap-around bugs (like BUG-SEC-01/02/03) directly inside
- * `web/kol_wasm.wasm`, proving 0 WebAssembly RuntimeError traps across all PoCs + 10,000 mutated inputs!
+ * Phase 1 (v0.3, TEST-BLIND-01):
+ *   - Fuzzes BOTH `web/kol_wasm.wasm` (minimal) AND `web/kol_wasm_full.wasm` (full w/ `ruzstd`)!
+ *   - Verifies ALL Round-1 (`BUG-SEC-01/02/03`) AND Round-2 (`BUG-NEW-SEC-04/05/06/07/08`) PoCs,
+ *     including the 61-byte 250 MiB OOM bomb (`BUG-NEW-SEC-06`) and 50 KB disasm bomb (`BUG-NEW-SEC-08`).
+ *   - Enforces strict linear-memory RAM ceiling: `wasm_mem_bytes <= 4 * maxOut + 16 MiB`!
  */
 
 import fs from "node:fs";
@@ -11,12 +14,7 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const wasmPath = path.join(__dirname, "kol_wasm.wasm");
 const samplesDir = path.join(__dirname, "samples");
-
-const wasmBytes = fs.readFileSync(wasmPath);
-const { instance } = await WebAssembly.instantiate(wasmBytes, {});
-const ex = instance.exports;
 
 function encodeU64(val) {
   let v = BigInt(val);
@@ -48,26 +46,29 @@ function u64le(val) {
   return b;
 }
 
-function runDecompress(bytes, maxOut = 1024 * 1024) {
+async function loadExports(wasmPath) {
+  const bytes = fs.readFileSync(wasmPath);
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  return { exports: instance.exports, wasmBytes: bytes.length };
+}
+
+function runDecompress(ex, bytes, maxOut = 1024 * 1024) {
   const ptr = ex.kol_prepare_input(bytes.length);
   new Uint8Array(ex.memory.buffer, ptr, bytes.length).set(bytes);
   const rc = ex.kol_decompress(maxOut);
   const metaText = new TextDecoder().decode(
     new Uint8Array(ex.memory.buffer, ex.kol_meta_ptr(), ex.kol_meta_len())
   );
-  return { rc, meta: JSON.parse(metaText) };
+  const disasmLen = ex.kol_disasm_len ? ex.kol_disasm_len() : 0;
+  return {
+    rc,
+    meta: JSON.parse(metaText),
+    disasmLen,
+    wasmMemBytes: ex.memory.buffer.byteLength,
+  };
 }
 
-// Deterministic xorshift32 PRNG for reproducible fuzzing
-let seed = 0x20261209;
-function nextU32() {
-  seed ^= (seed << 13) >>> 0;
-  seed ^= seed >>> 17;
-  seed ^= (seed << 5) >>> 0;
-  return seed >>> 0;
-}
-
-// 1. Explicit Regression PoCs (BUG-SEC-01, BUG-SEC-02, BUG-SEC-03, CSV memory bomb, Header smuggling)
+// Build explicit regression PoCs (Round-1 BUG-SEC-01/02/03 + Round-2 BUG-NEW-SEC-05/06/07/08)
 const hdrBase = concatBytes(
   new TextEncoder().encode("KOL1"),
   Uint8Array.from([1, 1, 0, 1]),
@@ -110,29 +111,71 @@ const pocSec03 = concatBytes(
   ch1Code,
   encodeU64(0)
 );
+// BUG-NEW-SEC-05: LiftMode::None with 2 channels
+const pocNewSec05 = concatBytes(
+  new TextEncoder().encode("KOL1"),
+  Uint8Array.from([2, 1, 0, 2]),
+  u64le(4),
+  new Uint8Array(36),
+  encodeU64(4),
+  Uint8Array.from([4, 0]),
+  encodeU64(1),
+  Uint8Array.from([0x00]),
+  encodeU64(0),
+  encodeU64(4),
+  Uint8Array.from([4, 0]),
+  encodeU64(1),
+  Uint8Array.from([0x00]),
+  encodeU64(0)
+);
+// BUG-NEW-SEC-06: 61-byte 250 MiB ExactZero/RawModDelta OOM bomb (max_out = 250 MiB!)
+const MB250 = 250 * 1024 * 1024;
+const pocNewSec06 = concatBytes(
+  new TextEncoder().encode("KOL1"),
+  Uint8Array.from([2, 1, 0, 1]),
+  u64le(MB250),
+  new Uint8Array(36),
+  encodeU64(MB250),
+  Uint8Array.from([1, 1]), // RawModDelta
+  encodeU64(1),
+  Uint8Array.from([0x00]),
+  encodeU64(0) // truncated residual -> must reject BEFORE allocating 250 MiB!
+);
+// BUG-NEW-SEC-07: ChunkedStream empty-chunk DoS
+const pocNewSec07 = concatBytes(
+  new TextEncoder().encode("KOL1"),
+  Uint8Array.from([2, 3, 0, 1]),
+  u64le(4),
+  new Uint8Array(36),
+  Uint8Array.from([2, 0, 0, 0, 0])
+);
+// BUG-NEW-SEC-08: 50 KB rejected-header disasm bomb (claims 100 GB + 50,000 HALT opcodes!)
+const bigCode = new Uint8Array(50000);
+const pocNewSec08 = concatBytes(
+  new TextEncoder().encode("KOL1"),
+  Uint8Array.from([2, 1, 0, 1]),
+  u64le(100n * 1024n * 1024n * 1024n),
+  new Uint8Array(36),
+  encodeU64(100n * 1024n * 1024n * 1024n),
+  Uint8Array.from([1, 0]),
+  encodeU64(bigCode.length),
+  bigCode,
+  encodeU64(0)
+);
 
-const pocs = [
-  { name: "BUG-SEC-01 (u64 wrap prog_len)", data: pocSec01 },
-  { name: "BUG-SEC-02 (wasm32 u32 wrap prog_len)", data: pocSec02 },
-  { name: "BUG-SEC-03 (wasm32 READ_CH_I32LE off+4 wrap)", data: pocSec03 },
-];
-
-console.log("=== 32-Bit WebAssembly Security Regression & Fuzz Suite ===");
-let wasmTraps = 0;
-for (const p of pocs) {
-  try {
-    const res = runDecompress(p.data);
-    if (res.rc === 0 || res.meta.ok) {
-      throw new Error(`PoC ${p.name} unexpectedly succeeded!`);
-    }
-    console.log(`  [PASS] ${p.name} -> cleanly rejected (${res.meta.error})`);
-  } catch (err) {
-    wasmTraps++;
-    console.error(`  [FAIL TRAP] ${p.name} -> ${err}`);
+// Parse CLI args: `node web/fuzz_wasm.mjs [iters] [--out report.json]`
+const args = process.argv.slice(2);
+let iters = 10000;
+let outPath = null;
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === "--out" && i + 1 < args.length) {
+    outPath = args[++i];
+  } else if (/^\d+$/.test(args[i])) {
+    iters = Number(args[i]);
   }
 }
 
-// 2. Load real `.kol` seeds from web/samples/ and run 10,000 boundary-mutated Wasm32 fuzz inputs
+// Load real `.kol` seeds from web/samples/
 const seeds = [];
 if (fs.existsSync(samplesDir)) {
   for (const f of fs.readdirSync(samplesDir)) {
@@ -150,53 +193,178 @@ const boundaryVarints = [
   Uint8Array.from([0xfe, 0xff, 0xff, 0xff, 0x07]),
 ];
 
-const iters = Number(process.argv[2] || 10000);
-const t0 = performance.now();
-const errHist = {};
-for (let i = 0; i < iters; i++) {
-  const base = seeds[nextU32() % seeds.length];
-  let mut = new Uint8Array(base);
-  const strat = nextU32() % 6;
-  if (strat === 0 && mut.length > 0) {
-    const flips = 1 + (nextU32() % 4);
-    for (let k = 0; k < flips; k++) {
-      const p = nextU32() % mut.length;
-      mut[p] ^= 1 << (nextU32() % 8);
+async function fuzzBinary(label, wasmFile) {
+  const fullPath = path.join(__dirname, wasmFile);
+  if (!fs.existsSync(fullPath)) {
+    throw new Error(`Missing Wasm binary: ${fullPath}`);
+  }
+  const { wasmBytes } = await loadExports(fullPath);
+
+  console.log(`\n=== Wasm32 Fuzz & PoC Suite: ${label} (${wasmFile}, ${wasmBytes.toLocaleString()} B) ===`);
+  let wasmTraps = 0;
+  let ramViolations = 0;
+  const pocResults = [];
+
+  const pocs = [
+    { name: "BUG-SEC-01 (u64 wrap prog_len)", data: pocSec01, maxOut: 1024 * 1024 },
+    { name: "BUG-SEC-02 (wasm32 u32 wrap prog_len)", data: pocSec02, maxOut: 1024 * 1024 },
+    { name: "BUG-SEC-03 (wasm32 READ_CH_I32LE off+4 wrap)", data: pocSec03, maxOut: 1024 * 1024 },
+    { name: "BUG-NEW-SEC-05 (LiftMode::None 2-ch smuggling)", data: pocNewSec05, maxOut: 1024 * 1024 },
+    { name: "BUG-NEW-SEC-06 (61 B 250 MiB OOM bomb)", data: pocNewSec06, maxOut: MB250 },
+    { name: "BUG-NEW-SEC-07 (ChunkedStream empty-chunk DoS)", data: pocNewSec07, maxOut: 1024 * 1024 },
+    { name: "BUG-NEW-SEC-08 (50 KB rejected disasm bomb)", data: pocNewSec08, maxOut: 1024 * 1024, checkDisasm: true },
+  ];
+
+  for (const p of pocs) {
+    try {
+      const { exports: exPoc } = await loadExports(fullPath);
+      const res = runDecompress(exPoc, p.data, p.maxOut);
+      const rejected = res.rc !== 0 && res.meta.ok === false;
+      const disasmOk = !p.checkDisasm || res.disasmLen <= 2;
+      const ramCap = 4 * p.maxOut + 16 * 1024 * 1024;
+      const ramOk = res.wasmMemBytes <= ramCap;
+      if (!rejected || !disasmOk || !ramOk) {
+        wasmTraps++;
+        console.error(
+          `  [FAIL] ${p.name}: rejected=${rejected} disasmLen=${res.disasmLen} mem=${res.wasmMemBytes} cap=${ramCap}`
+        );
+      } else {
+        console.log(
+          `  [PASS] ${p.name} -> rejected (${res.meta.error}), disasmLen=${res.disasmLen}, mem=${(
+            res.wasmMemBytes /
+            (1024 * 1024)
+          ).toFixed(2)} MiB`
+        );
+      }
+      pocResults.push({
+        name: p.name,
+        rejected,
+        disasm_len: res.disasmLen,
+        wasm_mem_bytes: res.wasmMemBytes,
+        error: res.meta.error,
+      });
+    } catch (err) {
+      wasmTraps++;
+      console.error(`  [FAIL TRAP] ${p.name} -> ${err}`);
+      pocResults.push({ name: p.name, trapped: true, error: String(err) });
     }
-  } else if (strat === 1 && mut.length > 0) {
-    mut = mut.slice(0, nextU32() % mut.length);
-  } else if (strat === 2 && mut.length > 52) {
-    const p = 52 + (nextU32() % (mut.length - 52));
-    const bv = boundaryVarints[nextU32() % boundaryVarints.length];
-    const head = mut.slice(0, p);
-    const tail = mut.slice(Math.min(mut.length, p + bv.length));
-    mut = concatBytes(head, bv, tail, new Uint8Array(64));
-  } else if (strat === 3 && mut.length >= 52) {
-    mut[48 + (nextU32() % 4)] ^= 0x55;
-  } else if (strat === 4) {
-    const len = nextU32() % 180;
-    mut = new Uint8Array(len);
-    for (let k = 0; k < len; k++) mut[k] = nextU32() & 0xff;
-  } else if (mut.length >= 16) {
-    mut.set(u64le((BigInt(nextU32()) << 32n) | BigInt(nextU32())), 8);
   }
 
-  try {
-    const res = runDecompress(mut, 256 * 1024);
-    const tag = res.meta.ok ? "OkValid" : String(res.meta.error).split("(")[0].split(" ")[0];
-    errHist[tag] = (errHist[tag] || 0) + 1;
-  } catch (err) {
-    wasmTraps++;
-    console.error(`  [TRAP @ iter ${i}] ${err}`);
-    break;
+  // Fresh instance for main fuzz loop so strict `4 * maxOut + 16 MiB` RAM ceiling applies cleanly!
+  const { exports: ex } = await loadExports(fullPath);
+  const fuzzMaxOut = 256 * 1024;
+  const ramCeiling = 4 * fuzzMaxOut + 16 * 1024 * 1024; // 17 MiB strict ceiling!
+
+  let seed = 0x20261209;
+  function nextU32() {
+    seed ^= (seed << 13) >>> 0;
+    seed ^= seed >>> 17;
+    seed ^= (seed << 5) >>> 0;
+    return seed >>> 0;
   }
+
+  const t0 = performance.now();
+  const errHist = {};
+  let peakMemBytes = ex.memory.buffer.byteLength;
+
+  for (let i = 0; i < iters; i++) {
+    const base = seeds[nextU32() % seeds.length];
+    let mut = new Uint8Array(base);
+    const strat = nextU32() % 7;
+    if (strat === 0 && mut.length > 0) {
+      const flips = 1 + (nextU32() % 4);
+      for (let k = 0; k < flips; k++) {
+        const p = nextU32() % mut.length;
+        mut[p] ^= 1 << (nextU32() % 8);
+      }
+    } else if (strat === 1 && mut.length > 0) {
+      mut = mut.slice(0, nextU32() % mut.length);
+    } else if (strat === 2 && mut.length > 52) {
+      const p = 52 + (nextU32() % (mut.length - 52));
+      const bv = boundaryVarints[nextU32() % boundaryVarints.length];
+      const head = mut.slice(0, p);
+      const tail = mut.slice(Math.min(mut.length, p + bv.length));
+      mut = concatBytes(head, bv, tail, new Uint8Array(64));
+    } else if (strat === 3 && mut.length >= 52) {
+      mut[48 + (nextU32() % 4)] ^= 0x55;
+    } else if (strat === 4) {
+      const len = nextU32() % 180;
+      mut = new Uint8Array(len);
+      for (let k = 0; k < len; k++) mut[k] = nextU32() & 0xff;
+    } else if (strat === 5) {
+      // Trailing bytes smuggling mutation
+      mut = concatBytes(mut, Uint8Array.from([0xaa, 0xbb]));
+    } else if (mut.length >= 16) {
+      mut.set(u64le((BigInt(nextU32()) << 32n) | BigInt(nextU32())), 8);
+    }
+
+    try {
+      const res = runDecompress(ex, mut, fuzzMaxOut);
+      if (res.wasmMemBytes > peakMemBytes) peakMemBytes = res.wasmMemBytes;
+      if (res.wasmMemBytes > ramCeiling) {
+        ramViolations++;
+        console.error(
+          `  [RAM CEILING VIOLATION @ iter ${i}] mem=${res.wasmMemBytes} > cap=${ramCeiling}`
+        );
+        break;
+      }
+      const tag = res.meta.ok ? "OkValid" : String(res.meta.error).split("(")[0].split(" ")[0];
+      errHist[tag] = (errHist[tag] || 0) + 1;
+    } catch (err) {
+      wasmTraps++;
+      console.error(`  [TRAP @ iter ${i}] ${err}`);
+      break;
+    }
+  }
+
+  const dtMs = performance.now() - t0;
+  const rate = Math.round(iters / (dtMs / 1000));
+  console.log(
+    `  Fuzz (${label}): ${iters.toLocaleString()} inputs in ${dtMs.toFixed(1)} ms (${rate.toLocaleString()} inputs/s) | Traps: ${wasmTraps} | RAM violations: ${ramViolations} | Peak RAM: ${(
+      peakMemBytes /
+      (1024 * 1024)
+    ).toFixed(2)} MiB (cap ${(ramCeiling / (1024 * 1024)).toFixed(2)} MiB)`
+  );
+  console.log("  Trap histogram:", errHist);
+
+  return {
+    label,
+    wasm_file: wasmFile,
+    wasm_bytes: wasmBytes,
+    iters,
+    elapsed_ms: Number(dtMs.toFixed(2)),
+    inputs_per_sec: rate,
+    wasm_traps: wasmTraps,
+    ram_violations: ramViolations,
+    peak_wasm_mem_bytes: peakMemBytes,
+    ram_ceiling_bytes: ramCeiling,
+    poc_results: pocResults,
+    trap_histogram: errHist,
+  };
 }
 
-const dtMs = performance.now() - t0;
-console.log(
-  `Wasm32 Fuzz: ${iters.toLocaleString()} inputs in ${dtMs.toFixed(1)} ms (${Math.round(
-    iters / (dtMs / 1000)
-  ).toLocaleString()} inputs/s) | Traps: ${wasmTraps}`
-);
-console.log("Trap histogram:", errHist);
-if (wasmTraps > 0) process.exit(1);
+const rMin = await fuzzBinary("C_wasm_minimal", "kol_wasm.wasm");
+const rFull = await fuzzBinary("C_wasm_full", "kol_wasm_full.wasm");
+
+const summary = {
+  experiment_id: "EXP-012b_wasm32_fuzz",
+  iters_per_binary: iters,
+  total_wasm_inputs: iters * 2,
+  all_passed:
+    rMin.wasm_traps === 0 &&
+    rMin.ram_violations === 0 &&
+    rFull.wasm_traps === 0 &&
+    rFull.ram_violations === 0,
+  minimal: rMin,
+  full: rFull,
+};
+
+if (outPath) {
+  fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
+  fs.writeFileSync(outPath, JSON.stringify(summary, null, 2) + "\n", "utf8");
+  console.log(`\nSaved Wasm32 fuzz report -> ${outPath}`);
+}
+
+if (!summary.all_passed) {
+  process.exit(1);
+}

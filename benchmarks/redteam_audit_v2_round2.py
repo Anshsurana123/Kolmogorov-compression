@@ -386,15 +386,16 @@ def check_perf_bug_01_mod_delta_zstd_no_zigzag() -> dict:
     zz = ((d1.astype(np.int64) << 1) ^ (d1.astype(np.int64) >> 31)).astype(np.uint32)
     z_zz = len(zstd.ZstdCompressor(level=19).compress(zz.view(np.uint8).reshape(n, 4).T.tobytes()))
     st_rust = eval_channel_bytes(arr.tobytes(), 4, bytes([Op.HALT]), allow_v2=True, allow_zstd=True)
+    rust_bytes = int(st_rust.get("residual_bytes", 10**9))
     return {
         "bug_id": "PERF-BUG-01",
         "severity": "HIGH",
-        "reproduced": z_zz < z_signed,
+        "reproduced": rust_bytes > z_zz + 256,
         "signed_d1_shuf_zstd19_bytes": z_signed,
         "zigzag_d1_shuf_zstd19_bytes": z_zz,
         "savings_pct": round((1.0 - z_zz / z_signed) * 100.0, 2),
         "rust_eval_codec": st_rust.get("codec"),
-        "rust_eval_bytes": st_rust.get("residual_bytes"),
+        "rust_eval_bytes": rust_bytes,
     }
 
 
@@ -413,9 +414,16 @@ def check_q64_constants_positive_audit() -> dict:
 
 
 def main() -> None:
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", type=Path, default=REPO_ROOT / "evidence" / "runs" / "EXP-010_post_v02_round2_audit.json")
+    ap.add_argument("--exp-id", default="EXP-010")
+    args = ap.parse_args()
+
     smug = check_bug_new_sec_04_05_09_smuggling()
     report = {
-        "experiment_id": "EXP-010",
+        "experiment_id": args.exp_id,
         "title": "Post-v0.2 Round-2 Adversarial Security, Compiler, Spec, and Codec Audit",
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "git_sha": _git_sha(),
@@ -439,7 +447,7 @@ def main() -> None:
         "total_reproduced": reproduced_count,
     }
 
-    out_path = REPO_ROOT / "evidence" / "runs" / "EXP-010_post_v02_round2_audit.json"
+    out_path = args.out
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {out_path} ({reproduced_count}/{len(report['checks'])} defects reproduced)")

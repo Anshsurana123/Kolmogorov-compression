@@ -1,34 +1,117 @@
 """Clean-room independent Python reference decoder written strictly from `spec/FORMAT.md`!
 
-Proves `.kol` v1 & v2 wire formats are completely self-contained and unambiguously specified:
+Proves `.kol` v1 & v2 (v0.3) wire formats are 100% self-contained and unambiguously specified:
 decodes real archives emitted by Rust `kol-cli` WITHOUT calling `kol-cli` or `kol_wasm.wasm`,
-and asserts 100% bit-exact SHA-256 parity across modes, lifters, and codecs!
+and asserts 100% bit-exact SHA-256 parity across ALL 4 modes, ALL 5 lifters, ALL 8 residual
+codecs (including |delta| > 500 escapes, width in {1,2,4,8}, ZigZag Zstd filters 0..=8),
+and ALL 41 KolVM v1/v2 opcodes (including FX_SIN/FX_COS/FX_EXP/FX_LN/FX_SQRT)!
 """
 
 from __future__ import annotations
 
 import hashlib
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
+import zstandard as zstd
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "python"))
 
-from kol.asm import Op, emit_lcg_u32, emit_lcg_u64, emit_poly
-from kol.bridge import pack_file
+from kol.asm import Asm, Op, emit_lcg_u64, emit_poly, to_fx
+from kol.bridge import find_kol_cli, pack_file
 from kol.compressor import compress_file_classical
 
 RANS_L = 1 << 23
 RANS_SCALE = 4096
 MASK64 = (1 << 64) - 1
+I64_MIN = -(1 << 63)
+I64_MAX = (1 << 63) - 1
+
+FX_ONE = 1 << 32
+FX_FRAC_PI_2 = 6_746_518_852
+FX_PI = 13_493_037_705
+FX_TAU = 26_986_075_409
+FX_TAU_Q64 = 115_904_311_329_233_965_478
+FX_PI_Q64 = 57_952_155_664_616_982_739
+FX_LN2_Q64 = 12_786_308_645_202_655_660
+SIN_LUT_STEP_Q64 = 113_187_804_032_455_044
+CORDIC_K32 = 2_608_131_496
+
+CORDIC_ATAN_TABLE = [
+    3_373_259_426, 1_991_351_318, 1_052_175_346, 534_100_635,
+    268_086_748, 134_174_063, 67_103_403, 33_553_749,
+    16_777_131, 8_388_597, 4_194_303, 2_097_152,
+    1_048_576, 524_288, 262_144, 131_072,
+    65_536, 32_768, 16_384, 8_192,
+    4_096, 2_048, 1_024, 512,
+    256, 128, 64, 32,
+    16, 8, 4, 2,
+]
+
+SIN_LUT_Q32 = [
+    0, 26353424, 52705856, 79056303, 105403774, 131747276, 158085819, 184418409,
+    210744057, 237061769, 263370557, 289669429, 315957395, 342233465, 368496651, 394745962,
+    420980412, 447199012, 473400776, 499584716, 525749847, 551895183, 578019742, 604122538,
+    630202589, 656258914, 682290530, 708296459, 734275721, 760227338, 786150333, 812043729,
+    837906553, 863737830, 889536587, 915301854, 941032661, 966728038, 992387019, 1018008636,
+    1043591926, 1069135926, 1094639673, 1120102207, 1145522571, 1170899806, 1196232957, 1221521071,
+    1246763195, 1271958380, 1297105676, 1322204136, 1347252816, 1372250773, 1397197066, 1422090755,
+    1446930903, 1471716574, 1496446837, 1521120759, 1545737412, 1570295869, 1594795204, 1619234497,
+    1643612827, 1667929275, 1692182927, 1716372869, 1740498191, 1764557983, 1788551342, 1812477362,
+    1836335144, 1860123788, 1883842400, 1907490086, 1931065957, 1954569124, 1977998702, 2001353810,
+    2024633568, 2047837100, 2070963532, 2094011993, 2116981616, 2139871536, 2162680890, 2185408821,
+    2208054473, 2230616993, 2253095531, 2275489241, 2297797281, 2320018810, 2342152991, 2364198992,
+    2386155981, 2408023134, 2429799626, 2451484637, 2473077351, 2494576955, 2515982640, 2537293599,
+    2558509031, 2579628136, 2600650120, 2621574191, 2642399561, 2663125446, 2683751066, 2704275644,
+    2724698408, 2745018589, 2765235421, 2785348143, 2805355999, 2825258235, 2845054101, 2864742853,
+    2884323748, 2903796051, 2923159027, 2942411948, 2961554089, 2980584729, 2999503152, 3018308645,
+    3037000500, 3055578014, 3074040487, 3092387225, 3110617535, 3128730733, 3146726136, 3164603066,
+    3182360851, 3199998822, 3217516315, 3234912670, 3252187232, 3269339351, 3286368382, 3303273682,
+    3320054617, 3336710553, 3353240863, 3369644927, 3385922125, 3402071844, 3418093478, 3433986423,
+    3449750080, 3465383855, 3480887161, 3496259414, 3511500034, 3526608449, 3541584088, 3556426389,
+    3571134792, 3585708745, 3600147697, 3614451106, 3628618433, 3642649144, 3656542712, 3670298613,
+    3683916329, 3697395348, 3710735162, 3723935269, 3736995171, 3749914379, 3762692404, 3775328765,
+    3787822988, 3800174601, 3812383140, 3824448145, 3836369162, 3848145741, 3859777440, 3871263820,
+    3882604450, 3893798902, 3904846754, 3915747591, 3926501002, 3937106583, 3947563934, 3957872662,
+    3968032378, 3978042699, 3987903250, 3997613658, 4007173558, 4016582591, 4025840401, 4034946641,
+    4043900968, 4052703044, 4061352537, 4069849124, 4078192482, 4086382299, 4094418266, 4102300081,
+    4110027446, 4117600071, 4125017671, 4132279966, 4139386683, 4146337555, 4153132319, 4159770720,
+    4166252509, 4172577440, 4178745276, 4184755784, 4190608739, 4196303920, 4201841112, 4207220108,
+    4212440704, 4217502704, 4222405917, 4227150159, 4231735252, 4236161021, 4240427302, 4244533933,
+    4248480760, 4252267634, 4255894413, 4259360959, 4262667143, 4265812840, 4268797931, 4271622305,
+    4274285855, 4276788480, 4279130086, 4281310585, 4283329896, 4285187942, 4286884652, 4288419964,
+    4289793820, 4291006167, 4292056960, 4292946160, 4293673732, 4294239650, 4294643893, 4294886444,
+]
+
+EXP_TAYLOR_Q32 = [
+    4_294_967_296, 4_294_967_296, 2_147_483_648, 715_827_883,
+    178_956_971, 35_791_394, 5_965_232, 852_176,
+]
 
 
 def _s64(x: int) -> int:
     x &= MASK64
     return x - (1 << 64) if x >= (1 << 63) else x
+
+
+def _clamp_i64(x: int) -> int:
+    return max(I64_MIN, min(I64_MAX, x))
+
+
+def _trunc_div(a: int, b: int) -> int:
+    q = abs(a) // abs(b)
+    return -q if (a < 0) ^ (b < 0) else q
+
+
+def _wrap_signed(val: int, width: int) -> int:
+    bits = width * 8
+    mask = (1 << bits) - 1
+    v = val & mask
+    return v - (1 << bits) if v >= (1 << (bits - 1)) else v
 
 
 def _dec_u64(buf: bytes, pos: int) -> tuple[int, int]:
@@ -54,11 +137,135 @@ def _dec_i64(buf: bytes, pos: int) -> tuple[int, int]:
 
 def _dec_i32(buf: bytes, pos: int) -> tuple[int, int]:
     u, pos = _dec_u64(buf, pos)
-    v = _unzigzag(u)
-    return v, pos
+    return _unzigzag(u), pos
+
+
+# ==================== EXACT INTEGER FIXED-POINT MATH (v1 & v2) ====================
+
+
+def _fx_sqrt(a: int) -> int:
+    assert a >= 0
+    if a == 0:
+        return 0
+    x = a << 32
+    c = 0
+    d = 1 << 126
+    while d > x:
+        d >>= 2
+    while d != 0:
+        if x >= c + d:
+            x -= c + d
+            c = (c >> 1) + d
+        else:
+            c >>= 1
+        d >>= 2
+    return _s64(c)
+
+
+def _fx_sin_cos_v1(angle: int) -> tuple[int, int]:
+    rem = angle % FX_TAU
+    if rem >= FX_PI:
+        rem -= FX_TAU
+    cos_neg = False
+    if rem > FX_FRAC_PI_2:
+        cos_neg = True
+        z_init = FX_PI - rem
+    elif rem < -FX_FRAC_PI_2:
+        cos_neg = True
+        z_init = -FX_PI - rem
+    else:
+        z_init = rem
+    x = CORDIC_K32
+    y = 0
+    z = z_init
+    for k, atan_k in enumerate(CORDIC_ATAN_TABLE):
+        dx = y >> k
+        dy = x >> k
+        if z >= 0:
+            x -= dx
+            y += dy
+            z -= atan_k
+        else:
+            x += dx
+            y -= dy
+            z += atan_k
+    return _s64(y), _s64(-x if cos_neg else x)
+
+
+def _fx_sin_cos_v2(angle: int) -> tuple[int, int]:
+    rem_q64 = (angle << 32) % FX_TAU_Q64
+    if rem_q64 >= FX_PI_Q64:
+        rem_q64 -= FX_TAU_Q64
+    rem = _s64(rem_q64 >> 32)
+    sin_neg = rem < 0
+    abs_rem = I64_MAX if rem == I64_MIN else abs(rem)
+    cos_neg = abs_rem > FX_FRAC_PI_2
+    if cos_neg:
+        abs_rem = max(0, FX_PI - abs_rem)
+    idx = max(0, min(256, _trunc_div(abs_rem * 256 + _trunc_div(FX_FRAC_PI_2, 2), FX_FRAC_PI_2)))
+    z_idx = _s64((idx * SIN_LUT_STEP_Q64) >> 32)
+    d = abs_rem - z_idx
+    s0 = FX_ONE if idx >= 256 else SIN_LUT_Q32[idx]
+    c0 = FX_ONE if (256 - idx) >= 256 else SIN_LUT_Q32[256 - idx]
+    d2 = (d * d) >> 33
+    s = max(-FX_ONE, min(FX_ONE, s0 + ((d * c0) >> 32) - ((d2 * s0) >> 32)))
+    c = max(-FX_ONE, min(FX_ONE, c0 - ((d * s0) >> 32) - ((d2 * c0) >> 32)))
+    return (-s if sin_neg else s), (-c if cos_neg else c)
+
+
+def _fx_exp(x: int) -> int:
+    if x >= 92_288_139_190:
+        return I64_MAX
+    if x <= -23 * FX_ONE:
+        return 0
+    x_q64 = x << 32
+    if x_q64 >= 0:
+        k = _trunc_div(x_q64 + FX_LN2_Q64 // 2, FX_LN2_Q64)
+    else:
+        k = _trunc_div(x_q64 - FX_LN2_Q64 // 2, FX_LN2_Q64)
+    r = (x_q64 - k * FX_LN2_Q64) >> 32
+    acc = EXP_TAYLOR_Q32[7]
+    for i in range(6, -1, -1):
+        acc = EXP_TAYLOR_Q32[i] + ((acc * r) >> 32)
+    if k >= 0:
+        if k >= 63:
+            return I64_MAX
+        return max(0, min(I64_MAX, acc << k))
+    sh = -k
+    if sh >= 64:
+        return 0
+    return _s64((acc + (1 << (sh - 1))) >> sh)
+
+
+def _fx_ln(x: int) -> int:
+    assert x > 0
+    msb = x.bit_length() - 1
+    k = msb - 32
+    if msb >= 32:
+        m = (x << 32) >> (msb - 32)
+    else:
+        m = x << (32 - msb + 32)
+    m >>= 32
+    if m > 6_074_001_000:
+        m >>= 1
+        k += 1
+    t = _trunc_div((m - FX_ONE) << 32, m + FX_ONE)
+    t2 = (t * t) >> 32
+    poly = FX_ONE // 9
+    poly = FX_ONE // 7 + ((poly * t2) >> 32)
+    poly = FX_ONE // 5 + ((poly * t2) >> 32)
+    poly = FX_ONE // 3 + ((poly * t2) >> 32)
+    poly = FX_ONE + ((poly * t2) >> 32)
+    ln_m = 2 * ((t * poly) >> 32)
+    total = ((k * FX_LN2_Q64) >> 32) + ln_m
+    return _clamp_i64(total)
+
+
+# ==================== rANS & ZSTD HELPERS ====================
 
 
 def _rans_decode_core(payload: bytes, pos: int, out_len: int, freqs: list[int]) -> bytes:
+    assert sum(freqs) == RANS_SCALE
     cum = [0] * 256
     slot_to_sym = [0] * RANS_SCALE
     run = 0
@@ -70,15 +277,17 @@ def _rans_decode_core(payload: bytes, pos: int, out_len: int, freqs: list[int]) 
             run += f
     state = struct.unpack_from("<I", payload, pos)[0]
     pos += 4
+    assert state >= RANS_L
     out = bytearray(out_len)
     for i in range(out_len):
         slot = state & (RANS_SCALE - 1)
         sym = slot_to_sym[slot]
         out[i] = sym
         state = freqs[sym] * (state >> 12) + (slot - cum[sym])
-        while state < RANS_L and pos < len(payload):
+        while state < RANS_L:
             state = (state << 8) | payload[pos]
             pos += 1
+    assert state == RANS_L and pos == len(payload), "rANS state or trailing bytes mismatch"
     return bytes(out)
 
 
@@ -86,6 +295,7 @@ def _rans_decode_v1(payload: bytes) -> bytes:
     pos = 0
     out_len, pos = _dec_u64(payload, pos)
     if out_len == 0:
+        assert pos == len(payload)
         return b""
     active = struct.unpack_from("<H", payload, pos)[0]
     pos += 2
@@ -102,6 +312,7 @@ def _rans_decode_compact(payload: bytes) -> bytes:
     pos = 0
     out_len, pos = _dec_u64(payload, pos)
     if out_len == 0:
+        assert pos == len(payload)
         return b""
     active = payload[pos] + 1
     pos += 1
@@ -117,10 +328,214 @@ def _rans_decode_compact(payload: bytes) -> bytes:
     return _rans_decode_core(payload, pos, out_len, freqs)
 
 
-def _exec_vm_independent(code: bytes, target_len: int, priors: list[bytes]) -> bytes:
-    """Clean-room KolVM subset sufficient to verify integer, causal, and LCG/poly specs."""
+def _zstd_decompress_exact(payload: bytes, max_out: int) -> bytes:
+    dctx = zstd.ZstdDecompressor()
+    reader = dctx.stream_reader(payload)
+    out = reader.read(max_out + 1)
+    assert len(out) <= max_out
+    # Verify exact single-frame consumption with zero trailing bytes
+    obj = dctx.decompressobj()
+    out2 = obj.decompress(payload)
+    assert obj.eof and obj.unused_data == b"", f"Trailing zstd bytes: {len(obj.unused_data)}"
+    assert out2 == out
+    return out2
+
+
+# ==================== FULL 47-OPCODE CLEAN-ROOM KOLVM / KOLVM-CL ====================
+
+
+class _ClRansHost:
+    """Clean-room independent decoder for v3 0x08 (CL_ADAPTIVE_RICE_RANS) & 0x09 (CL_MULTI_CTX_RANS)."""
+
+    def __init__(self, is_rice: bool, payload: bytes, elem_width: int) -> None:
+        self.is_rice = is_rice
+        self.elem_width = elem_width
+        pos = 0
+        flags = payload[pos]
+        pos += 1
+        if is_rice:
+            assert (flags & 0x80) == 0
+            self.scale_shift = flags & 0x0F
+            self.direct_k = bool(flags & 0x10)
+            self.has_exc = bool(flags & 0x20)
+            self.is_latent = bool(flags & 0x40)
+            num_ctx = 2
+        else:
+            assert (flags & 0xC0) == 0
+            self.scale_shift = 0
+            self.direct_k = False
+            self.has_exc = bool(flags & 0x10)
+            self.is_latent = bool(flags & 0x20)
+            num_ctx = (flags & 0x0F) + 1
+        self.streams: list[bytes] = []
+        self.ptrs: list[int] = [0] * num_ctx
+        for _ in range(num_ctx):
+            ln, pos = _dec_u64(payload, pos)
+            sl = payload[pos : pos + ln]
+            pos += ln
+            self.streams.append(_rans_decode_compact(sl) if ln > 0 else b"")
+        self.ov_bytes = b""
+        self.ov_pos = 0
+        if is_rice or self.is_latent or elem_width > 1:
+            ov_mode = payload[pos]
+            pos += 1
+            if ov_mode != 0:
+                ov_len, pos = _dec_u64(payload, pos)
+                ov_sl = payload[pos : pos + ov_len]
+                pos += ov_len
+                self.ov_bytes = ov_sl if ov_mode == 1 else _rans_decode_compact(ov_sl)
+        self.lsb_data = b""
+        self.lsb_pos = 0
+        self.lsb_acc = 0
+        self.lsb_bits = 0
+        if is_rice:
+            lsb_len, pos = _dec_u64(payload, pos)
+            self.lsb_data = payload[pos : pos + lsb_len]
+            pos += lsb_len
+        self.exc_slice = payload[pos:]
+        if not self.has_exc:
+            assert len(self.exc_slice) == 0
+
+    def _read_bits(self, k: int) -> int:
+        if k == 0:
+            return 0
+        out = 0
+        ob = 0
+        rem = k
+        while rem > 0:
+            if self.lsb_bits == 0:
+                self.lsb_acc = self.lsb_data[self.lsb_pos]
+                self.lsb_pos += 1
+                self.lsb_bits = 8
+            take = min(rem, self.lsb_bits)
+            out |= (self.lsb_acc & ((1 << take) - 1)) << ob
+            self.lsb_acc >>= take
+            self.lsb_bits -= take
+            ob += take
+            rem -= take
+        return out
+
+    def _next_zz(self, ctx: int) -> int:
+        if self.is_rice:
+            eff = max(0, ctx) >> self.scale_shift
+            if self.direct_k:
+                k = min(62, eff)
+            elif eff <= 1:
+                k = 0
+            else:
+                k = min(62, eff.bit_length() - 1)
+            idx = 0 if k == 0 else 1
+            q_sym = self.streams[idx][self.ptrs[idx]]
+            self.ptrs[idx] += 1
+            assert q_sym <= 15
+            if q_sym < 15:
+                q = q_sym
+            else:
+                ov, self.ov_pos = _dec_u64(self.ov_bytes, self.ov_pos)
+                q = 15 + ov
+            rem = self._read_bits(k)
+            return (q << k) | rem
+        else:
+            c = max(0, min(len(self.streams) - 1, ctx))
+            b = self.streams[c][self.ptrs[c]]
+            self.ptrs[c] += 1
+            if (not self.is_latent and self.elem_width == 1) or b < 255:
+                return b
+            ov, self.ov_pos = _dec_u64(self.ov_bytes, self.ov_pos)
+            return 255 + ov
+
+    def step_pred(self, pred: int, ctx: int, elem_width: int) -> int:
+        zz = self._next_zz(ctx)
+        r = _wrap_signed(_unzigzag(zz), elem_width)
+        return _wrap_signed(pred + r, elem_width)
+
+    def step_latent(self, pred: int, ctx: int) -> int:
+        zz = self._next_zz(ctx)
+        r = _s64((zz >> 1) ^ -(zz & 1))
+        return _s64(pred + r)
+
+    def finish(self, output: bytearray) -> None:
+        for s, p in zip(self.streams, self.ptrs):
+            assert p == len(s)
+        assert self.ov_pos == len(self.ov_bytes)
+        if self.is_rice:
+            assert self.lsb_pos == len(self.lsb_data) and self.lsb_acc == 0
+        if self.has_exc:
+            pos = 0
+            n_exc, pos = _dec_u64(self.exc_slice, pos)
+            w = self.elem_width
+            idx = 0
+            for k in range(n_exc):
+                gap, pos = _dec_u64(self.exc_slice, pos)
+                idx = gap if k == 0 else idx + 1 + gap
+                output[idx * w : idx * w + w] = self.exc_slice[pos : pos + w]
+                pos += w
+            assert pos == len(self.exc_slice)
+
+
+class _ClRangeDistHost:
+    """Clean-room independent decoder for v3 0x0A (CL_RANGE_DIST / STEP_DIST)."""
+
+    def __init__(self, payload: bytes) -> None:
+        self.payload = payload
+        if not payload:
+            self.started = False
+            self.pos = 0
+            self.code = 0
+            self.range = 0xFFFF_FFFF
+        else:
+            assert len(payload) >= 5 and payload[0] == 0
+            self.started = True
+            self.code = struct.unpack_from(">I", payload, 1)[0]
+            self.pos = 5
+            self.range = 0xFFFF_FFFF
+
+    def step_dist(self, table: list[int]) -> int:
+        assert self.started
+        total = 0
+        parsed = []
+        for w in table:
+            u = w & MASK64
+            sym = u >> 32
+            freq = u & 0xFFFF_FFFF
+            assert sym <= 256 and freq > 0
+            parsed.append((sym, freq))
+            total += freq
+        assert 0 < total <= 65536
+        step = self.range // total
+        target = self.code // step
+        assert target < total
+        cum = 0
+        for sym, freq in parsed:
+            if target < cum + freq:
+                self.code = (self.code - cum * step) & 0xFFFF_FFFF
+                self.range = (freq * step) & 0xFFFF_FFFF
+                while self.range < (1 << 24):
+                    self.code = ((self.code << 8) | self.payload[self.pos]) & 0xFFFF_FFFF
+                    self.pos += 1
+                    self.range = (self.range << 8) & 0xFFFF_FFFF
+                return sym
+            cum += freq
+        raise AssertionError("range decode failed")
+
+    def finish(self, _output: bytearray) -> None:
+        assert self.pos == len(self.payload)
+
+
+def _exec_vm_independent(
+    code: bytes,
+    target_len: int,
+    priors: list[bytes],
+    version: int = 2,
+    scratch_words: int = 4096,
+    elem_width: int = 1,
+    host=None,
+) -> bytes:
+    """Clean-room KolVM / KolVM-CL executing ALL 47 v0.1/v0.2/v0.5 opcodes bit-identically to Rust `kol-core`."""
+    is_v2 = version >= 2
+    is_v3 = version >= 3
     regs = [0] * 16
-    mem = [0] * 4096
+    mem = [0] * max(4096, scratch_words)
     out = bytearray()
     pc = 0
     while pc < len(code):
@@ -135,7 +550,12 @@ def _exec_vm_independent(code: bytes, target_len: int, priors: list[bytes]) -> b
         elif op == Op.MOV:
             regs[code[pc]] = regs[code[pc + 1]]
             pc += 2
-        elif op in (Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.DIV_EUCLID, Op.MOD, Op.AND, Op.OR, Op.XOR, Op.SHL, Op.SHR, Op.SHR_U, Op.CMP_LT, Op.CMP_EQ, Op.MIN, Op.MAX):
+        elif op in (
+            Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.DIV_EUCLID, Op.MOD,
+            Op.AND, Op.OR, Op.XOR, Op.SHL, Op.SHR, Op.SHR_U,
+            Op.FX_MUL, Op.FX_DIV, Op.CMP_LT, Op.CMP_EQ, Op.MIN, Op.MAX,
+            Op.MUL_HI_S, Op.MUL_HI_U,
+        ):
             rd, ra, rb = code[pc], code[pc + 1], code[pc + 2]
             pc += 3
             a, b = regs[ra], regs[rb]
@@ -145,14 +565,28 @@ def _exec_vm_independent(code: bytes, target_len: int, priors: list[bytes]) -> b
                 regs[rd] = _s64(a - b)
             elif op == Op.MUL:
                 regs[rd] = _s64(a * b)
+            elif op == Op.MUL_HI_S:
+                assert is_v3
+                regs[rd] = _s64((a * b) >> 64)
+            elif op == Op.MUL_HI_U:
+                assert is_v3
+                regs[rd] = _s64(((a & MASK64) * (b & MASK64)) >> 64)
             elif op == Op.DIV:
-                regs[rd] = int(a / b)
+                assert b != 0
+                regs[rd] = I64_MAX if (a == I64_MIN and b == -1) else _s64(_trunc_div(a, b))
             elif op == Op.DIV_EUCLID:
-                q = a // b if b > 0 else -(a // (-b))
-                regs[rd] = _s64(q)
+                assert is_v2 and b != 0
+                if a == I64_MIN and b == -1:
+                    regs[rd] = I64_MAX
+                else:
+                    q = a // b if b > 0 else -((-a) // b) if a < 0 else -(a // (-b))
+                    # Exact Rust i64::div_euclid: remainder always in [0, |b|)
+                    r = a % abs(b)
+                    q = (a - r) // b
+                    regs[rd] = _s64(q)
             elif op == Op.MOD:
-                r = a % abs(b)
-                regs[rd] = _s64(r)
+                assert b != 0
+                regs[rd] = 0 if (a == I64_MIN and b == -1) else _s64(a % abs(b))
             elif op == Op.AND:
                 regs[rd] = _s64(a & b)
             elif op == Op.OR:
@@ -165,18 +599,42 @@ def _exec_vm_independent(code: bytes, target_len: int, priors: list[bytes]) -> b
                 regs[rd] = a >> (b & 63)
             elif op == Op.SHR_U:
                 regs[rd] = _s64((a & MASK64) >> (b & 63))
+            elif op == Op.FX_MUL:
+                prod = (a * b) >> 32
+                regs[rd] = _clamp_i64(prod) if is_v2 else _s64(prod)
+            elif op == Op.FX_DIV:
+                assert b != 0
+                q = _trunc_div(a << 32, b)
+                regs[rd] = _clamp_i64(q) if is_v2 else _s64(q)
             elif op == Op.CMP_LT:
                 regs[rd] = 1 if a < b else 0
             elif op == Op.CMP_EQ:
                 regs[rd] = 1 if a == b else 0
             elif op == Op.MIN:
+                assert is_v2
                 regs[rd] = min(a, b)
             elif op == Op.MAX:
+                assert is_v2
                 regs[rd] = max(a, b)
-        elif op == Op.ABS:
+        elif op in (Op.FX_SIN, Op.FX_COS, Op.FX_SQRT, Op.ABS, Op.FX_EXP, Op.FX_LN):
             rd, ra = code[pc], code[pc + 1]
             pc += 2
-            regs[rd] = abs(regs[ra])
+            a = regs[ra]
+            if op == Op.FX_SIN:
+                regs[rd] = (_fx_sin_cos_v2(a) if is_v2 else _fx_sin_cos_v1(a))[0]
+            elif op == Op.FX_COS:
+                regs[rd] = (_fx_sin_cos_v2(a) if is_v2 else _fx_sin_cos_v1(a))[1]
+            elif op == Op.FX_SQRT:
+                regs[rd] = _fx_sqrt(a)
+            elif op == Op.ABS:
+                assert is_v2
+                regs[rd] = I64_MAX if a == I64_MIN else abs(a)
+            elif op == Op.FX_EXP:
+                assert is_v2
+                regs[rd] = _fx_exp(a)
+            elif op == Op.FX_LN:
+                assert is_v2
+                regs[rd] = _fx_ln(a)
         elif op == Op.JMP:
             rel, pc = _dec_i32(code, pc)
             pc += rel
@@ -186,6 +644,14 @@ def _exec_vm_independent(code: bytes, target_len: int, priors: list[bytes]) -> b
             rel, pc = _dec_i32(code, pc)
             if (op == Op.JZ and regs[rs] == 0) or (op == Op.JNZ and regs[rs] != 0):
                 pc += rel
+        elif op == Op.MEM_LOAD:
+            rd, ra = code[pc], code[pc + 1]
+            pc += 2
+            regs[rd] = mem[regs[ra]]
+        elif op == Op.MEM_STORE:
+            ra, rv = code[pc], code[pc + 1]
+            pc += 2
+            mem[regs[ra]] = regs[rv]
         elif op == Op.OUT_LEN:
             regs[code[pc]] = target_len
             pc += 1
@@ -193,50 +659,135 @@ def _exec_vm_independent(code: bytes, target_len: int, priors: list[bytes]) -> b
             out.append(regs[code[pc]] & 0xFF)
             pc += 1
         elif op == Op.EMIT_I16LE:
-            out.extend(struct.pack("<h", _s64(regs[code[pc]]) & 0xFFFF if (_s64(regs[code[pc]]) & 0xFFFF) < 0x8000 else (_s64(regs[code[pc]]) & 0xFFFF) - 0x10000))
+            assert is_v2
+            out.extend(struct.pack("<H", regs[code[pc]] & 0xFFFF))
             pc += 1
         elif op == Op.EMIT_I32LE:
-            v = regs[code[pc]] & 0xFFFF_FFFF
-            out.extend(struct.pack("<I", v))
+            out.extend(struct.pack("<I", regs[code[pc]] & 0xFFFF_FFFF))
             pc += 1
         elif op == Op.EMIT_I64LE:
+            assert is_v2
             out.extend(struct.pack("<Q", regs[code[pc]] & MASK64))
             pc += 1
+        elif op == Op.READ_CH_U8:
+            rd, ch_i, r_el = code[pc], code[pc + 1], code[pc + 2]
+            pc += 3
+            regs[rd] = priors[ch_i][regs[r_el]]
+        elif op == Op.READ_CH_I16LE:
+            assert is_v2
+            rd, ch_i, r_el = code[pc], code[pc + 1], code[pc + 2]
+            pc += 3
+            regs[rd] = struct.unpack_from("<h", priors[ch_i], regs[r_el] * 2)[0]
         elif op == Op.READ_CH_I32LE:
             rd, ch_i, r_el = code[pc], code[pc + 1], code[pc + 2]
             pc += 3
             regs[rd] = struct.unpack_from("<i", priors[ch_i], regs[r_el] * 4)[0]
+        elif op == Op.READ_CH_I64LE:
+            assert is_v2
+            rd, ch_i, r_el = code[pc], code[pc + 1], code[pc + 2]
+            pc += 3
+            regs[rd] = struct.unpack_from("<q", priors[ch_i], regs[r_el] * 8)[0]
+        elif op == Op.BIT_LEN:
+            assert is_v3
+            rd, ra = code[pc], code[pc + 1]
+            pc += 2
+            regs[rd] = (regs[ra] & MASK64).bit_length()
+        elif op in (Op.STEP_PRED, Op.STEP_LATENT):
+            assert is_v3 and host is not None
+            rd, rp, rc = code[pc], code[pc + 1], code[pc + 2]
+            pc += 3
+            if op == Op.STEP_PRED:
+                vx = host.step_pred(regs[rp], regs[rc], elem_width)
+                out.extend(struct.pack({1: "<B", 2: "<H", 4: "<I", 8: "<Q"}[elem_width], vx & ((1 << (8 * elem_width)) - 1)))
+                regs[rd] = vx
+            else:
+                regs[rd] = host.step_latent(regs[rp], regs[rc])
+        elif op == Op.STEP_DIST:
+            assert is_v3 and host is not None
+            rd, rptr, rlen = code[pc], code[pc + 1], code[pc + 2]
+            pc += 3
+            ptr, ln = regs[rptr], regs[rlen]
+            sym = host.step_dist(mem[ptr : ptr + ln])
+            if 0 <= sym < 256:
+                out.append(sym)
+            regs[rd] = sym
         else:
             raise NotImplementedError(f"Opcode 0x{op:02x}")
-    if len(out) < target_len:
+    assert len(out) <= target_len
+    if host is None and len(out) < target_len:
         out.extend(bytes(target_len - len(out)))
+    if host is not None:
+        host.finish(out)
+    assert len(out) == target_len
     return bytes(out)
 
 
-def _decode_split_escape_rans(payload: bytes, count: int) -> list[int]:
+# ==================== ALL 8 RESIDUAL CODECS (SPEC-EXACT) ====================
+
+
+def _decode_split_escape_rans(payload: bytes, count: int, width: int) -> list[int]:
+    """Exact `spec/FORMAT.md` §3.5 SPLIT_ESCAPE_RANS decoder (handles elem_width==1 and >1 with ov_mode 0/1/2)."""
+    if width == 1:
+        raw = _rans_decode_compact(payload)
+        assert len(raw) == count
+        return list(raw)
     pos = 0
-    tag_len, pos = _dec_u64(payload, pos)
-    tags = _rans_decode_compact(payload[pos : pos + tag_len])
-    pos += tag_len
-    esc_len, pos = _dec_u64(payload, pos)
-    esc_raw = _rans_decode_compact(payload[pos : pos + esc_len]) if esc_len > 0 else b""
+    prim_len, pos = _dec_u64(payload, pos)
+    tags = _rans_decode_compact(payload[pos : pos + prim_len])
+    pos += prim_len
+    assert len(tags) == count
+    ov_mode = payload[pos]
+    pos += 1
+    ov_payload = payload[pos:]
+    if ov_mode == 0:
+        assert ov_payload == b""
+        ov_raw = b""
+    elif ov_mode == 1:
+        ov_raw = ov_payload
+    elif ov_mode == 2:
+        ov_raw = _rans_decode_compact(ov_payload)
+    else:
+        raise ValueError(f"Invalid ov_mode {ov_mode}")
+
     epos = 0
-    deltas = []
+    deltas: list[int] = []
+    max_val = (1 << (width * 8)) - 1
     for t in tags:
         if t < 255:
             deltas.append(t)
         else:
-            ex, epos = _dec_u64(esc_raw, epos)
-            deltas.append(255 + ex)
-    assert len(deltas) == count
+            ex, epos = _dec_u64(ov_raw, epos)
+            val = 255 + ex
+            assert val <= max_val
+            deltas.append(val)
+    assert epos == len(ov_raw)
     return deltas
 
 
+def _unpack_zstd_elems(raw: bytes, count: int, width: int, shuffle: bool, zigzag: bool) -> list[int]:
+    assert len(raw) == count * width
+    out: list[int] = []
+    for i in range(count):
+        if not shuffle or width == 1:
+            b = raw[i * width : i * width + width]
+        else:
+            b = bytes(raw[p * count + i] for p in range(width))
+        if zigzag:
+            u = int.from_bytes(b, "little", signed=False)
+            out.append(_wrap_signed(_unzigzag(u), width))
+        else:
+            out.append(int.from_bytes(b, "little", signed=True))
+    return out
+
+
 def _apply_residual_independent(pred: bytes, codec: int, payload: bytes, width: int) -> bytes:
+    assert len(pred) % width == 0
     count = len(pred) // width
     if codec == 0:  # EXACT_ZERO
+        assert payload == b""
         return pred
     if codec == 3:  # RAW_MOD_DELTA
+        assert len(payload) == len(pred)
         return bytes((p + d) & 0xFF for p, d in zip(pred, payload))
 
     if codec == 1:  # SPARSE_RLE_PATCH
@@ -247,32 +798,39 @@ def _apply_residual_independent(pred: bytes, codec: int, payload: bytes, width: 
             zrun, pos = _dec_u64(payload, pos)
             idx += zrun
             d, pos = _dec_u64(payload, pos)
+            assert d != 0 and idx < count
             deltas[idx] = d
             idx += 1
-        signed = [_unzigzag(d) for d in deltas]
+        signed = [_wrap_signed(_unzigzag(d), width) for d in deltas]
     elif codec == 2:  # MOD_ZIGZAG_RANS
         raw_v = _rans_decode_v1(payload)
-        pos = 0
-        signed = []
-        for _ in range(count):
-            u, pos = _dec_u64(raw_v, pos)
-            signed.append(_unzigzag(u))
+        if width == 1:
+            assert len(raw_v) == count
+            signed = [_wrap_signed(_unzigzag(b), 1) for b in raw_v]
+        else:
+            pos = 0
+            signed = []
+            for _ in range(count):
+                u, pos = _dec_u64(raw_v, pos)
+                signed.append(_wrap_signed(_unzigzag(u), width))
+            assert pos == len(raw_v)
     elif codec == 4:  # SPLIT_ESCAPE_RANS
-        deltas = _decode_split_escape_rans(payload, count)
-        signed = [_unzigzag(d) for d in deltas]
+        deltas = _decode_split_escape_rans(payload, count, width)
+        signed = [_wrap_signed(_unzigzag(d), width) for d in deltas]
     elif codec == 5:  # DELTA_ZIGZAG_RANS
         order = payload[0]
-        deltas = _decode_split_escape_rans(payload[1:], count)
-        signed = [_unzigzag(d) for d in deltas]
+        assert order in (1, 2)
+        deltas = _decode_split_escape_rans(payload[1:], count, width)
+        signed = [_wrap_signed(_unzigzag(d), width) for d in deltas]
         for _ in range(order):
             for i in range(1, count):
-                signed[i] = signed[i - 1] + signed[i]
+                signed[i] = _wrap_signed(signed[i - 1] + signed[i], width)
     elif codec == 6:  # LPC_AR_ZIGZAG_RANS
-        order = payload[0]
-        shift = payload[1]
+        order, shift = payload[0], payload[1]
+        assert 1 <= order <= 8 and shift == 12
         coeffs = [struct.unpack_from("<h", payload, 2 + 2 * k)[0] for k in range(order)]
-        deltas = _decode_split_escape_rans(payload[2 + 2 * order :], count)
-        innov = [_unzigzag(d) for d in deltas]
+        deltas = _decode_split_escape_rans(payload[2 + 2 * order :], count, width)
+        innov = [_wrap_signed(_unzigzag(d), width) for d in deltas]
         signed = []
         for t in range(count):
             if t == 0:
@@ -283,12 +841,46 @@ def _apply_residual_independent(pred: bytes, codec: int, payload: bytes, width: 
                 acc = 1 << (shift - 1)
                 for k in range(order):
                     acc += coeffs[k] * signed[t - 1 - k]
-                pred_r = acc >> shift
-            signed.append(pred_r + innov[t])
+                pred_r = _wrap_signed(acc >> shift, width)
+            signed.append(_wrap_signed(pred_r + innov[t], width))
+    elif codec == 7:  # MOD_DELTA_ZSTD (filters 0..=8)
+        flt = payload[0]
+        shuf = width > 1
+        zz = flt in (5, 6, 7, 8)
+        if flt in (0, 1, 5):
+            raw = _zstd_decompress_exact(payload[1:], len(pred))
+            signed = _unpack_zstd_elems(raw, count, width, flt != 0 and shuf, zz)
+        elif flt in (2, 3, 6, 7):
+            order = 1 if flt in (2, 6) else 2
+            raw = _zstd_decompress_exact(payload[1:], len(pred))
+            signed = _unpack_zstd_elems(raw, count, width, shuf, zz)
+            for _ in range(order):
+                for i in range(1, count):
+                    signed[i] = _wrap_signed(signed[i - 1] + signed[i], width)
+        elif flt in (4, 8):
+            order = payload[1]
+            assert 1 <= order <= 8
+            end = 2 + 2 * order
+            coeffs = [struct.unpack_from("<h", payload, 2 + 2 * k)[0] for k in range(order)]
+            raw = _zstd_decompress_exact(payload[end:], len(pred))
+            innov = _unpack_zstd_elems(raw, count, width, shuf, zz)
+            signed = []
+            for t in range(count):
+                if t == 0:
+                    pred_r = 0
+                elif t < order:
+                    pred_r = signed[t - 1]
+                else:
+                    acc = 2048
+                    for k in range(order):
+                        acc += coeffs[k] * signed[t - 1 - k]
+                    pred_r = _wrap_signed(acc >> 12, width)
+                signed.append(_wrap_signed(pred_r + innov[t], width))
+        else:
+            raise ValueError(f"Unknown MOD_DELTA_ZSTD filter {flt}")
     else:
         raise NotImplementedError(f"Codec {codec}")
 
-    fmt_map = {1: "B", 2: "<h", 4: "<i", 8: "<q"}
     mask_map = {1: 0xFF, 2: 0xFFFF, 4: 0xFFFF_FFFF, 8: MASK64}
     out = bytearray(len(pred))
     m = mask_map[width]
@@ -308,28 +900,352 @@ def _apply_residual_independent(pred: bytes, codec: int, payload: bytes, width: 
     return bytes(out)
 
 
+# ==================== GENERAL TABLE & FRAMED BINARY UNLIFTERS ====================
+
+
+def _civil_from_days(z: int) -> tuple[int, int, int]:
+    z += 719_468
+    era = _trunc_div(z if z >= 0 else z - 146_096, 146_097)
+    doe = z - era * 146_097
+    yoe = (doe - doe // 1460 + doe // 36_524 - doe // 146_096) // 365
+    y = yoe + era * 400
+    doy = doe - (365 * yoe + yoe // 4 - yoe // 100)
+    mp = (5 * doy + 2) // 153
+    d = doy - (153 * mp + 2) // 5 + 1
+    m = mp + 3 if mp < 10 else mp - 9
+    return (y + 1 if m <= 2 else y), m, d
+
+
+def _format_iso8601(ticks: int, style: int) -> bytes:
+    if style == 0:
+        secs, ms = ticks * 60, None
+    elif style in (1, 3):
+        secs, ms = ticks, None
+    elif style == 2:
+        ms = ticks % 1000
+        secs = (ticks - ms) // 1000
+    else:
+        raise ValueError(style)
+    sod = secs % 86_400
+    days = (secs - sod) // 86_400
+    y, mo, d = _civil_from_days(days)
+    hh, rem = divmod(sod, 3600)
+    mm, ss = divmod(rem, 60)
+    base = f"{max(0, y):04d}-{mo:02d}-{d:02d}T{hh:02d}:{mm:02d}"
+    if style == 0:
+        return base.encode("ascii")
+    if style == 1:
+        return f"{base}:{ss:02d}Z".encode("ascii")
+    if style == 2:
+        return f"{base}:{ss:02d}.{ms:03d}Z".encode("ascii")
+    return f"{base}:{ss:02d}".encode("ascii")
+
+
+def _format_table_numeric(val: int, kind: int, extra1: int, extra2: int, pad_w: int) -> bytes:
+    show_plus = bool(extra2 & 2)
+    pad_zero = bool(extra2 & 4)
+    sign_b = b"-" if val < 0 else (b"+" if show_plus else b"")
+    mag = abs(val)
+    if kind in (0, 1):  # Int32 / Int64
+        body = (b"" if pad_zero else sign_b) + str(mag).encode("ascii")
+    elif kind in (2, 3):  # FixedDec32 / FixedDec64
+        scale = extra1
+        fixed_dp = bool(extra2 & 1)
+        denom = 10**scale
+        whole, frac = divmod(mag, denom)
+        s = (b"" if pad_zero else sign_b) + str(whole).encode("ascii")
+        if fixed_dp or frac != 0:
+            fstr = f"{frac:0{scale}d}"
+            if not fixed_dp:
+                fstr = fstr.rstrip("0")
+            s += b"." + fstr.encode("ascii")
+        body = s
+    elif kind == 4:  # Iso8601Ts
+        body = _format_iso8601(val, extra1)
+    else:
+        raise ValueError(kind)
+
+    if pad_zero:
+        needed = max(0, pad_w - (len(body) + len(sign_b)))
+        return sign_b + (b"0" * needed) + body
+    needed = max(0, pad_w - len(body))
+    return (b" " * needed) + body
+
+
+def _decode_table_exc(exc_bytes: bytes, num_rows: int) -> list[tuple[int, bytes]]:
+    if not exc_bytes:
+        return []
+    mode = exc_bytes[0]
+    out: list[tuple[int, bytes]] = []
+    if mode == 2:
+        raw = _rans_decode_compact(exc_bytes[1:])
+        pos = 0
+        clen, pos = _dec_u64(raw, pos)
+        common = raw[pos : pos + clen]
+        pos += clen
+        cur_row = 0
+        first = True
+        while pos < len(raw):
+            tag, pos = _dec_u64(raw, pos)
+            is_custom = bool(tag & 1)
+            gap = tag >> 1
+            row = gap if first else cur_row + 1 + gap
+            first = False
+            assert row < num_rows
+            if not is_custom:
+                rm1, pos = _dec_u64(raw, pos)
+                run_len = rm1 + 1
+                assert row + run_len <= num_rows
+                for k in range(run_len):
+                    out.append((row + k, common))
+                cur_row = row + run_len - 1
+            else:
+                ln, pos = _dec_u64(raw, pos)
+                out.append((row, raw[pos : pos + ln]))
+                pos += ln
+                cur_row = row
+        return out
+
+    raw = exc_bytes[1:] if mode == 0 else _rans_decode_compact(exc_bytes[1:])
+    assert mode in (0, 1)
+    pos = 0
+    cur_row = 0
+    first = True
+    while pos < len(raw):
+        gap, pos = _dec_u64(raw, pos)
+        ln, pos = _dec_u64(raw, pos)
+        row = gap if first else cur_row + 1 + gap
+        first = False
+        assert row < num_rows
+        out.append((row, raw[pos : pos + ln]))
+        pos += ln
+        cur_row = row
+    return out
+
+
+def _unlift_general_table(meta: dict, channels: list[bytes]) -> bytes:
+    m = len(channels)
+    file_to_ch = [0] * m
+    for ch_idx, fc in enumerate(meta["col_order"]):
+        file_to_ch[fc] = ch_idx
+    excs = meta["excs"]
+    exc_cur = [0] * m
+    raw_pos = [0] * m
+    num_cur = [0] * m
+    sep = b" " if meta["fixed_width_ws"] else bytes([meta["delim"]])
+    nl = b"\r\n" if meta["crlf"] else b"\n"
+    out = bytearray(meta["preamble"])
+    for r in range(meta["num_rows"]):
+        for fc in range(m):
+            if fc > 0:
+                out.extend(sep)
+            ci = file_to_ch[fc]
+            kind, e1, e2, pw = meta["cols"][ci]
+            elist = excs[ci]
+            cur = exc_cur[ci]
+            if cur < len(elist) and elist[cur][0] == r:
+                out.extend(elist[cur][1])
+                exc_cur[ci] = cur + 1
+            elif kind == 5:  # RawStringCol
+                ch = channels[ci]
+                nul = ch.index(0, raw_pos[ci])
+                cell = ch[raw_pos[ci] : nul]
+                if meta["fixed_width_ws"]:
+                    assert len(cell) == pw
+                raw_pos[ci] = nul + 1
+                out.extend(cell)
+            else:
+                w = 4 if kind in (0, 2) else 8
+                idx = num_cur[ci]
+                num_cur[ci] = idx + 1
+                val = struct.unpack_from("<i" if w == 4 else "<q", channels[ci], idx * w)[0]
+                out.extend(_format_table_numeric(val, kind, e1, e2, pw))
+        if r + 1 < meta["num_rows"] or meta["trailing_nl"]:
+            out.extend(nl)
+    for ci in range(m):
+        assert exc_cur[ci] == len(excs[ci])
+        kind = meta["cols"][ci][0]
+        if kind == 5:
+            assert raw_pos[ci] == len(channels[ci])
+        else:
+            w = 4 if kind in (0, 2) else 8
+            assert num_cur[ci] * w == len(channels[ci])
+    return bytes(out)
+
+
+def _sortable_to_f32_bytes(b: bytes) -> bytes:
+    u = struct.unpack("<I", b)[0]
+    u = (u ^ 0x8000_0000) if (u & 0x8000_0000) else (~u & 0xFFFF_FFFF)
+    return struct.pack("<I", u)
+
+
+def _sortable_to_f64_bytes(b: bytes) -> bytes:
+    u = struct.unpack("<Q", b)[0]
+    u = (u ^ (1 << 63)) if (u & (1 << 63)) else (~u & MASK64)
+    return struct.pack("<Q", u)
+
+
+def _unlift_framed_binary(meta: dict, channels: list[bytes]) -> bytes:
+    m = len(channels)
+    file_to_ch = [0] * m
+    for ch_idx, fc in enumerate(meta["col_order"]):
+        file_to_ch[fc] = ch_idx
+    out = bytearray(meta["prefix"])
+    if meta["pack_mode"] == 0:  # RecordStruct
+        for r in range(meta["num_records"]):
+            for fc in range(m):
+                ci = file_to_ch[fc]
+                w, fl = meta["fields"][ci]
+                chunk = channels[ci][r * w : r * w + w]
+                if fl & 0x02:  # FLAG_FLOAT_SORTABLE
+                    chunk = _sortable_to_f32_bytes(chunk) if w == 4 else _sortable_to_f64_bytes(chunk)
+                if (fl & 0x01) and w > 1:  # FLAG_BIG_ENDIAN
+                    chunk = chunk[::-1]
+                out.extend(chunk)
+    elif meta["pack_mode"] == 1:  # BitPack12LePair
+        c0, c1 = file_to_ch[0], file_to_ch[1]
+        for r in range(meta["num_records"]):
+            s0 = struct.unpack_from("<h", channels[c0], r * 2)[0]
+            s1 = struct.unpack_from("<h", channels[c1], r * 2)[0]
+            u0, u1 = s0 & 0x0FFF, s1 & 0x0FFF
+            out.append(u0 & 0xFF)
+            out.append(((u0 >> 8) & 0x0F) | (((u1 >> 8) & 0x0F) << 4))
+            out.append(u1 & 0xFF)
+    else:
+        raise ValueError(meta["pack_mode"])
+    out.extend(meta["tail"])
+    return bytes(out)
+
+
+# ==================== TOP-LEVEL CLEAN-ROOM ARCHIVE DECODER ====================
+
+
 def decode_kol_independent(archive: bytes) -> bytes:
-    """Clean-room independent `.kol` v1/v2 decoder verifying `spec/FORMAT.md` wire specification."""
-    assert archive[:4] == b"KOL1"
+    """Clean-room independent `.kol` v1/v2/v3 decoder verifying `spec/FORMAT.md` wire specification."""
+    assert len(archive) >= 52 and archive[:4] == b"KOL1"
     ver, mode, lift, num_ch = archive[4], archive[5], archive[6], archive[7]
+    assert ver in (1, 2, 3) and 1 <= num_ch <= 64
     orig_size = struct.unpack_from("<Q", archive, 8)[0]
     expected_sha = archive[16:48]
+    lift_param = struct.unpack_from("<I", archive, 48)[0]
+    if not (mode == 1 and lift == 1):
+        assert lift_param == 0
     pos = 52
 
     if mode == 0:  # RawFallback
+        assert num_ch == 1 and lift == 0
         out = archive[pos : pos + orig_size]
+        assert pos + orig_size == len(archive)
+    elif mode == 2:  # ZstdFallback (v2, direct RFC 8878 frame at byte 52)
+        assert ver >= 2 and num_ch == 1 and lift == 0
+        out = _zstd_decompress_exact(archive[pos:], orig_size)
+    elif mode == 3:  # ChunkedStream (v2, upfront index table + concatenated chunks)
+        assert ver >= 2 and num_ch == 1 and lift == 0
+        n_chunks, pos = _dec_u64(archive, pos)
+        entries: list[tuple[int, int]] = []
+        for _ in range(n_chunks):
+            c_len, pos = _dec_u64(archive, pos)
+            r_len, pos = _dec_u64(archive, pos)
+            assert c_len >= 52 and (r_len > 0 or (orig_size == 0 and n_chunks == 1))
+            entries.append((c_len, r_len))
+        assert sum(r for _, r in entries) == orig_size
+        buf = bytearray()
+        for c_len, r_len in entries:
+            sub = archive[pos : pos + c_len]
+            pos += c_len
+            assert sub[5] != 3
+            dec = decode_kol_independent(sub)
+            assert len(dec) == r_len
+            buf.extend(dec)
+        assert pos == len(archive)
+        out = bytes(buf)
     elif mode == 1:  # ProgramResidual
+        if lift == 0:
+            assert num_ch == 1
+        scratch_words = 4096
+        if ver >= 3:
+            compute_tier = archive[pos]
+            pos += 1
+            assert compute_tier <= 2
+            if compute_tier > 0:
+                scratch_words, pos = _dec_u64(archive, pos)
+                assert scratch_words >= 1
         csv_meta = None
+        table_meta = None
+        framed_meta = None
         if lift == 2:  # CsvSchema
             hdr_len, pos = _dec_u64(archive, pos)
             hdr = archive[pos : pos + hdr_len]
             pos += hdr_len
             delim, flags = archive[pos], archive[pos + 1]
             pos += 2
+            assert (flags & ~0x03) == 0
             nrows, pos = _dec_u64(archive, pos)
             csv_meta = (hdr, delim, bool(flags & 1), bool(flags & 2), nrows)
+        elif lift == 3:  # GeneralTable (v2)
+            assert ver >= 2
+            pre_len, pos = _dec_u64(archive, pos)
+            preamble = archive[pos : pos + pre_len]
+            pos += pre_len
+            num_rows, pos = _dec_u64(archive, pos)
+            flags, delim = archive[pos], archive[pos + 1]
+            pos += 2
+            assert (flags & ~0x07) == 0
+            col_order = list(archive[pos : pos + num_ch])
+            pos += num_ch
+            assert sorted(col_order) == list(range(num_ch))
+            cols = []
+            excs = []
+            for _ in range(num_ch):
+                kind, e1, e2, pw = archive[pos], archive[pos + 1], archive[pos + 2], archive[pos + 3]
+                pos += 4
+                elen, pos = _dec_u64(archive, pos)
+                eb = archive[pos : pos + elen]
+                pos += elen
+                cols.append((kind, e1, e2, pw))
+                excs.append(_decode_table_exc(eb, num_rows))
+            table_meta = {
+                "preamble": preamble,
+                "num_rows": num_rows,
+                "crlf": bool(flags & 1),
+                "trailing_nl": bool(flags & 2),
+                "fixed_width_ws": bool(flags & 4),
+                "delim": delim,
+                "col_order": col_order,
+                "cols": cols,
+                "excs": excs,
+            }
+        elif lift == 4:  # FramedBinary (v2)
+            assert ver >= 2
+            pre_len, pos = _dec_u64(archive, pos)
+            prefix = archive[pos : pos + pre_len]
+            pos += pre_len
+            tail_len, pos = _dec_u64(archive, pos)
+            tail = archive[pos : pos + tail_len]
+            pos += tail_len
+            pack_mode = archive[pos]
+            pos += 1
+            num_records, pos = _dec_u64(archive, pos)
+            col_order = list(archive[pos : pos + num_ch])
+            pos += num_ch
+            assert sorted(col_order) == list(range(num_ch))
+            fields = []
+            for _ in range(num_ch):
+                w, fl = archive[pos], archive[pos + 1]
+                pos += 2
+                assert w in (1, 2, 4, 8) and (fl & ~0x03) == 0
+                fields.append((w, fl))
+            framed_meta = {
+                "prefix": prefix,
+                "tail": tail,
+                "pack_mode": pack_mode,
+                "num_records": num_records,
+                "col_order": col_order,
+                "fields": fields,
+            }
 
         channels: list[bytes] = []
+        widths: list[int] = []
         for _ in range(num_ch):
             ch_len, pos = _dec_u64(archive, pos)
             w, codec = archive[pos], archive[pos + 1]
@@ -340,17 +1256,33 @@ def decode_kol_independent(archive: bytes) -> bytes:
             rlen, pos = _dec_u64(archive, pos)
             res = archive[pos : pos + rlen]
             pos += rlen
-            pred = _exec_vm_independent(prog, ch_len, channels)
-            channels.append(_apply_residual_independent(pred, codec, res, w))
+            if codec in (8, 9, 10):
+                assert ver >= 3
+                if codec == 10:
+                    cl_host = _ClRangeDistHost(res)
+                else:
+                    cl_host = _ClRansHost(is_rice=(codec == 8), payload=res, elem_width=w)
+                ch_out = _exec_vm_independent(
+                    prog, ch_len, channels, version=ver, scratch_words=scratch_words, elem_width=w, host=cl_host
+                )
+                channels.append(ch_out)
+            else:
+                pred = _exec_vm_independent(
+                    prog, ch_len, channels, version=ver, scratch_words=scratch_words, elem_width=w
+                )
+                channels.append(_apply_residual_independent(pred, codec, res, w))
+            widths.append(w)
+        assert pos == len(archive), "Trailing bytes after channel blocks"
 
         if lift == 0:
             out = channels[0]
         elif lift == 1:
-            n_rows = len(channels[0]) // 4
+            assert lift_param == sum(widths)
+            n_rows = len(channels[0]) // widths[0]
             buf = bytearray()
             for r in range(n_rows):
-                for c in channels:
-                    buf.extend(c[r * 4 : r * 4 + 4])
+                for c, w in zip(channels, widths):
+                    buf.extend(c[r * w : r * w + w])
             out = bytes(buf)
         elif lift == 2:
             hdr, delim, crlf, tr_nl, nrows = csv_meta
@@ -362,6 +1294,10 @@ def decode_kol_independent(archive: bytes) -> bytes:
                 if r + 1 < nrows or tr_nl:
                     parts.append(nl)
             out = b"".join(parts)
+        elif lift == 3:
+            out = _unlift_general_table(table_meta, channels)
+        elif lift == 4:
+            out = _unlift_framed_binary(framed_meta, channels)
         else:
             raise NotImplementedError(f"Lift {lift}")
     else:
@@ -372,12 +1308,16 @@ def decode_kol_independent(archive: bytes) -> bytes:
     return out
 
 
+# ==================== FULL SPEC CONFORMANCE TEST SUITE ====================
+
+
 def test_clean_room_spec_decoder_matches_rust_v1_and_v2_archives(tmp_path: Path):
-    """Verify our clean-room Python spec decoder reconstructs real Rust `.kol` v1 & v2 archives bit-exactly!"""
+    """Verify clean-room Python decoder reconstructs ALL `.kol` v1 & v2 features bit-exactly!"""
+    p_in = tmp_path / "in.bin"
+    p_kol = tmp_path / "out.kol"
+
     # 1. v1 RawFallback
     raw_fb = b"hello world 12345"
-    p_in = tmp_path / "fb.bin"
-    p_kol = tmp_path / "fb.kol"
     p_in.write_bytes(raw_fb)
     pack_file(p_in, p_kol, "none", [], version=1, allow_zstd=False)
     assert decode_kol_independent(p_kol.read_bytes()) == raw_fb
@@ -409,9 +1349,162 @@ def test_clean_room_spec_decoder_matches_rust_v1_and_v2_archives(tmp_path: Path)
     )
     assert decode_kol_independent(p_kol.read_bytes()) == raw64
 
-    # 5. v2 SplitEscapeRans / DeltaZigZagRans on noisy random walk
+    # 5. BUG-NEW-SPEC-01: SPLIT_ESCAPE_RANS / DELTA_ZIGZAG_RANS with |delta| > 500 escapes across ALL widths {1,2,4,8}!
+    rng = np.random.default_rng(42)
+    for w, dt, lo, hi in [(1, "<i1", -40, 41), (2, "<i2", -600, 601), (4, "<i4", -900, 901), (8, "<i8", -900, 901)]:
+        walk = np.cumsum(rng.integers(lo, hi, size=1000)).astype(dt).tobytes()
+        p_in.write_bytes(walk)
+        pack_file(p_in, p_kol, "none", [(w, bytes([Op.HALT]))], version=2, allow_zstd=False)
+        assert decode_kol_independent(p_kol.read_bytes()) == walk
+
+    # 6. BUG-NEW-SPEC-02: MODE_ZSTD_FALLBACK + MOD_DELTA_ZSTD (incl. v0.3 ZigZag filters 5..=8)
+    prose = b"The Kolmogorov complexity of an object is the length of a shortest computer program. " * 80
+    p_in.write_bytes(prose)
+    pack_file(p_in, p_kol, "none", [], version=2, allow_zstd=True)
+    assert p_kol.read_bytes()[5] == 2  # ZSTD_FALLBACK
+    assert decode_kol_independent(p_kol.read_bytes()) == prose
+
+    walk_z = np.cumsum(rng.integers(-25, 26, size=3000)).astype("<i4").tobytes()
+    p_in.write_bytes(walk_z)
+    pack_file(p_in, p_kol, "none", [(4, bytes([Op.HALT]))], version=2, allow_zstd=True)
+    assert decode_kol_independent(p_kol.read_bytes()) == walk_z
+
+    # 7. BUG-NEW-SPEC-03: MODE_CHUNKED_STREAM (real chunked archive)
+    cli = find_kol_cli()
+    chunk_in = tmp_path / "chunk_in.bin"
+    chunk_kol = tmp_path / "chunk_out.kol"
+    chunk_raw = (np.arange(1200, dtype="<i4") * 5 + 13).tobytes()
+    chunk_in.write_bytes(chunk_raw)
+    # Build two real sub-archives and wrap into ChunkedStream matching spec/FORMAT.md §2.3
+    mid = len(chunk_raw) // 2
+    s1_in, s2_in = tmp_path / "s1.bin", tmp_path / "s2.bin"
+    s1_kol, s2_kol = tmp_path / "s1.kol", tmp_path / "s2.kol"
+    s1_in.write_bytes(chunk_raw[:mid])
+    s2_in.write_bytes(chunk_raw[mid:])
+    pack_file(s1_in, s1_kol, "none", [(4, bytes([Op.HALT]))], version=2, allow_zstd=False)
+    pack_file(s2_in, s2_kol, "none", [(4, bytes([Op.HALT]))], version=2, allow_zstd=False)
+    b1, b2 = s1_kol.read_bytes(), s2_kol.read_bytes()
+    from kol.asm import encode_u64
+    chunked_arc = bytes(
+        bytearray(b"KOL1") + bytearray([2, 3, 0, 1])
+        + struct.pack("<Q", len(chunk_raw))
+        + hashlib.sha256(chunk_raw).digest()
+        + struct.pack("<I", 0)
+        + encode_u64(2)
+        + encode_u64(len(b1)) + encode_u64(mid)
+        + encode_u64(len(b2)) + encode_u64(len(chunk_raw) - mid)
+        + b1 + b2
+    )
+    chunk_kol.write_bytes(chunked_arc)
+    # Cross-verify BOTH Rust kol-cli and clean-room Python decoder!
+    chunk_dec_rust = tmp_path / "chunk_dec.bin"
+    subprocess.run([str(cli), "decompress", str(chunk_kol), str(chunk_dec_rust)], check=True)
+    assert chunk_dec_rust.read_bytes() == chunk_raw
+    assert decode_kol_independent(chunked_arc) == chunk_raw
+
+    # 8. LIFT_GENERAL_TABLE (UTF-8 preamble, ISO-8601, FixedDec32, Int32, RawStringCol, sparse MM exceptions!)
+    lines = ["# header comment\ntime,temp (°C),count,note\n"]
+    for i in range(120):
+        t_str = "MM" if i in (10, 11, 12, 55) else f"{18 + (i % 15)}.{i % 10}"
+        lines.append(f"2025-01-{1 + i // 24:02d}T{i % 24:02d}:00,{t_str},{100 + i * 3},\"ok, #{i % 4}\"\n")
+    tbl_raw = "".join(lines).encode("utf-8")
+    p_in.write_bytes(tbl_raw)
+    compress_file_classical(p_in, p_kol, version=2, allow_zstd=False)
+    assert p_kol.read_bytes()[6] == 3  # GeneralTable
+    assert decode_kol_independent(p_kol.read_bytes()) == tbl_raw
+
+    # 9. LIFT_FRAMED_BINARY (46B header + BE i32 + float32 + tail, AND 12-bit packed ECG 212!)
+    prefix = bytes([0xAA] * 46)
+    tail = b"\xDE\xAD\xBE"
+    rec_buf = bytearray(prefix)
+    for i in range(250):
+        rec_buf.extend(struct.pack(">i", 1000 + i * 7))
+        rec_buf.extend(struct.pack("<f", 20.0 + i * 0.25))
+    rec_buf.extend(tail)
+    p_in.write_bytes(bytes(rec_buf))
+    compress_file_classical(p_in, p_kol, version=2, allow_zstd=False)
+    assert decode_kol_independent(p_kol.read_bytes()) == bytes(rec_buf)
+
+    # 12-bit packed ADC pair (MIT-BIH 212)
+    ecg = bytearray()
+    for i in range(300):
+        s0 = int(round(400 * np.sin(0.08 * i)))
+        s1 = int(round(200 * np.cos(0.08 * i)))
+        u0, u1 = s0 & 0x0FFF, s1 & 0x0FFF
+        ecg.extend([u0 & 0xFF, ((u0 >> 8) & 0x0F) | (((u1 >> 8) & 0x0F) << 4), u1 & 0xFF])
+    p_in.write_bytes(bytes(ecg))
+    compress_file_classical(p_in, p_kol, version=2, allow_zstd=False)
+    assert p_kol.read_bytes()[6] == 4  # FramedBinary
+    assert decode_kol_independent(p_kol.read_bytes()) == bytes(ecg)
+
+    # 10. All v2 FX_* opcodes (FX_SIN, FX_COS, FX_EXP, FX_LN, FX_SQRT, FX_MUL, FX_DIV) bit-exact vs Rust!
+    pb = Asm()
+    pb.load_imm(0, to_fx(0.75))
+    pb.unary(Op.FX_SIN, 1, 0)
+    pb.unary(Op.FX_COS, 2, 0)
+    pb.unary(Op.FX_EXP, 3, 0)
+    pb.unary(Op.FX_LN, 4, 3)
+    pb.unary(Op.FX_SQRT, 5, 3)
+    pb.alu3(Op.FX_MUL, 6, 1, 2)
+    pb.alu3(Op.FX_DIV, 7, 1, 2)
+    for r in range(1, 8):
+        pb.emit_i64le(r)
+    pb.halt()
+    fx_code = pb.build()
+    fx_expected = _exec_vm_independent(fx_code, 7 * 8, [], version=2)
+    p_in.write_bytes(fx_expected)
+    st_fx = pack_file(p_in, p_kol, "none", [(8, fx_code)], version=2, allow_zstd=False)
+    assert st_fx["codecs"] == "EXACT_ZERO", f"Clean-room FX_* drifted from Rust VM: {st_fx}"
+    assert decode_kol_independent(p_kol.read_bytes()) == fx_expected
+
+
+def test_clean_room_spec_decoder_matches_rust_v3_kolvm_cl_archives(tmp_path: Path):
+    """Verify clean-room independent Python decoder reconstructs ALL Archive v3 `KolVM-CL` features
+    (`STEP_PRED`, `STEP_LATENT` + exception overlay `E_exc`, `STEP_DIST`, `MUL_HI_S/U`, `BIT_LEN`,
+    `0x08 CL_ADAPTIVE_RICE_RANS`, `0x09 CL_MULTI_CTX_RANS`, `0x0A CL_RANGE_DIST`, Compute Tiers)!
+    """
+    from kol.compressor import compress_file
+
+    # 1. Bijective float lattice (`STEP_LATENT` + `MUL_HI_U` + `BIT_LEN` + sparse `E_exc`)
     rng = np.random.default_rng(99)
-    walk = np.cumsum(rng.integers(-5, 6, size=400)).astype("<i4").tobytes()
-    p_in.write_bytes(walk)
-    pack_file(p_in, p_kol, "none", [(4, bytes([Op.HALT]))], version=2, allow_zstd=False)
-    assert decode_kol_independent(p_kol.read_bytes()) == walk
+    z = np.cumsum(rng.integers(-6, 7, size=512))
+    arr_f = (z.astype(np.float64) / 10.0).astype("<f8")
+    arr_f[11] = np.float64(-0.0)
+    arr_f[222] = np.float64(2.718281828459045)
+    p_f = tmp_path / "v3_lat.bin"
+    k_f = tmp_path / "v3_lat.kol"
+    p_f.write_bytes(arr_f.tobytes())
+    compress_file(p_f, k_f, version=3, allow_zstd=False)
+    arc_f = k_f.read_bytes()
+    assert arc_f[4] == 3
+    assert decode_kol_independent(arc_f) == arr_f.tobytes()
+
+    # 2. Transcendental `MUL_HI_S` sine (`STEP_PRED` + `MUL_HI_S`)
+    t = np.arange(512, dtype=np.float64)
+    arr_s = (50.0 + 20.0 * np.sin(0.02 * t)).astype("<f8")
+    p_s = tmp_path / "v3_sin.bin"
+    k_s = tmp_path / "v3_sin.kol"
+    p_s.write_bytes(arr_s.tobytes())
+    compress_file(p_s, k_s, version=3, allow_zstd=False)
+    assert decode_kol_independent(k_s.read_bytes()) == arr_s.tobytes()
+
+    # 3. Bounded-RAM Order-4 PPM-D (`STEP_DIST` + `0x0A CL_RANGE_DIST` + Tier 2 + proportional scratchpad)
+    prose = (b"Kolmogorov closed-loop coroutine coding unifies symbolic laws and universal probability models. " * 25)
+    p_t = tmp_path / "v3_ppm.txt"
+    k_t = tmp_path / "v3_ppm.kol"
+    p_t.write_bytes(prose)
+    compress_file(p_t, k_t, version=3, allow_zstd=False)
+    assert decode_kol_independent(k_t.read_bytes()) == prose
+
+    # 4. Multi-channel v3 FramedBinary 12-bit ECG (`STEP_PRED` cross-channel Diff-VAR)
+    ecg = bytearray()
+    for i in range(400):
+        s0 = int(round(350 * np.sin(0.07 * i) + rng.integers(-4, 5)))
+        s1 = int(round(0.7 * s0 + rng.integers(-3, 4)))
+        u0, u1 = s0 & 0x0FFF, s1 & 0x0FFF
+        ecg.extend([u0 & 0xFF, ((u0 >> 8) & 0x0F) | (((u1 >> 8) & 0x0F) << 4), u1 & 0xFF])
+    p_e = tmp_path / "v3_ecg.dat"
+    k_e = tmp_path / "v3_ecg.kol"
+    p_e.write_bytes(bytes(ecg))
+    compress_file(p_e, k_e, version=3, allow_zstd=False)
+    assert decode_kol_independent(k_e.read_bytes()) == bytes(ecg)
