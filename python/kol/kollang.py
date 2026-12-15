@@ -136,20 +136,28 @@ class _VarLoc:
 
 
 class _KolCompiler:
-    def __init__(self, elem_width: int = 4, theta: Optional[Sequence[float]] = None) -> None:
+    def __init__(
+        self,
+        elem_width: int = 4,
+        theta: Optional[Sequence[float]] = None,
+        scratch_words: int = 4096,
+    ) -> None:
         if elem_width not in (1, 2, 4, 8):
             raise KolCompileError(f"Unsupported elem_width {elem_width}", hint="Use 1, 2, 4, or 8.")
         self.elem_width = elem_width
+        self.scratch_words = max(4096, int(scratch_words))
+        self.spill_base = self.scratch_words - SPILL_MEM_SLOTS
         self.theta = list(theta) if theta is not None else []
         self.ir: list[_IrItem] = []
         self.vars: dict[str, _VarLoc] = {}
         self.free_user_regs: list[int] = list(range(MAX_USER_REGS - 1, -1, -1))
         self.free_spill_addrs: list[int] = list(
-            range(SPILL_MEM_BASE + SPILL_MEM_SLOTS - 1, SPILL_MEM_BASE - 1, -1)
+            range(self.spill_base + SPILL_MEM_SLOTS - 1, self.spill_base - 1, -1)
         )
         self.tmp_top: int = FIRST_TMP_REG
         self.label_counter: int = 0
         self.loop_stack: list[tuple[str, str]] = []  # (continue_label, break_label)
+        self.uses_spills: bool = False
 
     def _new_label(self, prefix: str) -> str:
         self.label_counter += 1
@@ -207,9 +215,75 @@ class _KolCompiler:
             self._emit_raw(bytes([Op.MEM_STORE, t_addr, src]))
             self._free_tmp(t_addr)
 
+    def _expr_reads_reg(self, node: ast.AST, reg: int) -> bool:
+        """True iff `node` references any non-spilled variable currently allocated to register `reg`."""
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Name) and sub.id in self.vars:
+                loc = self.vars[sub.id]
+                if not loc.is_spill and loc.slot == reg:
+                    return True
+        return False
+
+    def _emit_checked_user_mem_addr(self, slice_node: ast.AST, dst_addr: int, line: int) -> None:
+        """Compile user `mem[idx]` index into `dst_addr`, guarding compiler spill slots (BUG-NEW-CODE-16)."""
+        if isinstance(slice_node, ast.Constant) and isinstance(slice_node.value, int):
+            idx = slice_node.value
+            if idx < 0 or idx >= self.spill_base:
+                raise KolCompileError(
+                    f"User scratchpad index mem[{idx}] out of allowed range [0..{self.spill_base - 1}] "
+                    f"(indices {self.spill_base}..{self.scratch_words - 1} are reserved for compiler register spills)",
+                    line=line,
+                    hint=f"Keep mem[idx] within 0..{self.spill_base - 1}.",
+                )
+            self._emit_load_imm(dst_addr, idx, line)
+            return
+        if (
+            isinstance(slice_node, ast.UnaryOp)
+            and isinstance(slice_node.op, ast.USub)
+            and isinstance(slice_node.operand, ast.Constant)
+            and isinstance(slice_node.operand.value, int)
+        ):
+            raise KolCompileError(
+                f"Negative scratchpad index mem[{-slice_node.operand.value}] is disallowed",
+                line=line,
+            )
+        self._compile_expr_into(slice_node, dst_addr)
+        if self.uses_spills:
+            # Dynamic runtime guard: trap cleanly with MemoryOutOfBounds if idx >= self.spill_base!
+            ok_lbl = self._new_label("mem_ok")
+            t_lim = self._alloc_tmp(line)
+            self._emit_load_imm(t_lim, self.spill_base, line)
+            self._emit_raw(bytes([Op.CMP_LT, t_lim, dst_addr, t_lim]))
+            self.ir.append(_Jump(Op.JNZ, t_lim, ok_lbl))
+            # Force deterministic KolVM MemoryOutOfBounds trap by setting address to -1
+            self._emit_load_imm(dst_addr, -1, line)
+            self.ir.append(_Label(ok_lbl))
+            self._free_tmp(t_lim)
+
     def _compile_expr_to_loc(self, expr: ast.AST, loc: _VarLoc, line: int) -> None:
+        """Evaluate `expr` and store into `loc` without ever clobbering live registers read by `expr` (BUG-NEW-COMP-01)."""
         if not loc.is_spill:
-            self._compile_expr_into(expr, loc.slot)
+            # Fast path when target register is NOT read anywhere in RHS
+            if not self._expr_reads_reg(expr, loc.slot):
+                self._compile_expr_into(expr, loc.slot)
+                return
+            # Fast path for `x = x op right` where `x` is NOT read in `right` (avoids extra MOV)
+            if (
+                isinstance(expr, ast.BinOp)
+                and not isinstance(expr.op, ast.Pow)
+                and isinstance(expr.left, ast.Name)
+                and expr.left.id in self.vars
+                and not self.vars[expr.left.id].is_spill
+                and self.vars[expr.left.id].slot == loc.slot
+                and not self._expr_reads_reg(expr.right, loc.slot)
+            ):
+                self._compile_expr_into(expr, loc.slot)
+                return
+            # Safe path: evaluate into a fresh temp register (r11..r15 never alias r0..r10!), then MOV!
+            t_val = self._alloc_tmp(line)
+            self._compile_expr_into(expr, t_val)
+            self._emit_raw(bytes([Op.MOV, loc.slot, t_val]))
+            self._free_tmp(t_val)
         else:
             t_val = self._alloc_tmp(line)
             self._compile_expr_into(expr, t_val)
@@ -367,7 +441,7 @@ class _KolCompiler:
                 return
             if isinstance(node.value, ast.Name) and node.value.id == "mem":
                 t_idx = self._alloc_tmp(line)
-                self._compile_expr_into(node.slice, t_idx)
+                self._emit_checked_user_mem_addr(node.slice, t_idx, line)
                 self._emit_raw(bytes([Op.MEM_LOAD, dst, t_idx]))
                 self._free_tmp(t_idx)
                 return
@@ -542,7 +616,7 @@ class _KolCompiler:
                     self._free_tmp(t_sh)
                 return
 
-            if fn in ("fx_sin", "fx_cos", "fx_sqrt", "fx_exp", "fx_ln", "abs"):
+            if fn in ("fx_sin", "fx_cos", "fx_sqrt", "fx_exp", "fx_ln", "abs", "bit_len"):
                 if len(node.args) != 1:
                     raise KolCompileError(f"{fn}(x) expects 1 argument", line=line)
                 op = {
@@ -552,12 +626,25 @@ class _KolCompiler:
                     "fx_exp": Op.FX_EXP,
                     "fx_ln": Op.FX_LN,
                     "abs": Op.ABS,
+                    "bit_len": Op.BIT_LEN,
                 }[fn]
                 self._compile_expr_into(node.args[0], dst)
                 self._emit_raw(bytes([op, dst, dst]))
                 return
 
-            if fn in ("fx_mul", "fx_div", "shr_u", "min", "max", "div_trunc"):
+            if fn in (
+                "fx_mul",
+                "fx_div",
+                "shr_u",
+                "min",
+                "max",
+                "div_trunc",
+                "mul_hi_s",
+                "mul_hi_u",
+                "step_pred",
+                "step_latent",
+                "step_dist",
+            ):
                 if len(node.args) != 2:
                     raise KolCompileError(f"{fn}(a, b) expects 2 arguments", line=line)
                 op = {
@@ -567,6 +654,11 @@ class _KolCompiler:
                     "min": Op.MIN,
                     "max": Op.MAX,
                     "div_trunc": Op.DIV,
+                    "mul_hi_s": Op.MUL_HI_S,
+                    "mul_hi_u": Op.MUL_HI_U,
+                    "step_pred": Op.STEP_PRED,
+                    "step_latent": Op.STEP_LATENT,
+                    "step_dist": Op.STEP_DIST,
                 }[fn]
                 self._compile_expr_into(node.args[0], dst)
                 t_b = self._alloc_tmp(line)
@@ -648,7 +740,7 @@ class _KolCompiler:
             ):
                 t_addr = self._alloc_tmp(line)
                 t_val = self._alloc_tmp(line)
-                self._compile_expr_into(target.slice, t_addr)
+                self._emit_checked_user_mem_addr(target.slice, t_addr, line)
                 self._compile_expr_into(stmt.value, t_val)
                 self._emit_raw(bytes([Op.MEM_STORE, t_addr, t_val]))
                 self._free_tmp(t_val)
@@ -686,10 +778,10 @@ class _KolCompiler:
                 if type(stmt.op) not in op_map:
                     raise KolCompileError(f"Unsupported augmented op {type(stmt.op).__name__} on mem[]", line=line)
                 t_addr = self._alloc_tmp(line)
+                self._emit_checked_user_mem_addr(stmt.target.slice, t_addr, line)
                 t_cur = self._alloc_tmp(line)
-                t_rhs = self._alloc_tmp(line)
-                self._compile_expr_into(stmt.target.slice, t_addr)
                 self._emit_raw(bytes([Op.MEM_LOAD, t_cur, t_addr]))
+                t_rhs = self._alloc_tmp(line)
                 self._compile_expr_into(stmt.value, t_rhs)
                 self._emit_raw(bytes([op_map[type(stmt.op)], t_cur, t_cur, t_rhs]))
                 self._emit_raw(bytes([Op.MEM_STORE, t_addr, t_cur]))
@@ -771,19 +863,21 @@ class _KolCompiler:
             stop_loc = self._alloc_slot(line, "__for_stop")
 
             if len(args) == 1:
+                # Evaluate stop BEFORE overwriting loop variable (in case stop references var_loc!)
+                self._compile_expr_to_loc(args[0], stop_loc, line)
                 t0 = self._alloc_tmp(line)
                 self._emit_load_imm(t0, 0, line)
                 self._store_reg_to_loc(t0, var_loc, line)
                 self._free_tmp(t0)
-                self._compile_expr_to_loc(args[0], stop_loc, line)
                 step_val = 1
             elif len(args) == 2:
-                self._compile_expr_to_loc(args[0], var_loc, line)
+                # Evaluate stop BEFORE overwriting loop variable (safe if `for i in range(i+1, i+10):`)
                 self._compile_expr_to_loc(args[1], stop_loc, line)
+                self._compile_expr_to_loc(args[0], var_loc, line)
                 step_val = 1
             else:
-                self._compile_expr_to_loc(args[0], var_loc, line)
                 self._compile_expr_to_loc(args[1], stop_loc, line)
+                self._compile_expr_to_loc(args[0], var_loc, line)
                 step_node = args[2]
                 if isinstance(step_node, ast.Constant) and isinstance(step_node.value, int):
                     step_val = step_node.value
@@ -938,12 +1032,34 @@ class _KolCompiler:
                 offset += jump_sizes[idx]
         return bytes(out)
 
+    def _may_use_spills(self, tree: ast.AST) -> bool:
+        """Conservative pre-pass: True if scalar vars + loop stop / tuple unpack temps could exceed MAX_USER_REGS."""
+        names: set[str] = set()
+        for_count = 0
+        max_tuple_len = 0
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if isinstance(t, ast.Name):
+                        names.add(t.id)
+                    elif isinstance(t, (ast.Tuple, ast.List)):
+                        max_tuple_len = max(max_tuple_len, len(t.elts))
+                        for e in t.elts:
+                            if isinstance(e, ast.Name):
+                                names.add(e.id)
+            elif isinstance(node, ast.For):
+                if isinstance(node.target, ast.Name):
+                    names.add(node.target.id)
+                for_count += 1
+        return (len(names) + for_count + max_tuple_len) > MAX_USER_REGS
+
     def compile(self, source: str) -> bytes:
         try:
             tree = ast.parse(source)
         except SyntaxError as e:
             raise KolCompileError(f"SyntaxError: {e.msg}", line=e.lineno or 0) from e
 
+        self.uses_spills = self._may_use_spills(tree)
         for stmt in tree.body:
             self._compile_stmt(stmt)
         self._emit_raw(bytes([Op.HALT]))
@@ -954,6 +1070,7 @@ def compile_kollang(
     source: str,
     elem_width: int = 4,
     theta: Optional[Sequence[float]] = None,
+    scratch_words: int = 4096,
 ) -> bytes:
-    """Compile a `KolLang` program string directly into compact `KolVM` v0.2 bytecode."""
-    return _KolCompiler(elem_width=elem_width, theta=theta).compile(source)
+    """Compile a `KolLang` program string directly into compact `KolVM` v0.2/v0.5 bytecode."""
+    return _KolCompiler(elem_width=elem_width, theta=theta, scratch_words=scratch_words).compile(source)

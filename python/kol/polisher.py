@@ -12,7 +12,7 @@ Fixes BUG-CODE-06 (Nelder-Mead flat plateau freeze on integer `theta[k]`) and §
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Optional, Sequence
 
 import numpy as np
 from scipy.optimize import minimize
@@ -36,6 +36,7 @@ def polish_kollang_theta(
     ch_bytes: bytes,
     elem_width: int = 4,
     prior_bytes: Sequence[bytes] = (),
+    prior_widths: Optional[Sequence[int]] = None,
     max_evals: int = 60,
     allow_v2: bool = True,
     allow_zstd: bool = True,
@@ -73,7 +74,18 @@ def polish_kollang_theta(
     def make_objective(horizon_elems: int):
         sub_len = horizon_elems * elem_width
         target_sub = np.frombuffer(ch_bytes[:sub_len], dtype=dtype).astype(np.int64)
-        prior_sub = [p[: min(len(p), sub_len)] for p in prior_bytes]
+        # BUG-NEW-CODE-15: slice each prior channel by its OWN width (`prior_widths[k]`),
+        # inferring width from `len(p) // n_elems` when caller omits `prior_widths`!
+        prior_sub: list[bytes] = []
+        for k, p in enumerate(prior_bytes):
+            if prior_widths is not None and k < len(prior_widths):
+                pw = int(prior_widths[k])
+                prior_sub.append(p[: min(len(p), horizon_elems * pw)])
+            elif n_elems > 0 and len(p) % n_elems == 0 and (len(p) // n_elems) in (1, 2, 4, 8):
+                pw = len(p) // n_elems
+                prior_sub.append(p[: min(len(p), horizon_elems * pw)])
+            else:
+                prior_sub.append(p)
 
         def l1_obj(active_params: np.ndarray) -> float:
             cand_theta = theta_vec.copy()

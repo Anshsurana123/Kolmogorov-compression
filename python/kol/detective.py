@@ -13,7 +13,7 @@ import numpy as np
 from kol.bridge import predict_channel_bytes
 from kol.kollang import KolCompileError, extract_theta_spec
 from kol.llm_backend import LLMResponseBlockedError, SynthesizerBackend
-from kol.microscope import profile_channel
+from kol.microscope import profile_channel, run_10_instrument_panel
 from kol.polisher import polish_kollang_theta
 
 PROMPT_VERSION = "v2.0"
@@ -221,6 +221,13 @@ def run_llm_detective_channel(
         xor_d1 = float(np.median(np.abs(np.diff(sub_a ^ sub_i)))) + 1.0
         xor_d1_ratio = round(xor_d1 / raw_d1, 4)
 
+    p_widths = list(prior_widths) if prior_widths is not None else [elem_width] * len(prior_bytes)
+    prior_arrs = [
+        np.frombuffer(pb, dtype=_DTYPE_FOR_WIDTH.get(pw, np.uint8))
+        for pb, pw in zip(prior_bytes, p_widths)
+    ]
+    panel = run_10_instrument_panel(arr, elem_width=elem_width, prior_arrays=prior_arrs)
+
     dossier: dict = {
         "ch_index": ch_index,
         "elem_width": elem_width,
@@ -245,14 +252,25 @@ def run_llm_detective_channel(
             "change_points": prof.change_points,
             "mod_period": prof.mod_period,
             "xor_idx_d1_ratio": xor_d1_ratio,
+            "wht_snr": panel["inst3_wht_bitwise"]["wht_peak_snr"],
+            "best_shift_xor_k": panel["inst3_wht_bitwise"]["best_shift_xor_k"],
+            "best_shift_xor_ratio": panel["inst3_wht_bitwise"]["best_shift_xor_ratio"],
+            "bm_f2_complexity": panel["inst4_berlekamp_massey"]["f2_lsb"]["linear_complexity"],
+            "bm_z32_order": panel["inst4_berlekamp_massey"]["z32_order"],
+            "matrix_pencil_poles": panel["inst5_matrix_pencil_poles"][:2],
+            "diff_gcd": panel["inst6_lll_gcd_lattice"]["diff_gcd"],
+            "wrap_step": panel["inst9_wrap_jumps"]["dominant_step"],
+            "wrap_modulus": panel["inst9_wrap_jumps"]["wrap_modulus"],
+            "bit_active_count": panel["inst8_bit_byte_plane_mi"]["active_bit_count"],
+            "local_volatility_contrast": panel["inst10_changepoints_volatility"]["local_volatility_contrast"],
         },
     }
     if prior_bytes:
-        p_widths = list(prior_widths) if prior_widths is not None else [elem_width] * len(prior_bytes)
-        dossier["prior_head_8"] = [
-            [int(x) for x in np.frombuffer(pb, dtype=_DTYPE_FOR_WIDTH.get(pw, np.uint8))[:8]]
-            for pb, pw in zip(prior_bytes, p_widths)
-        ]
+        dossier["prior_head_8"] = [[int(x) for x in pa[:8]] for pa in prior_arrs]
+        if panel["inst6_lll_gcd_lattice"]["cross_channel_int_relation"] is not None:
+            dossier["stats"]["cross_channel_int_relation"] = panel["inst6_lll_gcd_lattice"][
+                "cross_channel_int_relation"
+            ]
 
     best_total = baseline_bytes
     best_code = b""
@@ -324,6 +342,7 @@ def run_llm_detective_channel(
                     ch_bytes,
                     elem_width=elem_width,
                     prior_bytes=prior_bytes,
+                    prior_widths=prior_widths,
                     max_evals=90 if indices else 1,
                     allow_v2=allow_v2,
                     allow_zstd=allow_zstd,

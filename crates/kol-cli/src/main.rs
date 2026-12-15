@@ -10,10 +10,11 @@ use std::process;
 use std::time::Instant;
 
 use kol_core::archive::{
-    decompress, disassemble_archive_channels, encode_best_fallback, encode_chunked_stream,
-    encode_raw_fallback, encode_with_lift_config, encode_with_recipes, ArchiveError, ArchiveMode,
+    decompress, disassemble_archive_channels, encode_best_fallback, encode_channel_any,
+    encode_chunked_stream, encode_raw_fallback, encode_with_lift_config,
+    encode_with_lift_config_v3, encode_with_recipes, tier_fuel_cap, ArchiveError, ArchiveMode,
     ChannelSpec, DecompressLimits, EncodeOptions, LiftConfig, LiftMode, FORMAT_VERSION,
-    FORMAT_VERSION_V2, HEADER_SIZE,
+    FORMAT_VERSION_V2, FORMAT_VERSION_V3, HEADER_SIZE,
 };
 use kol_core::framed::{
     decode_framed_schema, lift_framed_binary, BinaryPackMode, FramedBinarySchema, FramedFieldDesc,
@@ -649,19 +650,55 @@ fn cmd_predict(target_bytes: usize, hex_or_file: &str, out_path: &str, prior_pat
     }
 }
 
-fn eval_channel_json(
+fn eval_channel_json_v3(
     target: &[u8],
     elem_width: u8,
     bytecode: &[u8],
     prior: &[Vec<u8>],
+    latent_vals: Option<&[i64]>,
     res_opts: ResidualOptions,
+    version: u8,
+    compute_tier: u8,
+    scratch_words: usize,
 ) -> String {
-    let vm_ver = if res_opts.allow_v2_codecs {
+    let cl_kind = if version >= FORMAT_VERSION_V3 {
+        kol_core::vm::detect_closed_loop_kind(bytecode)
+    } else {
+        0
+    };
+    let vm_limits = VmLimits {
+        max_fuel: tier_fuel_cap(target.len(), compute_tier),
+        max_scratch_words: scratch_words.max(4096),
+    };
+    if cl_kind != 0 {
+        return match encode_channel_any(
+            target,
+            elem_width,
+            bytecode,
+            prior,
+            latent_vals,
+            vm_limits,
+            FORMAT_VERSION_V3,
+            res_opts,
+        ) {
+            Ok((codec, res_payload, fuel_used)) => format!(
+                "{{\"ok\":true,\"prog_bytes\":{},\"residual_bytes\":{},\"total_bytes\":{},\"codec\":\"{}\",\"fuel_used\":{},\"exact_match_pct\":0.00}}",
+                bytecode.len(),
+                res_payload.len(),
+                bytecode.len() + res_payload.len(),
+                codec.name(),
+                fuel_used
+            ),
+            Err(e) => format!("{{\"ok\":false,\"error\":\"{:?}\"}}", e),
+        };
+    }
+    let vm_ver = if version >= FORMAT_VERSION_V3 {
+        FORMAT_VERSION_V3
+    } else if res_opts.allow_v2_codecs {
         FORMAT_VERSION_V2
     } else {
         FORMAT_VERSION
     };
-    let vm_limits = VmLimits::default_for_output(target.len());
     let zstd_level = if target.len() > 65_536 { 3 } else { 19 };
     match execute_vm_versioned(bytecode, target.len(), prior, vm_limits, vm_ver) {
         Ok(outcome) => match encode_best_residual_with_level(target, &outcome.output, elem_width, res_opts, zstd_level) {
@@ -694,6 +731,21 @@ fn eval_channel_json(
         },
         Err(e) => format!("{{\"ok\":false,\"error\":\"Vm({:?})\"}}", e),
     }
+}
+
+fn eval_channel_json(
+    target: &[u8],
+    elem_width: u8,
+    bytecode: &[u8],
+    prior: &[Vec<u8>],
+    res_opts: ResidualOptions,
+) -> String {
+    let ver = if res_opts.allow_v2_codecs {
+        FORMAT_VERSION_V3
+    } else {
+        FORMAT_VERSION
+    };
+    eval_channel_json_v3(target, elem_width, bytecode, prior, None, res_opts, ver, 0, 4096)
 }
 
 fn cmd_eval_channel(
@@ -908,6 +960,70 @@ fn cmd_worker() {
                     }
                 }
             }
+            5 => {
+                // eval_channel_v3: supports closed-loop STEP_PRED, STEP_LATENT (with latent i64 blob), STEP_DIST, compute_tier, scratch_words!
+                let Ok(elem_width) = read_u8(&mut reader) else { break };
+                let Ok(flags) = read_u8(&mut reader) else { break };
+                let Ok(compute_tier) = read_u8(&mut reader) else { break };
+                let Ok(scratch_words) = read_u32(&mut reader) else { break };
+                let Ok(ch) = read_blob(&mut reader) else { break };
+                let Ok(prog) = read_blob(&mut reader) else { break };
+                let Ok(lat_blob) = read_blob(&mut reader) else { break };
+                let Ok(n_prior) = read_u8(&mut reader) else { break };
+                let mut prior = Vec::with_capacity(n_prior as usize);
+                let mut ok_read = true;
+                for _ in 0..n_prior {
+                    match read_blob(&mut reader) {
+                        Ok(b) => prior.push(b),
+                        Err(_) => {
+                            ok_read = false;
+                            break;
+                        }
+                    }
+                }
+                if !ok_read {
+                    break;
+                }
+                let lat_vec: Option<Vec<i64>> = if lat_blob.is_empty() {
+                    None
+                } else if lat_blob.len() % 8 == 0 {
+                    Some(
+                        lat_blob
+                            .chunks_exact(8)
+                            .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+                            .collect(),
+                    )
+                } else {
+                    None
+                };
+                let res_opts = ResidualOptions {
+                    allow_v2_codecs: (flags & 1) != 0,
+                    allow_zstd: (flags & 2) != 0,
+                };
+                let ver = if (flags & 4) != 0 || (flags & 1) != 0 {
+                    FORMAT_VERSION_V3
+                } else {
+                    FORMAT_VERSION
+                };
+                let json = eval_channel_json_v3(
+                    &ch,
+                    elem_width,
+                    &prog,
+                    &prior,
+                    lat_vec.as_deref(),
+                    res_opts,
+                    ver,
+                    compute_tier,
+                    scratch_words as usize,
+                );
+                let jb = json.as_bytes();
+                if writer.write_all(&(jb.len() as u32).to_le_bytes()).is_err()
+                    || writer.write_all(jb).is_err()
+                    || writer.flush().is_err()
+                {
+                    break;
+                }
+            }
             _ => break,
         }
     }
@@ -936,21 +1052,34 @@ fn cmd_pack(
 
     let mut lift = LiftMode::None;
     let mut schema_file: Option<String> = None;
-    let mut version = if force_v1 { FORMAT_VERSION } else { FORMAT_VERSION_V2 };
+    let mut version = if force_v1 { FORMAT_VERSION } else { FORMAT_VERSION_V3 };
     let mut allow_zstd = !no_zstd && !force_v1;
+    let mut compute_tier: u8 = 0;
+    let mut scratch_words: usize = 4096;
     let mut specs = Vec::new();
+    let mut latents: Vec<Option<Vec<i64>>> = Vec::new();
     for line in plan_text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
         if let Some(val) = line.strip_prefix("version=") {
-            if val.trim() == "1" {
-                version = FORMAT_VERSION;
-                allow_zstd = false;
-            } else {
-                version = FORMAT_VERSION_V2;
+            match val.trim() {
+                "1" => {
+                    version = FORMAT_VERSION;
+                    allow_zstd = false;
+                }
+                "2" => {
+                    version = FORMAT_VERSION_V2;
+                }
+                _ => {
+                    version = FORMAT_VERSION_V3;
+                }
             }
+        } else if let Some(val) = line.strip_prefix("tier=") {
+            compute_tier = val.trim().parse().unwrap_or(0);
+        } else if let Some(val) = line.strip_prefix("scratch_words=") {
+            scratch_words = val.trim().parse().unwrap_or(4096);
         } else if let Some(val) = line.strip_prefix("zstd=") {
             allow_zstd = val.trim() != "0" && !no_zstd && version >= FORMAT_VERSION_V2;
         } else if let Some(val) = line.strip_prefix("schema_file=") {
@@ -981,10 +1110,29 @@ fn cmd_pack(
                 eprintln!("Invalid hex in plan: {}", e);
                 process::exit(2);
             });
+            let mut lat_opt: Option<Vec<i64>> = None;
+            for extra in parts {
+                if let Some(lf) = extra.strip_prefix("latent_file=") {
+                    let lb = fs::read(lf).unwrap_or_else(|e| {
+                        eprintln!("Failed to read latent_file {}: {}", lf, e);
+                        process::exit(1);
+                    });
+                    if lb.len() % 8 != 0 {
+                        eprintln!("Invalid latent_file length (not multiple of 8): {}", lf);
+                        process::exit(2);
+                    }
+                    lat_opt = Some(
+                        lb.chunks_exact(8)
+                            .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
+                            .collect(),
+                    );
+                }
+            }
             specs.push(ChannelSpec {
                 elem_width: width,
                 bytecode,
             });
+            latents.push(lat_opt);
         }
     }
 
@@ -992,11 +1140,22 @@ fn cmd_pack(
         max_output_bytes: limits.max_output_bytes.max(raw.len()),
         max_total_memory_bytes: limits
             .max_total_memory_bytes
-            .max(raw.len().saturating_mul(4).saturating_add(8 * 1024 * 1024)),
+            .max(
+                raw.len()
+                    .saturating_mul(6)
+                    .saturating_add(scratch_words.saturating_mul(8))
+                    .saturating_add(8 * 1024 * 1024),
+            ),
         max_fuel_per_channel: limits.max_fuel_per_channel,
-        max_scratch_words: limits.max_scratch_words,
+        max_scratch_words: limits.max_scratch_words.max(scratch_words),
+        max_compute_tier: limits.max_compute_tier.max(compute_tier),
     };
-    let enc_opts = EncodeOptions { version, allow_zstd };
+    let enc_opts = EncodeOptions {
+        version,
+        allow_zstd,
+        compute_tier,
+        scratch_words,
+    };
     let (archive, summary) = if specs.is_empty() {
         encode_best_fallback(&raw, allow_zstd)
     } else {
@@ -1037,29 +1196,35 @@ fn cmd_pack(
                 LiftConfig::FramedBinary(sc)
             }
         };
-        encode_with_lift_config(&raw, &lift_cfg, &specs, eff_limits, enc_opts).unwrap_or_else(|e| {
+        encode_with_lift_config_v3(&raw, &lift_cfg, &specs, &latents, eff_limits, enc_opts).unwrap_or_else(|e| {
             eprintln!("Pack failed: {:?}", e);
             process::exit(1);
         })
     };
 
-    // Mandatory round-trip bit-exact verification + zero-AI decode timing!
+    // Mandatory round-trip bit-exact verification + adaptive zero-AI decode timing!
+    let t_first = Instant::now();
     let (decoded, _) = decompress(&archive, eff_limits).unwrap_or_else(|e| {
         eprintln!("Round-trip verification failed: {:?}", e);
         process::exit(1);
     });
+    let first_s = t_first.elapsed().as_secs_f64();
     if decoded != raw {
         eprintln!("CRITICAL: Bit-exact mismatch after decompress!");
         process::exit(1);
     }
 
-    let iters = 10u32;
-    let t0 = Instant::now();
-    for _ in 0..iters {
-        let (d, _) = decompress(&archive, eff_limits).unwrap();
-        std::hint::black_box(d);
-    }
-    let dec_s = t0.elapsed().as_secs_f64() / (iters as f64);
+    let dec_s = if first_s >= 0.25 {
+        first_s
+    } else {
+        let iters = if first_s >= 0.03 { 3u32 } else { 10u32 };
+        let t0 = Instant::now();
+        for _ in 0..iters {
+            let (d, _) = decompress(&archive, eff_limits).unwrap();
+            std::hint::black_box(d);
+        }
+        t0.elapsed().as_secs_f64() / (iters as f64)
+    };
     let dec_ms = dec_s * 1000.0;
     let dec_mb_s = (raw.len() as f64 / (1024.0 * 1024.0)) / dec_s.max(1e-9);
 
@@ -1375,6 +1540,72 @@ fn cmd_fuzz(total_iters: usize, out_json: Option<&str>) {
         if let Ok((arc11, _)) = encode_chunked_stream(&raw11, &[(c1, 256), (c2, 256)]) {
             seeds.push((raw11, arc11));
         }
+
+        // Seed 12: Archive v3 KolVM-CL STEP_PRED (CL_ADAPTIVE_RICE_RANS / CL_MULTI_CTX_RANS)
+        let raw12: Vec<u8> = (0..128i32)
+            .flat_map(|i| ((i * i) / 4 + (i % 3) - 1).to_le_bytes())
+            .collect();
+        let mut pb12 = ProgramBuilder::new();
+        pb12.out_len(0)
+            .load_imm(1, 2)
+            .alu3(Opcode::Shr, 0, 0, 1)
+            .load_imm(2, 0)
+            .load_imm(3, 0)
+            .load_imm(4, 1)
+            .load_imm(5, 1);
+        let lp12 = pb12.pos();
+        pb12.alu3(Opcode::StepPred, 3, 3, 4)
+            .alu3(Opcode::Add, 2, 2, 5)
+            .alu3(Opcode::CmpLt, 6, 2, 0)
+            .jnz_back_to(6, lp12)
+            .halt();
+        if let Ok((arc12, _)) = encode_with_lift_config_v3(
+            &raw12,
+            &LiftConfig::None,
+            &[ChannelSpec { elem_width: 4, bytecode: pb12.build() }],
+            &[],
+            DecompressLimits::default(),
+            EncodeOptions::V3_MINIMAL,
+        ) {
+            seeds.push((raw12, arc12));
+        }
+
+        // Seed 13: Archive v3 KolVM-CL STEP_LATENT + sparse exception patch overlay
+        let lat13: Vec<i64> = (0..128i64).map(|i| i * 5 - 10).collect();
+        let raw13: Vec<u8> = lat13
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &z)| (if i == 7 || i == 77 { 999_999i32 } else { (z * 10 + 3) as i32 }).to_le_bytes())
+            .collect();
+        let mut pb13 = ProgramBuilder::new();
+        pb13.out_len(0)
+            .load_imm(1, 2)
+            .alu3(Opcode::Shr, 0, 0, 1)
+            .load_imm(2, 0)
+            .load_imm(3, 0)
+            .load_imm(4, 0)
+            .load_imm(5, 10)
+            .load_imm(6, 3)
+            .load_imm(7, 1);
+        let lp13 = pb13.pos();
+        pb13.alu3(Opcode::StepLatent, 3, 3, 4)
+            .alu3(Opcode::Mul, 8, 3, 5)
+            .alu3(Opcode::Add, 8, 8, 6)
+            .emit_i32le(8)
+            .alu3(Opcode::Add, 2, 2, 7)
+            .alu3(Opcode::CmpLt, 9, 2, 0)
+            .jnz_back_to(9, lp13)
+            .halt();
+        if let Ok((arc13, _)) = encode_with_lift_config_v3(
+            &raw13,
+            &LiftConfig::None,
+            &[ChannelSpec { elem_width: 4, bytecode: pb13.build() }],
+            &[Some(lat13)],
+            DecompressLimits::default(),
+            EncodeOptions::V3_MINIMAL,
+        ) {
+            seeds.push((raw13, arc13));
+        }
     }
 
     // Boundary LEB128 varint payloads specifically targeting usize/u32/u64 wrap-around edges!
@@ -1397,9 +1628,60 @@ fn cmd_fuzz(total_iters: usize, out_json: Option<&str>) {
         max_total_memory_bytes: 600 * 1024,
         max_fuel_per_channel: Some(4_000),
         max_scratch_words: 128,
+        max_compute_tier: 2,
     };
 
     let t0 = Instant::now();
+
+    // Part 0: Explicit Canonical Smuggling & DoS Regression Checks (BUG-NEW-SEC-04/05/06/07/08/09, TEST-BLIND-01)
+    let mut canonical_checks_passed = 0usize;
+    let mut canonical_checks_total = 0usize;
+    {
+        // 0a. Trailing byte appended to EVERY seed archive (including ZstdFallback & ModDeltaZstd) MUST be rejected!
+        for (_, seed_arc) in &seeds {
+            canonical_checks_total += 1;
+            let mut with_trail = seed_arc.clone();
+            with_trail.push(0xAA);
+            match panic::catch_unwind(|| decompress(&with_trail, fuzz_limits)) {
+                Err(_) => panics += 1,
+                Ok(Ok(_)) => silent_bypasses += 1,
+                Ok(Err(_)) => canonical_checks_passed += 1,
+            }
+        }
+        // 0b. LiftMode::None with num_channels == 2 (BUG-NEW-SEC-05) MUST be rejected!
+        {
+            canonical_checks_total += 1;
+            let mut bad_none = Vec::new();
+            bad_none.extend_from_slice(b"KOL1");
+            bad_none.extend_from_slice(&[2, 1, 0, 2]); // v2, ProgramResidual, LiftMode::None, 2 channels!
+            bad_none.extend_from_slice(&4u64.to_le_bytes());
+            bad_none.extend_from_slice(&kol_core::archive::sha256_bytes(&[0u8; 4]));
+            bad_none.extend_from_slice(&[0u8; 4]);
+            bad_none.extend_from_slice(&[4, 4, 0, 1, 0x00, 0]);
+            bad_none.extend_from_slice(&[4, 4, 0, 1, 0x00, 0]);
+            match panic::catch_unwind(|| decompress(&bad_none, fuzz_limits)) {
+                Err(_) => panics += 1,
+                Ok(Ok(_)) => silent_bypasses += 1,
+                Ok(Err(_)) => canonical_checks_passed += 1,
+            }
+        }
+        // 0c. ChunkedStream empty-chunk DoS (BUG-NEW-SEC-07) MUST be rejected!
+        {
+            canonical_checks_total += 1;
+            let mut empty_chunk = Vec::new();
+            empty_chunk.extend_from_slice(b"KOL1");
+            empty_chunk.extend_from_slice(&[2, 3, 0, 1]); // v2, ChunkedStream
+            empty_chunk.extend_from_slice(&4u64.to_le_bytes());
+            empty_chunk.extend_from_slice(&kol_core::archive::sha256_bytes(&[0u8; 4]));
+            empty_chunk.extend_from_slice(&[0u8; 4]);
+            empty_chunk.extend_from_slice(&[2, 0, 0, 0, 0]); // 2 chunks with r_len=0, c_len=0
+            match panic::catch_unwind(|| decompress(&empty_chunk, fuzz_limits)) {
+                Err(_) => panics += 1,
+                Ok(Ok(_)) => silent_bypasses += 1,
+                Ok(Err(_)) => canonical_checks_passed += 1,
+            }
+        }
+    }
 
     // Part 1: Mutated, Forged & Boundary-Varint `.kol` Archive Fuzzing
     for _ in 0..half {
@@ -1471,7 +1753,10 @@ fn cmd_fuzz(total_iters: usize, out_json: Option<&str>) {
         match res {
             Err(_) => panics += 1,
             Ok(Ok((decoded, _))) => {
-                if &decoded != orig_raw && mutated != *seed_arc {
+                // Appending trailing bytes to a valid archive (strategy 4) MUST NEVER decode cleanly!
+                if strategy == 4 {
+                    silent_bypasses += 1;
+                } else if &decoded != orig_raw && mutated != *seed_arc {
                     let sha = kol_core::archive::sha256_bytes(&decoded);
                     if mutated.len() < 48 || sha != mutated[16..48] {
                         silent_bypasses += 1;
@@ -1511,35 +1796,35 @@ fn cmd_fuzz(total_iters: usize, out_json: Option<&str>) {
     for _ in 0..(total_iters - half) {
         let len = 1 + rng.next_usize(96);
         let mut code = Vec::with_capacity(len);
-        // Bias 60% toward valid opcode range 0x00..=0x1E (and inject boundary varints 25% of time)
+        // Bias 75% toward full v0.2 opcode range 0x00..=0x29 (covers ALL 41 v0.2 opcodes + invalid 0x29, fixes TEST-BLIND-01!)
         let mode_pick = rng.next_usize(4);
         if mode_pick == 0 {
-            // Synthesize LOAD_IMM with nasty boundary integer + READ_CH_I32LE / READ_CH_U8 / MEM_LOAD
+            // Synthesize LOAD_IMM with nasty boundary integer + v1/v2 READ_CH / MEM_LOAD / DIV_EUCLID / FX_EXP / FX_LN / ABS
             let reg = (rng.next_u64() & 0x0F) as u8;
             code.push(Opcode::LoadImm as u8);
             code.push(reg);
             let bv = BOUNDARY_VARINTS[rng.next_usize(BOUNDARY_VARINTS.len())];
             code.extend_from_slice(bv);
-            let target_op = match rng.next_usize(3) {
-                0 => Opcode::ReadChI32Le as u8,
-                1 => Opcode::ReadChU8 as u8,
-                _ => Opcode::MemLoad as u8,
-            };
-            code.push(target_op);
-            code.push(0);
-            if target_op != Opcode::MemLoad as u8 {
-                code.push((rng.next_u64() & 1) as u8); // valid ch_idx 0 or 1!
+            match rng.next_usize(9) {
+                0 => code.extend_from_slice(&[Opcode::ReadChI32Le as u8, 0, (rng.next_u64() & 1) as u8, reg]),
+                1 => code.extend_from_slice(&[Opcode::ReadChU8 as u8, 0, (rng.next_u64() & 1) as u8, reg]),
+                2 => code.extend_from_slice(&[Opcode::ReadChI16Le as u8, 0, (rng.next_u64() & 1) as u8, reg]),
+                3 => code.extend_from_slice(&[Opcode::ReadChI64Le as u8, 0, (rng.next_u64() & 1) as u8, reg]),
+                4 => code.extend_from_slice(&[Opcode::MemLoad as u8, 0, reg]),
+                5 => code.extend_from_slice(&[Opcode::DivEuclid as u8, 0, reg, (rng.next_u64() & 0x0F) as u8]),
+                6 => code.extend_from_slice(&[Opcode::Abs as u8, 0, reg]),
+                7 => code.extend_from_slice(&[Opcode::FxExp as u8, 0, reg]),
+                _ => code.extend_from_slice(&[Opcode::FxLn as u8, 0, reg]),
             }
-            code.push(reg);
             code.push(Opcode::Halt as u8);
         } else {
             let biased = mode_pick != 3;
             for _ in 0..len {
                 let b = (rng.next_u64() & 0xFF) as u8;
-                code.push(if biased { b % 0x20 } else { b });
+                code.push(if biased { b % 0x30 } else { b });
             }
         }
-        let res = panic::catch_unwind(|| execute_vm(&code, 256, &synthetic_prior, vm_lim));
+        let res = panic::catch_unwind(|| execute_vm_versioned(&code, 256, &synthetic_prior, vm_lim, FORMAT_VERSION_V3));
         match res {
             Err(_) => panics += 1,
             Ok(Ok(_)) => *vm_outcomes.entry("OkHalted".to_string()).or_insert(0) += 1,
@@ -1568,10 +1853,16 @@ fn cmd_fuzz(total_iters: usize, out_json: Option<&str>) {
         total_iters, elapsed_ms, rate
     );
     println!(
-        "Panics: {} | Silent Checksum Bypasses: {} | Verdict: {}",
+        "Canonical Smuggling Checks: {}/{} rejected | Panics: {} | Silent Checksum/Canonical Bypasses: {} | Verdict: {}",
+        canonical_checks_passed,
+        canonical_checks_total,
         panics,
         silent_bypasses,
-        if panics == 0 && silent_bypasses == 0 { "PASS (100% SAFE)" } else { "FAIL" }
+        if panics == 0 && silent_bypasses == 0 && canonical_checks_passed == canonical_checks_total {
+            "PASS (100% SAFE)"
+        } else {
+            "FAIL"
+        }
     );
     println!("Archive Fuzz Traps: {:?}", archive_errors);
     println!("Raw VM Bytecode Traps: {:?}", vm_outcomes);
@@ -1579,8 +1870,11 @@ fn cmd_fuzz(total_iters: usize, out_json: Option<&str>) {
     if let Some(path) = out_json {
         let mut json = String::new();
         json.push_str("{\n");
-        json.push_str("  \"experiment_id\": \"EXP-005\",\n");
+        json.push_str("  \"experiment_id\": \"EXP-012\",\n");
         json.push_str("  \"seed\": \"0x20261209CAFEBABE\",\n");
+        json.push_str("  \"opcode_mask\": \"0x2A (all 41 v0.2 opcodes + invalid 0x29)\",\n");
+        json.push_str(&format!("  \"canonical_checks_passed\": {},\n", canonical_checks_passed));
+        json.push_str(&format!("  \"canonical_checks_total\": {},\n", canonical_checks_total));
         json.push_str(&format!("  \"total_adversarial_inputs\": {},\n", total_iters));
         json.push_str(&format!("  \"archive_mutation_inputs\": {},\n", half));
         json.push_str(&format!("  \"raw_vm_bytecode_inputs\": {},\n", total_iters - half));

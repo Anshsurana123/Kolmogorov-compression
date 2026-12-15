@@ -4,6 +4,7 @@ use alloc::string::String;
 
 use crate::varint::{decode_i32, decode_i64};
 
+#[inline(never)]
 fn push_u64(out: &mut String, mut v: u64) {
     if v == 0 {
         out.push('0');
@@ -41,6 +42,7 @@ fn push_signed_i32(out: &mut String, v: i32) {
     }
 }
 
+#[inline(never)]
 fn push_padded_u64(out: &mut String, mut v: u64, width: usize) {
     let mut buf = [b'0'; 20];
     let mut n = 0usize;
@@ -63,6 +65,7 @@ fn push_addr_prefix(out: &mut String, addr: usize) {
     out.push_str(": ");
 }
 
+#[inline(never)]
 fn push_reg(out: &mut String, r: u8) {
     out.push('r');
     push_u64(out, r as u64);
@@ -94,29 +97,75 @@ fn alu3_name(op: u8) -> Option<&'static str> {
         0x1F => Some("DIV_EUCLID"),
         0x25 => Some("MIN"),
         0x26 => Some("MAX"),
+        0x29 => Some("MUL_HI_S"),
+        0x2A => Some("MUL_HI_U"),
+        0x2B => Some("STEP_PRED"),
+        0x2C => Some("STEP_LATENT"),
+        0x2D => Some("STEP_DIST"),
         _ => None,
     }
 }
 
-fn unary_name(op: u8) -> Option<&'static str> {
+fn reg2_name(op: u8) -> Option<&'static str> {
     match op {
+        0x02 => Some("MOV"),
         0x10 => Some("FX_SIN"),
         0x11 => Some("FX_COS"),
         0x12 => Some("FX_SQRT"),
+        0x18 => Some("MEM_LOAD"),
+        0x19 => Some("MEM_STORE"),
         0x24 => Some("ABS"),
         0x27 => Some("FX_EXP"),
         0x28 => Some("FX_LN"),
+        0x2E => Some("BIT_LEN"),
         _ => None,
     }
 }
 
-/// Disassemble `KolVM` bytecode safely without ever panicking or invoking `core::fmt`.
 #[inline(never)]
-pub fn disassemble_bytecode(code: &[u8]) -> String {
-    let mut out = String::with_capacity(code.len().saturating_mul(6));
+fn push_rel_jump(code: &[u8], pc: &mut usize, out: &mut String) -> bool {
+    match decode_i32(code, pc) {
+        Ok(rel) => {
+            let target = (*pc as isize).saturating_add(rel as isize);
+            if target < 0 {
+                push_i64(out, target as i64);
+            } else {
+                push_padded_u64(out, target as u64, 4);
+            }
+            out.push_str(" (rel ");
+            push_signed_i32(out, rel);
+            out.push(')');
+            true
+        }
+        Err(_) => {
+            out.push_str("<TRUNCATED_VARINT>");
+            false
+        }
+    }
+}
+
+/// Disassemble `KolVM` bytecode safely without ever panicking or invoking `core::fmt`,
+/// bounded to at most `max_insns` instructions to prevent output memory amplification.
+#[inline(never)]
+pub fn disassemble_bytecode_bounded(code: &[u8], max_insns: usize) -> (String, usize) {
+    let cap_hint = code
+        .len()
+        .min(max_insns.saturating_mul(4))
+        .saturating_mul(6)
+        .min(64 * 1024);
+    let mut out = String::with_capacity(cap_hint);
     let mut pc = 0usize;
+    let mut insns = 0usize;
 
     while pc < code.len() {
+        if insns >= max_insns {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str("... <TRUNCATED: MAX_INSNS>");
+            break;
+        }
+        insns += 1;
         let start = pc;
         let op = code[pc];
         pc += 1;
@@ -159,18 +208,6 @@ pub fn disassemble_bytecode(code: &[u8]) -> String {
             }
             continue;
         }
-        if op == 0x02 {
-            let Some(args) = code.get(pc..pc.saturating_add(2)) else {
-                out.push_str("MOV <TRUNCATED>");
-                break;
-            };
-            pc += 2;
-            out.push_str("MOV ");
-            push_reg(&mut out, args[0]);
-            out.push_str(", ");
-            push_reg(&mut out, args[1]);
-            continue;
-        }
         if let Some(nm) = alu3_name(op) {
             out.push_str(nm);
             let Some(args) = code.get(pc..pc.saturating_add(3)) else {
@@ -186,7 +223,7 @@ pub fn disassemble_bytecode(code: &[u8]) -> String {
             push_reg(&mut out, args[2]);
             continue;
         }
-        if let Some(nm) = unary_name(op) {
+        if let Some(nm) = reg2_name(op) {
             out.push_str(nm);
             let Some(args) = code.get(pc..pc.saturating_add(2)) else {
                 out.push_str(" <TRUNCATED>");
@@ -201,22 +238,8 @@ pub fn disassemble_bytecode(code: &[u8]) -> String {
         }
         if op == 0x15 {
             out.push_str("JMP ");
-            match decode_i32(code, &mut pc) {
-                Ok(rel) => {
-                    let target = (pc as isize).saturating_add(rel as isize);
-                    if target < 0 {
-                        push_i64(&mut out, target as i64);
-                    } else {
-                        push_padded_u64(&mut out, target as u64, 4);
-                    }
-                    out.push_str(" (rel ");
-                    push_signed_i32(&mut out, rel);
-                    out.push(')');
-                }
-                Err(_) => {
-                    out.push_str("<TRUNCATED_VARINT>");
-                    break;
-                }
+            if !push_rel_jump(code, &mut pc, &mut out) {
+                break;
             }
             continue;
         }
@@ -229,35 +252,9 @@ pub fn disassemble_bytecode(code: &[u8]) -> String {
             pc += 1;
             push_reg(&mut out, rs);
             out.push_str(", ");
-            match decode_i32(code, &mut pc) {
-                Ok(rel) => {
-                    let target = (pc as isize).saturating_add(rel as isize);
-                    if target < 0 {
-                        push_i64(&mut out, target as i64);
-                    } else {
-                        push_padded_u64(&mut out, target as u64, 4);
-                    }
-                    out.push_str(" (rel ");
-                    push_signed_i32(&mut out, rel);
-                    out.push(')');
-                }
-                Err(_) => {
-                    out.push_str("<TRUNCATED_VARINT>");
-                    break;
-                }
-            }
-            continue;
-        }
-        if op == 0x18 || op == 0x19 {
-            out.push_str(if op == 0x18 { "MEM_LOAD " } else { "MEM_STORE " });
-            let Some(args) = code.get(pc..pc.saturating_add(2)) else {
-                out.push_str("<TRUNCATED>");
+            if !push_rel_jump(code, &mut pc, &mut out) {
                 break;
-            };
-            pc += 2;
-            push_reg(&mut out, args[0]);
-            out.push_str(", ");
-            push_reg(&mut out, args[1]);
+            }
             continue;
         }
         if matches!(op, 0x1A | 0x1B | 0x1E | 0x20 | 0x21) {
@@ -303,5 +300,10 @@ pub fn disassemble_bytecode(code: &[u8]) -> String {
         break;
     }
 
-    out
+    (out, insns)
+}
+
+/// Disassemble `KolVM` bytecode safely without ever panicking or invoking `core::fmt` (capped at 4,096 instructions).
+pub fn disassemble_bytecode(code: &[u8]) -> String {
+    disassemble_bytecode_bounded(code, 4096).0
 }

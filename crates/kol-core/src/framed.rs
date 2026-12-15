@@ -314,6 +314,7 @@ pub fn lift_framed_binary(
 }
 
 /// Reconstruct exact original binary bytes from `FramedBinarySchema` + decoded channels (`#![no_std]`).
+#[inline(never)]
 pub fn unlift_framed_binary(
     schema: &FramedBinarySchema,
     channels: &[Vec<u8>],

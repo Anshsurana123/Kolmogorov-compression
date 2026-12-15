@@ -160,6 +160,49 @@ class _KolWorker:
         raise RuntimeError("unreachable")
 
 
+    def eval_channel_v3(
+        self,
+        ch_bytes: bytes,
+        elem_width: int,
+        bytecode: bytes,
+        prior_channels: Sequence[bytes],
+        allow_v2: bool,
+        allow_zstd: bool,
+        compute_tier: int = 0,
+        scratch_words: int = 4096,
+        latent_bytes: bytes = b"",
+    ) -> dict:
+        flags = (1 if allow_v2 else 0) | (2 if allow_zstd else 0) | 4
+        parts = [
+            struct.pack("<BBBBII", 5, elem_width, flags, compute_tier, scratch_words, len(ch_bytes)),
+            ch_bytes,
+            struct.pack("<I", len(bytecode)),
+            bytecode,
+            struct.pack("<I", len(latent_bytes)),
+            latent_bytes,
+            struct.pack("<B", len(prior_channels)),
+        ]
+        for pb in prior_channels:
+            parts.append(struct.pack("<I", len(pb)))
+            parts.append(pb)
+        req = b"".join(parts)
+
+        with self._lock:
+            for attempt in range(2):
+                proc = self._ensure_started()
+                assert proc.stdin is not None and proc.stdout is not None
+                try:
+                    proc.stdin.write(req)
+                    proc.stdin.flush()
+                    (resp_len,) = struct.unpack("<I", _read_exact(proc.stdout, 4))
+                    resp_raw = _read_exact(proc.stdout, resp_len)
+                    return json.loads(resp_raw.decode("utf-8"))
+                except (EOFError, BrokenPipeError, OSError):
+                    self.close()
+                    if attempt == 1:
+                        raise
+        raise RuntimeError("unreachable")
+
     def lift_table(
         self,
         num_channels: int,
@@ -254,8 +297,23 @@ def eval_channel_bytes(
     prior_channels: Sequence[bytes] = (),
     allow_v2: bool = True,
     allow_zstd: bool = True,
+    compute_tier: int = 0,
+    scratch_words: int = 4096,
+    latent_bytes: bytes = b"",
 ) -> dict:
-    """Run Rust `KolVM` + multi-codec residual MDL scorer via persistent worker pipe."""
+    """Run Rust `KolVM` / `KolVM-CL` + multi-codec residual MDL scorer via persistent worker pipe."""
+    if compute_tier > 0 or scratch_words > 4096 or latent_bytes:
+        return _WORKER.eval_channel_v3(
+            ch_bytes,
+            elem_width,
+            bytecode,
+            prior_channels,
+            allow_v2,
+            allow_zstd,
+            compute_tier=compute_tier,
+            scratch_words=scratch_words,
+            latent_bytes=latent_bytes,
+        )
     return _WORKER.eval_channel(ch_bytes, elem_width, bytecode, prior_channels, allow_v2, allow_zstd)
 
 
@@ -292,11 +350,14 @@ def pack_file(
     out_kol_path: Path,
     lift_mode: str,
     channel_specs: Sequence[tuple[int, bytes]],
-    version: int = 2,
+    version: int = 3,
     allow_zstd: bool = True,
     extra_plan_lines: Sequence[str] = (),
     schema_bytes: Optional[bytes] = None,
     max_output_bytes: Optional[int] = None,
+    compute_tier: int = 0,
+    scratch_words: int = 4096,
+    latent_blobs: Optional[Sequence[Optional[bytes]]] = None,
 ) -> dict:
     """Invoke Rust `kol-cli pack`, which encodes, verifies SHA-256 round-trip, and times decode."""
     cli = find_kol_cli()
@@ -307,13 +368,21 @@ def pack_file(
             f"zstd={1 if allow_zstd else 0}",
             f"lift={lift_mode}",
         ]
+        if compute_tier > 0:
+            lines.append(f"tier={compute_tier}")
+            lines.append(f"scratch_words={scratch_words}")
         if schema_bytes is not None:
             sf = tmp_p / "schema.bin"
             sf.write_bytes(schema_bytes)
             lines.append(f"schema_file={sf}")
         lines.extend(extra_plan_lines)
-        for width, code in channel_specs:
-            lines.append(f"ch {width} {code.hex()}")
+        for idx, (width, code) in enumerate(channel_specs):
+            line = f"ch {width} {code.hex()}"
+            if latent_blobs is not None and idx < len(latent_blobs) and latent_blobs[idx]:
+                lf = tmp_p / f"latent_{idx}.bin"
+                lf.write_bytes(latent_blobs[idx])  # type: ignore[arg-type]
+                line += f" latent_file={lf}"
+            lines.append(line)
         plan_text = "\n".join(lines) + "\n"
         plan_file = tmp_p / "plan.kplan"
         plan_file.write_text(plan_text, encoding="utf-8")

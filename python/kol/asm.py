@@ -54,6 +54,13 @@ class Op(IntEnum):
     MAX = 0x26
     FX_EXP = 0x27
     FX_LN = 0x28
+    # KolVM-CL v0.5 closed-loop & wide-arithmetic opcodes
+    MUL_HI_S = 0x29
+    MUL_HI_U = 0x2A
+    STEP_PRED = 0x2B
+    STEP_LATENT = 0x2C
+    STEP_DIST = 0x2D
+    BIT_LEN = 0x2E
 
 
 EMIT_OP_FOR_WIDTH = {

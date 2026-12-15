@@ -167,10 +167,35 @@ pub fn decode_table_schema(
         let extra1 = hdr4[1];
         let extra2 = hdr4[2];
         let pad_width = hdr4[3];
-        if (matches!(kind, TableColKind::FixedDec32) && (extra1 == 0 || extra1 > 9))
-            || (matches!(kind, TableColKind::FixedDec64) && (extra1 == 0 || extra1 > 12))
-            || (matches!(kind, TableColKind::Iso8601Ts) && extra1 > 3)
-        {
+        // Strict canonical descriptor validation (BUG-NEW-SEC-09): reject any unused/reserved bits or fields!
+        let valid_desc = match kind {
+            TableColKind::Int32 | TableColKind::Int64 => {
+                extra1 == 0
+                    && (extra2 & !0x06) == 0
+                    && ((extra2 & 0x04) == 0 || pad_width > 0)
+            }
+            TableColKind::FixedDec32 => {
+                (1..=9).contains(&extra1)
+                    && (extra2 & !0x07) == 0
+                    && ((extra2 & 0x04) == 0 || pad_width > 0)
+            }
+            TableColKind::FixedDec64 => {
+                (1..=12).contains(&extra1)
+                    && (extra2 & !0x07) == 0
+                    && ((extra2 & 0x04) == 0 || pad_width > 0)
+            }
+            TableColKind::Iso8601Ts => extra1 <= 3 && extra2 == 0,
+            TableColKind::RawStringCol => {
+                extra1 == 0
+                    && extra2 == 0
+                    && if fixed_width_ws {
+                        pad_width > 0
+                    } else {
+                        pad_width == 0
+                    }
+            }
+        };
+        if !valid_desc {
             return Err(ArchiveError::InvalidHeaderField);
         }
         let exc_len_u64 = decode_u64(data, pos).map_err(|_| ArchiveError::TruncatedPayload)?;
@@ -658,17 +683,35 @@ fn encode_exceptions(excs: &[(usize, Vec<u8>)]) -> Vec<u8> {
     best
 }
 
-fn decode_exceptions(
+fn charge_exc_budget(
+    cost: usize,
+    remaining_budget: &mut usize,
+    total_limit: usize,
+) -> Result<(), ArchiveError> {
+    if cost > *remaining_budget {
+        return Err(ArchiveError::MemoryLimitExceeded {
+            required: total_limit
+                .saturating_sub(*remaining_budget)
+                .saturating_add(cost),
+            limit: total_limit,
+        });
+    }
+    *remaining_budget -= cost;
+    Ok(())
+}
+
+fn decode_exceptions_with_budget(
     exc_bytes: &[u8],
     num_rows: usize,
-    max_total_bytes: usize,
+    remaining_budget: &mut usize,
+    total_limit: usize,
 ) -> Result<Vec<(usize, Vec<u8>)>, ArchiveError> {
     if exc_bytes.is_empty() {
         return Ok(Vec::new());
     }
     let mode = exc_bytes[0];
     if mode == 2 {
-        let raw = rans_decode_compact(&exc_bytes[1..], max_total_bytes)?;
+        let raw = rans_decode_compact(&exc_bytes[1..], *remaining_budget)?;
         let mut pos = 0usize;
         let common_len_u64 = decode_u64(&raw, &mut pos).map_err(|_| ArchiveError::TruncatedPayload)?;
         let common_len = usize::try_from(common_len_u64).map_err(|_| ArchiveError::TruncatedPayload)?;
@@ -677,7 +720,6 @@ fn decode_exceptions(
         let mut out = Vec::new();
         let mut cur_row = 0usize;
         let mut first = true;
-        let mut total_bytes = 0usize;
         while pos < raw.len() {
             let tag = decode_u64(&raw, &mut pos).map_err(|_| ArchiveError::TruncatedPayload)?;
             let is_custom = (tag & 1) != 0;
@@ -704,25 +746,14 @@ fn decode_exceptions(
                 if end_row > num_rows {
                     return Err(ArchiveError::SizeMismatch);
                 }
-                let mem_lim = max_total_bytes.saturating_add(num_rows);
-                let added = run_len
-                    .checked_mul(common_tok.len().max(1))
-                    .ok_or(ArchiveError::MemoryLimitExceeded {
+                let per_row_cost = 32usize.saturating_add(common_tok.len());
+                let total_cost = run_len.checked_mul(per_row_cost).ok_or(
+                    ArchiveError::MemoryLimitExceeded {
                         required: usize::MAX,
-                        limit: mem_lim,
-                    })?;
-                total_bytes = total_bytes
-                    .checked_add(added)
-                    .ok_or(ArchiveError::MemoryLimitExceeded {
-                        required: usize::MAX,
-                        limit: mem_lim,
-                    })?;
-                if total_bytes > mem_lim {
-                    return Err(ArchiveError::MemoryLimitExceeded {
-                        required: total_bytes,
-                        limit: mem_lim,
-                    });
-                }
+                        limit: total_limit,
+                    },
+                )?;
+                charge_exc_budget(total_cost, remaining_budget, total_limit)?;
                 for k in 0..run_len {
                     out.push((row + k, common_tok.clone()));
                 }
@@ -731,19 +762,7 @@ fn decode_exceptions(
                 let len_u64 = decode_u64(&raw, &mut pos).map_err(|_| ArchiveError::TruncatedPayload)?;
                 let len = usize::try_from(len_u64).map_err(|_| ArchiveError::TruncatedPayload)?;
                 let cell = take_slice(&raw, &mut pos, len)?.to_vec();
-                let mem_lim = max_total_bytes.saturating_add(num_rows);
-                total_bytes = total_bytes
-                    .checked_add(len.max(1))
-                    .ok_or(ArchiveError::MemoryLimitExceeded {
-                        required: usize::MAX,
-                        limit: mem_lim,
-                    })?;
-                if total_bytes > mem_lim {
-                    return Err(ArchiveError::MemoryLimitExceeded {
-                        required: total_bytes,
-                        limit: mem_lim,
-                    });
-                }
+                charge_exc_budget(32usize.saturating_add(cell.len()), remaining_budget, total_limit)?;
                 out.push((row, cell));
                 cur_row = row;
             }
@@ -753,12 +772,15 @@ fn decode_exceptions(
 
     let raw: Vec<u8> = match mode {
         0 => {
-            if exc_bytes.len() - 1 > max_total_bytes {
-                return Err(ArchiveError::SizeMismatch);
+            if exc_bytes.len() - 1 > *remaining_budget {
+                return Err(ArchiveError::MemoryLimitExceeded {
+                    required: exc_bytes.len() - 1,
+                    limit: total_limit,
+                });
             }
             exc_bytes[1..].to_vec()
         }
-        1 => rans_decode_compact(&exc_bytes[1..], max_total_bytes)?,
+        1 => rans_decode_compact(&exc_bytes[1..], *remaining_budget)?,
         _ => return Err(ArchiveError::InvalidHeaderField),
     };
     let mut out = Vec::new();
@@ -783,10 +805,36 @@ fn decode_exceptions(
             return Err(ArchiveError::SizeMismatch);
         }
         let cell = take_slice(&raw, &mut pos, len)?.to_vec();
+        charge_exc_budget(32usize.saturating_add(cell.len()), remaining_budget, total_limit)?;
         out.push((row, cell));
         cur_row = row;
     }
     Ok(out)
+}
+
+/// Decode all per-column exception tables under ONE shared cumulative memory budget
+/// (eliminates 64-column `BUG-NEW-SEC-08` amplification!). Returns `(decoded_excs, bytes_charged)`.
+#[inline(never)]
+pub fn decode_table_exceptions(
+    schema: &GeneralTableSchema,
+    max_total_exc_memory: usize,
+) -> Result<(Vec<Vec<(usize, Vec<u8>)>>, usize), ArchiveError> {
+    let mut remaining = max_total_exc_memory;
+    let mut decoded = Vec::with_capacity(schema.cols.len());
+    for desc in &schema.cols {
+        let ex = decode_exceptions_with_budget(
+            &desc.exc_bytes,
+            schema.num_rows,
+            &mut remaining,
+            max_total_exc_memory,
+        )?;
+        if ex.len() > schema.num_rows {
+            return Err(ArchiveError::SizeMismatch);
+        }
+        decoded.push(ex);
+    }
+    let used = max_total_exc_memory.saturating_sub(remaining);
+    Ok((decoded, used))
 }
 
 // ==================== ROW SPLITTING (QUOTED CSV & FIXED-WIDTH WS) ====================
@@ -876,7 +924,6 @@ pub fn lift_general_table(
     }
 
     let mut channels: Vec<Vec<u8>> = (0..m).map(|_| Vec::new()).collect();
-    let mut last_vals: Vec<i64> = vec![0i64; m];
     let mut excs: Vec<Vec<(usize, Vec<u8>)>> = (0..m).map(|_| Vec::new()).collect();
 
     let mut row_idx = 0usize;
@@ -913,26 +960,24 @@ pub fn lift_general_table(
             match desc.kind {
                 TableColKind::RawStringCol => {
                     if tok.contains(&0u8) {
-                        // RawStringCol uses 0x00 separator; route rare NUL-containing cell to exceptions!
+                        // RawStringCol uses 0x00 separator; route rare NUL-containing cell to exceptions
+                        // and omit it from the channel stream (eliminating exception-slot smuggling).
                         excs[ch_idx].push((row_idx, tok.to_vec()));
-                        channels[ch_idx].push(0u8);
                     } else {
                         channels[ch_idx].extend_from_slice(tok);
                         channels[ch_idx].push(0u8);
                     }
                 }
                 _ => {
-                    let val = if let Some(v) = parse_cell_numeric(tok, desc) {
-                        last_vals[ch_idx] = v;
-                        v
+                    if let Some(val) = parse_cell_numeric(tok, desc) {
+                        match desc.kind.elem_width() {
+                            4 => channels[ch_idx].extend_from_slice(&(val as i32).to_le_bytes()),
+                            8 => channels[ch_idx].extend_from_slice(&val.to_le_bytes()),
+                            _ => return Err(ArchiveError::InvalidHeaderField),
+                        }
                     } else {
+                        // Omit exception rows from numeric channel length (`n_valid = n_rows - n_exc`, BUG-NEW-SEC-09).
                         excs[ch_idx].push((row_idx, tok.to_vec()));
-                        last_vals[ch_idx] // Smooth sentinel keeps numeric predictor clean!
-                    };
-                    match desc.kind.elem_width() {
-                        4 => channels[ch_idx].extend_from_slice(&(val as i32).to_le_bytes()),
-                        8 => channels[ch_idx].extend_from_slice(&val.to_le_bytes()),
-                        _ => return Err(ArchiveError::InvalidHeaderField),
                     }
                 }
             }
@@ -961,38 +1006,53 @@ pub fn unlift_general_table(
     channels: &[Vec<u8>],
     expected_len: usize,
 ) -> Result<Vec<u8>, ArchiveError> {
+    let exc_budget = expected_len.saturating_mul(16).saturating_add(4 * 1024 * 1024);
+    let (decoded_excs, _) = decode_table_exceptions(schema, exc_budget)?;
+    unlift_general_table_with_excs(schema, channels, &decoded_excs, expected_len)
+}
+
+/// Reconstruct exact original text table bytes using pre-decoded, budget-verified exception tables.
+#[inline(never)]
+pub fn unlift_general_table_with_excs(
+    schema: &GeneralTableSchema,
+    channels: &[Vec<u8>],
+    decoded_excs: &[Vec<(usize, Vec<u8>)>],
+    expected_len: usize,
+) -> Result<Vec<u8>, ArchiveError> {
     let m = channels.len();
-    if m == 0 || m > MAX_CHANNELS || schema.cols.len() != m || schema.col_order.len() != m {
+    if m == 0
+        || m > MAX_CHANNELS
+        || schema.cols.len() != m
+        || schema.col_order.len() != m
+        || decoded_excs.len() != m
+    {
         return Err(ArchiveError::InvalidChannelCount(m as u8));
     }
 
-    // Build file_col -> ch_idx lookup + decode sparse exceptions & split RawStringCol offsets
+    // Build file_col -> ch_idx lookup + validate exact `n_valid = num_rows - n_exc` numeric lengths
     let mut file_to_ch = vec![0usize; m];
     for (ch_idx, &fc) in schema.col_order.iter().enumerate() {
         file_to_ch[fc as usize] = ch_idx;
     }
 
-    let mut decoded_excs: Vec<Vec<(usize, Vec<u8>)>> = Vec::with_capacity(m);
     let mut exc_cursors: Vec<usize> = vec![0usize; m];
     let mut raw_str_pos: Vec<usize> = vec![0usize; m];
+    let mut num_cursors: Vec<usize> = vec![0usize; m];
 
     for ch_idx in 0..m {
         let desc = &schema.cols[ch_idx];
         let w = desc.kind.elem_width() as usize;
+        let n_exc = decoded_excs[ch_idx].len();
+        if n_exc > schema.num_rows {
+            return Err(ArchiveError::SizeMismatch);
+        }
         if desc.kind != TableColKind::RawStringCol {
-            let exp_ch_len = schema
-                .num_rows
-                .checked_mul(w)
-                .ok_or(ArchiveError::SizeMismatch)?;
+            let n_valid = schema.num_rows - n_exc;
+            let exp_ch_len = n_valid.checked_mul(w).ok_or(ArchiveError::SizeMismatch)?;
             if channels[ch_idx].len() != exp_ch_len {
                 return Err(ArchiveError::SizeMismatch);
             }
         }
-        decoded_excs.push(decode_exceptions(
-            &desc.exc_bytes,
-            schema.num_rows,
-            expected_len.saturating_mul(2).saturating_add(1024),
-        )?);
     }
 
     let mut out = Vec::with_capacity(expected_len.min(64 * 1024));
@@ -1018,7 +1078,10 @@ pub fn unlift_general_table(
             let cur = exc_cursors[ch_idx];
             let has_exc = cur < exc_list.len() && exc_list[cur].0 == r;
 
-            if desc.kind == TableColKind::RawStringCol {
+            if has_exc {
+                out.extend_from_slice(&exc_list[cur].1);
+                exc_cursors[ch_idx] = cur + 1;
+            } else if desc.kind == TableColKind::RawStringCol {
                 let p = raw_str_pos[ch_idx];
                 let ch = &channels[ch_idx];
                 let rel_nul = ch
@@ -1026,25 +1089,22 @@ pub fn unlift_general_table(
                     .and_then(|sl| sl.iter().position(|&b| b == 0))
                     .ok_or(ArchiveError::SizeMismatch)?;
                 let cell = &ch[p..p + rel_nul];
-                raw_str_pos[ch_idx] = p + rel_nul + 1;
-                if has_exc {
-                    out.extend_from_slice(&exc_list[cur].1);
-                    exc_cursors[ch_idx] = cur + 1;
-                } else {
-                    out.extend_from_slice(cell);
+                if schema.fixed_width_ws && cell.len() != desc.pad_width as usize {
+                    return Err(ArchiveError::SizeMismatch);
                 }
-            } else if has_exc {
-                out.extend_from_slice(&exc_list[cur].1);
-                exc_cursors[ch_idx] = cur + 1;
+                raw_str_pos[ch_idx] = p + rel_nul + 1;
+                out.extend_from_slice(cell);
             } else {
                 let ch = &channels[ch_idx];
+                let elem_idx = num_cursors[ch_idx];
+                num_cursors[ch_idx] = elem_idx + 1;
                 let val: i64 = match desc.kind.elem_width() {
                     4 => {
-                        let off = r * 4;
+                        let off = elem_idx * 4;
                         i32::from_le_bytes([ch[off], ch[off + 1], ch[off + 2], ch[off + 3]]) as i64
                     }
                     8 => {
-                        let off = r * 8;
+                        let off = elem_idx * 8;
                         i64::from_le_bytes([
                             ch[off],
                             ch[off + 1],
@@ -1073,6 +1133,26 @@ pub fn unlift_general_table(
         }
         if out.len() > expected_len {
             return Err(ArchiveError::SizeMismatch);
+        }
+    }
+
+    // Strict canonical consumption checks (BUG-NEW-SEC-09): zero unconsumed tail bytes or unused exceptions!
+    for ch_idx in 0..m {
+        if exc_cursors[ch_idx] != decoded_excs[ch_idx].len() {
+            return Err(ArchiveError::TrailingBytes);
+        }
+        let desc = &schema.cols[ch_idx];
+        if desc.kind == TableColKind::RawStringCol {
+            if raw_str_pos[ch_idx] != channels[ch_idx].len() {
+                return Err(ArchiveError::TrailingBytes);
+            }
+        } else {
+            let consumed = num_cursors[ch_idx]
+                .checked_mul(desc.kind.elem_width() as usize)
+                .ok_or(ArchiveError::SizeMismatch)?;
+            if consumed != channels[ch_idx].len() {
+                return Err(ArchiveError::TrailingBytes);
+            }
         }
     }
 

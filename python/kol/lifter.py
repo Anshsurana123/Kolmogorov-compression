@@ -162,6 +162,8 @@ def order_channels_causally(
                 if a == t:
                     continue
                 xa = arrays[a]
+                if xa.size != yt.size or (len(raw_channels[a]) // widths[a]) != (len(raw_channels[t]) // widths[t]):
+                    continue
                 sa = float(np.max(np.abs(xa))) + 1.0
                 xan = xa / sa
                 for idx_b in range(idx_a + 1, len(non_ramp)):
@@ -169,6 +171,8 @@ def order_channels_causally(
                     if b == t:
                         continue
                     xb = arrays[b]
+                    if xb.size != yt.size or (len(raw_channels[b]) // widths[b]) != (len(raw_channels[t]) // widths[t]):
+                        continue
                     sb = float(np.max(np.abs(xb))) + 1.0
                     xbn = xb / sb
                     A = np.column_stack([xan * xbn, xan, xbn, np.ones_like(xan)])
@@ -198,6 +202,30 @@ def order_channels_causally(
                 ):
                     derived_score[t] = 1.0 - best_rel
                     drivers_of[t].update((a, b))
+
+    # Instrument 7 (v0.3): Directed Transfer Entropy DAG edges for non-bilinear lag-1 causal chains
+    non_ramp_all = [i for i in num_idxs if not is_ramp_or_const[i]]
+    if 2 <= len(non_ramp_all) <= 12:
+        # Group by exact full element count so exception-omitted columns never misalign
+        eq_groups: dict[int, list[int]] = {}
+        for i in non_ramp_all:
+            cnt = len(raw_channels[i]) // widths[i]
+            eq_groups.setdefault(cnt, []).append(i)
+        from kol.microscope import compute_transfer_entropy_dag
+
+        for cnt, grp in eq_groups.items():
+            if len(grp) < 2 or cnt < 32:
+                continue
+            dag = compute_transfer_entropy_dag([arrays[i] for i in grp], n_bins=12, max_rows=2048)
+            for edge in dag["directed_edges"]:
+                if float(edge["net_te"]) >= 0.15:
+                    src_col = grp[int(edge["src"])]
+                    dst_col = grp[int(edge["dst"])]
+                    # Avoid contradicting a stronger bilinear driver edge
+                    if dst_col not in drivers_of[src_col]:
+                        drivers_of[dst_col].add(src_col)
+                        if derived_score[dst_col] == 0.0:
+                            derived_score[dst_col] = float(edge["net_te"])
 
     # Build clean topological order:
     # 1. Ramps/constants (timestamps) first (preserve original file order among ties)
@@ -895,7 +923,9 @@ def _partition_mixed_struct(body: bytes, period: int) -> Optional[tuple[float, l
     return avg_bpb, fields
 
 
-def detect_framed_binary_layout(data: bytes) -> Optional[LiftedLayout]:
+def detect_framed_binary_layout(
+    data: bytes, prefer_raw_f64_lattice: bool = False
+) -> Optional[LiftedLayout]:
     """Automatically discover structured binary layout: prefix/tail headers, 12-bit packed ADC (MIT-BIH 212),
     Big-Endian, IEEE-754 floats (`f32`/`f64`), 16/32/64-bit uniform frames (up to 32 ch), or mixed-width structs.
     """
@@ -966,6 +996,43 @@ def detect_framed_binary_layout(data: bytes) -> Optional[LiftedLayout]:
                         [(w, fl)],
                     )
 
+            # Archive v3 (KolVM-CL): score raw LE f64 channels via their true rational-lattice or
+            # harmonic predictability so real f64 streams aren't mis-split into 2 x i32 or raw bytes!
+            if prefer_raw_f64_lattice and w == 8 and n_elems >= 32:
+                from kol.cl_solvers import _discover_float_lattice
+
+                sample_f64 = np.frombuffer(body[: min(body_len, 4096 * 8)], dtype="<f8")
+                if np.all(np.isfinite(sample_f64)):
+                    lat = _discover_float_lattice(sample_f64)
+                    if lat is not None:
+                        _, _, _, z_s, mrate = lat
+                        lat_bpb = _channel_predictability_cost(z_s) / 8.0 + (1.0 - mrate) * 8.0 + prefix_penalty
+                        if lat_bpb < best_score:
+                            best_score = lat_bpb
+                            best_cfg = (
+                                data[:pre_len],
+                                body_full[body_len:],
+                                PACK_RECORD_STRUCT,
+                                n_elems,
+                                [(8, 0)],
+                            )
+                    else:
+                        xc = sample_f64 - float(np.mean(sample_f64))
+                        if float(np.std(xc)) > 1e-12:
+                            spec = np.abs(np.fft.rfft(xc * np.hanning(sample_f64.size)))
+                            spec[0] = 0.0
+                            if spec.size > 4 and float(np.max(spec)) / (float(np.median(spec)) + 1e-15) > 25.0:
+                                harm_bpb = 1.25 + prefix_penalty
+                                if harm_bpb < best_score:
+                                    best_score = harm_bpb
+                                    best_cfg = (
+                                        data[:pre_len],
+                                        body_full[body_len:],
+                                        PACK_RECORD_STRUCT,
+                                        n_elems,
+                                        [(8, 0)],
+                                    )
+
             # Multi-channel uniform frames (M in 2..=32 at pre_len=0, or 2..=8 after a prefix header)
             if tail_len == 0:
                 max_m = (32 if w == 4 else (16 if w == 2 else 8)) if pre_len == 0 else 8
@@ -983,7 +1050,19 @@ def detect_framed_binary_layout(data: bytes) -> Optional[LiftedLayout]:
                         costs = []
                         for c in range(m):
                             cb = np.ascontiguousarray(mat_u8[:, c, :]).tobytes()
-                            costs.append(_bits_per_byte_for_view(cb, w, fl))
+                            c_bpb = _bits_per_byte_for_view(cb, w, fl)
+                            if prefer_raw_f64_lattice and w == 8 and fl == 0:
+                                from kol.cl_solvers import _discover_float_lattice
+
+                                col_f = np.frombuffer(cb, dtype="<f8")
+                                if np.all(np.isfinite(col_f)):
+                                    lat_c = _discover_float_lattice(col_f)
+                                    if lat_c is not None:
+                                        c_bpb = min(
+                                            c_bpb,
+                                            _channel_predictability_cost(lat_c[3]) / 8.0 + (1.0 - lat_c[4]) * 8.0,
+                                        )
+                            costs.append(c_bpb)
                         bpb = float(np.mean(costs)) + prefix_penalty + 0.07 * math.log2(m) + (0.04 if fl != 0 else 0.0)
                         if bpb < best_score:
                             best_score = bpb
@@ -1029,6 +1108,46 @@ def detect_framed_binary_layout(data: bytes) -> Optional[LiftedLayout]:
 
     prefix, tail, pack_mode, num_records, fields_file = best_cfg
     m = len(fields_file)
+
+    # For Archive v3 (KolVM-CL), leave LE IEEE-754 f64 fields in raw IEEE-754 bit form (clear FLAG_FLOAT_SORTABLE)
+    # whenever a rational float lattice or strong transcendental harmonic is present, so STEP_LATENT + MUL_HI
+    # can compress the exact raw IEEE-754 bits directly without float-sortable distortion!
+    raw_f64_cols: set[int] = set()
+    if prefer_raw_f64_lattice and pack_mode == PACK_RECORD_STRUCT and any(
+        w == 8 and fl == FLAG_FLOAT_SORTABLE for w, fl in fields_file
+    ):
+        from kol.cl_solvers import _discover_float_lattice
+
+        rec_size = sum(w for w, _ in fields_file)
+        body_mv = memoryview(data)[len(prefix) : len(data) - len(tail)]
+        new_fields: list[tuple[int, int]] = []
+        off = 0
+        for fi, (w, fl) in enumerate(fields_file):
+            if w == 8 and fl == FLAG_FLOAT_SORTABLE and num_records >= 16:
+                sample_n = min(num_records, 4096)
+                if m == 1:
+                    col_f64 = np.frombuffer(body_mv[: sample_n * 8], dtype="<f8")
+                else:
+                    mat_b = np.frombuffer(body_mv[: sample_n * rec_size], dtype=np.uint8).reshape(sample_n, rec_size)
+                    col_f64 = np.frombuffer(np.ascontiguousarray(mat_b[:, off : off + 8]).tobytes(), dtype="<f8")
+                use_raw_f64 = False
+                if np.all(np.isfinite(col_f64)):
+                    if _discover_float_lattice(col_f64) is not None:
+                        use_raw_f64 = True
+                    else:
+                        xc = col_f64 - float(np.mean(col_f64))
+                        if float(np.std(xc)) > 1e-12:
+                            spec = np.abs(np.fft.rfft(xc * np.hanning(col_f64.size)))
+                            spec[0] = 0.0
+                            if spec.size > 4 and float(np.max(spec)) / (float(np.median(spec)) + 1e-15) > 25.0:
+                                use_raw_f64 = True
+                if use_raw_f64:
+                    fl = 0
+                    raw_f64_cols.add(fi)
+            new_fields.append((w, fl))
+            off += w
+        fields_file = new_fields
+
     id_order = list(range(m))
     schema1 = _encode_framed_schema_bytes(prefix, tail, pack_mode, num_records, id_order, fields_file)
     try:
@@ -1057,7 +1176,7 @@ def detect_framed_binary_layout(data: bytes) -> Optional[LiftedLayout]:
         fields_reordered = fields_file
 
     def _fdesc(idx: int, w: int, fl: int) -> str:
-        tag = f"f{w*8}" if (fl & FLAG_FLOAT_SORTABLE) else f"i{w*8}"
+        tag = f"f{w*8}" if ((fl & FLAG_FLOAT_SORTABLE) or idx in raw_f64_cols) else f"i{w*8}"
         if fl & FLAG_BIG_ENDIAN:
             tag += "_BE"
         return f"field{idx}({tag})"
@@ -1072,7 +1191,7 @@ def detect_framed_binary_layout(data: bytes) -> Optional[LiftedLayout]:
         )
         for i, (w, fl) in enumerate(fields_reordered)
     ]
-    # Downgrade zero-overhead canonical LE i32 layouts to native `none`/`stride` when col_order is identity!
+    # Downgrade zero-overhead canonical LE layouts to native `none`/`stride` when col_order is identity!
     if (
         len(prefix) == 0
         and len(tail) == 0
@@ -1087,6 +1206,20 @@ def detect_framed_binary_layout(data: bytes) -> Optional[LiftedLayout]:
             channels=channels,
             col_order=col_order,
             description=f"{'Raw' if m == 1 else 'FixedStride'}({m} x i32, {num_records} recs)",
+        )
+    if (
+        len(prefix) == 0
+        and len(tail) == 0
+        and pack_mode == PACK_RECORD_STRUCT
+        and m == 1
+        and fields_reordered[0] == (8, 0)
+    ):
+        return LiftedLayout(
+            lift_mode="none",
+            schema_bytes=None,
+            channels=channels,
+            col_order=[0],
+            description=f"Raw(1 x {'f64' if 0 in raw_f64_cols else 'i64'}, {num_records} recs)",
         )
 
     pm_name = "BitPack12LePair" if pack_mode == PACK_BIT12_LE_PAIR else "RecordStruct"

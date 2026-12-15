@@ -1,10 +1,23 @@
-"""Stage 2: Deterministic Signal & Structure Microscope + 2ms Early-Exit Gate."""
+"""Stage 2: Deterministic 10-Instrument Signal & Structure Microscope + 2ms Early-Exit Gate.
+
+10-Instrument Mathematical Diagnostic Panel:
+  1. Core Finite-Difference, Volatility & Lag-1 Autocorrelation Profile
+  2. Fourier Spectral Peak & SNR Analyzer (rfft)
+  3. Fast Walsh-Hadamard Transform (WHT) & Dyadic Shift-XOR Smoothness Ratio
+  4. Berlekamp-Massey over F_2 (minimal LFSR) & Z/2^32Z Linear Recurrence Order
+  5. Matrix Pencil / ESPRIT Super-Resolution Frequency & Damping Poles (e^{-a*t} cos(w*t + phi))
+  6. LLL Integer-Relation Lattice Reduction & Robust Difference-GCD Lattice Detector
+  7. Directed Transfer Entropy (TE) & Conditional Mutual Information Causal DAG
+  8. Bit-Plane & Byte-Plane Mutual Information Matrix + Hidden Byte-Stride Periodicity
+  9. Modulo / Wrap-Jump & Periodic Sawtooth Step Detector (recovers arbitrary M & step a)
+ 10. Changepoint & Local Regime Volatility Contrast Profile
+"""
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Optional, Sequence
 
 import numpy as np
 
@@ -272,6 +285,654 @@ def _detect_mod_period(arr: np.ndarray) -> Optional[int]:
     return None
 
 
+# ==================== INSTRUMENTS 3..10 (PHASE 1 / v0.3) ====================
+
+
+def walsh_hadamard_spectrum(arr: np.ndarray, max_pow2: int = 512) -> dict:
+    """Instrument 3: Fast Walsh-Hadamard Transform (WHT) & Dyadic Shift-XOR Smoothness Ratio.
+
+    Exposes XOR/bitwise/dyadic spectral laws invisible in Fourier space (`O(L log L)` vectorized).
+    """
+    n = int(arr.size)
+    if n < 16:
+        return {
+            "wht_peak_snr": 0.0,
+            "wht_top_sequencies": [],
+            "best_shift_xor_k": None,
+            "best_shift_xor_ratio": 1.0,
+        }
+    # Largest power of 2 <= min(n, max_pow2)
+    L = 1 << (min(n, max_pow2).bit_length() - 1)
+    x = arr[:L].astype(np.float64)
+    x = x - float(np.mean(x))
+    wht_snr = 0.0
+    top_seq: list[tuple[int, float]] = []
+    if float(np.std(x)) > 1e-9:
+        h = x.copy()
+        step = 1
+        while step < L:
+            h2 = h.reshape(-1, 2 * step)
+            a = h2[:, :step].copy()
+            b = h2[:, step:].copy()
+            h2[:, :step] = a + b
+            h2[:, step:] = a - b
+            step <<= 1
+        mag = np.abs(h) / float(L)
+        mag[0] = 0.0
+        med = float(np.median(mag)) + 1e-9
+        peak_k = int(np.argmax(mag))
+        wht_snr = float(mag[peak_k] / med)
+        for k in np.argsort(mag)[-3:][::-1]:
+            if int(k) > 0 and mag[k] > 0:
+                top_seq.append((int(k), round(float(mag[k]), 3)))
+
+    # Domain-agnostic dyadic shift-XOR smoothness diagnostic: compare MAD(d1((x - x0) ^ (i >> k))) vs MAD(d1(x))
+    m = min(n, 2048)
+    sub_i = np.arange(m, dtype=np.int64)
+    sub_x = arr[:m].astype(np.int64)
+    base_d1 = np.diff(sub_x)
+    base_mad = float(np.median(np.abs(base_d1 - np.median(base_d1)))) + 1.0
+    # Also test centered (sub_x - sub_x[0]) so additive offsets do not obscure bitwise XOR carries!
+    x0 = int(sub_x[0])
+    centered = sub_x - x0
+    best_k: Optional[int] = None
+    best_ratio = 1.0
+    for k in range(0, 9):
+        sh = sub_i >> k
+        for cand_x in (sub_x ^ sh, centered ^ sh):
+            cd = np.diff(cand_x)
+            cmad = float(np.median(np.abs(cd - np.median(cd)))) + 1.0
+            ratio = cmad / base_mad
+            if ratio < best_ratio:
+                best_ratio = ratio
+                best_k = k
+
+    return {
+        "wht_peak_snr": round(wht_snr, 2),
+        "wht_top_sequencies": top_seq,
+        "best_shift_xor_k": best_k,
+        "best_shift_xor_ratio": round(best_ratio, 4),
+    }
+
+
+def berlekamp_massey_f2(bits: Sequence[int]) -> dict:
+    """Instrument 4a: Exact Berlekamp-Massey over GF(2) returning minimal LFSR complexity & feedback taps."""
+    s = [int(b) & 1 for b in bits]
+    n = len(s)
+    if n < 8:
+        return {"linear_complexity": 0, "taps": [], "verified_exact_pct": 0.0, "is_low_order_lfsr": False}
+
+    # Fit on prefix of length <= 192, verify on remainder (or full sequence)
+    fit_n = min(n, 192)
+    c = [0] * fit_n
+    b = [0] * fit_n
+    c[0] = 1
+    b[0] = 1
+    L = 0
+    m = -1
+    for i in range(fit_n):
+        d = s[i]
+        for j in range(1, L + 1):
+            d ^= c[j] & s[i - j]
+        if d == 1:
+            t = c.copy()
+            shift = i - m
+            for j in range(fit_n - shift):
+                c[j + shift] ^= b[j]
+            if 2 * L <= i:
+                L = i + 1 - L
+                m = i
+                b = t
+    taps = [j for j in range(1, L + 1) if c[j] == 1]
+
+    # Verify generated bitstream across full `s`
+    exact = L
+    if L == 0:
+        exact = sum(1 for v in s if v == 0)
+    else:
+        for i in range(L, n):
+            pred = 0
+            for t_idx in taps:
+                pred ^= s[i - t_idx]
+            if pred == s[i]:
+                exact += 1
+    exact_pct = (100.0 * exact / n) if n > 0 else 0.0
+    is_lfsr = (1 <= L <= min(32, fit_n // 3)) and (exact_pct >= 98.0)
+    return {
+        "linear_complexity": int(L),
+        "taps": taps[:16],
+        "verified_exact_pct": round(exact_pct, 2),
+        "is_low_order_lfsr": is_lfsr,
+    }
+
+
+def berlekamp_massey_z32_order(arr: np.ndarray, max_order: int = 4) -> dict:
+    """Instrument 4b: Minimal linear recurrence order over Z/2^32Z (generalizing LCG/Rec2 up to order 4) + F_2 LSB."""
+    n = int(arr.size)
+    if n < 12:
+        return {"z32_order": None, "f2_lsb": berlekamp_massey_f2([])}
+
+    # Check F_2 Berlekamp-Massey on LSBs of first 256 elements (or bit-plane with highest variance)
+    sub = arr[: min(n, 256)].astype(np.int64)
+    lsb_bits = [int(v & 1) for v in sub]
+    f2_res = berlekamp_massey_f2(lsb_bits)
+    # If LSB is trivial (all 0/1), probe lowest non-constant bit-plane
+    if f2_res["linear_complexity"] <= 1 and n >= 16:
+        for bp in range(1, 16):
+            bp_bits = [int((int(v) >> bp) & 1) for v in sub]
+            if len(set(bp_bits)) == 2:
+                f2_res = berlekamp_massey_f2(bp_bits)
+                f2_res["bit_plane"] = bp
+                break
+
+    # Check exact order-1 (LCG) and order-2 (Rec2) first, then order 3..max_order via integer Hankel nullspace
+    u32 = (arr[: min(n, 64)].astype(np.int64) & 0xFFFF_FFFF).astype(np.uint32)
+    z32_order: Optional[int] = None
+    if try_detect_lcg_u32_ext(u32) is not None:
+        z32_order = 1
+    elif try_detect_rec2_u32(u32) is not None:
+        z32_order = 2
+    elif n >= 20:
+        # Check exact integer linear recurrence x[t] = sum_{k=1..d} a_k x[t-k] (mod 2^32) for d = 3..max_order
+        # using floating-point least-squares on signed values + exact mod 2^32 verification
+        xs = arr[: min(n, 48)].astype(np.float64)
+        u_list = [int(v) & 0xFFFF_FFFF for v in arr[: min(n, 48)].astype(np.int64)]
+        for d in range(3, max_order + 1):
+            rows = min(24, len(xs) - d)
+            if rows <= d + 2:
+                break
+            H = np.column_stack([xs[d - k : d - k + rows] for k in range(1, d + 1)])
+            rhs = xs[d : d + rows]
+            try:
+                coef, *_ = np.linalg.lstsq(H, rhs, rcond=None)
+            except np.linalg.LinAlgError:
+                continue
+            ci = [int(round(float(v))) for v in coef]
+            if all(abs(c) <= 10000 for c in ci) and any(c != 0 for c in ci):
+                matches = 0
+                total_chk = len(u_list) - d
+                for t in range(d, len(u_list)):
+                    pred = sum(ci[k] * u_list[t - 1 - k] for k in range(d)) & 0xFFFF_FFFF
+                    if pred == u_list[t]:
+                        matches += 1
+                if matches >= max(6, int(0.90 * total_chk)):
+                    z32_order = d
+                    break
+
+    return {"z32_order": z32_order, "f2_lsb": f2_res}
+
+
+def matrix_pencil_poles(arr: np.ndarray, max_samples: int = 96, max_poles: int = 4) -> list[dict]:
+    """Instrument 5: Matrix Pencil / ESPRIT super-resolution frequency & damping estimator.
+
+    Recovers continuous frequencies `omega` and exponential damping rates `alpha`
+    for sums of damped sinusoids `e^{-alpha * t} cos(omega * t + phi)`, breaking FFT bin-leakage limits.
+    """
+    n = int(arr.size)
+    if n < 24:
+        return []
+    m = min(n, max_samples)
+    y = arr[:m].astype(np.float64)
+    y = y - float(np.mean(y))
+    std = float(np.std(y))
+    if std < 1e-9:
+        return []
+    y = y / std
+
+    L = max(6, min(m // 3, 28))
+    rows = m - L
+    if rows <= L:
+        return []
+    # Build (rows x (L+1)) Hankel matrix
+    idx = np.arange(rows)[:, None] + np.arange(L + 1)[None, :]
+    H = y[idx]
+    try:
+        U, s, _ = np.linalg.svd(H, full_matrices=False)
+    except np.linalg.LinAlgError:
+        return []
+    if s.size == 0 or s[0] < 1e-9:
+        return []
+
+    # Determine signal subspace rank M (up to 2 * max_poles for complex conjugate pairs)
+    rank = int(np.sum(s > 0.03 * s[0]))
+    rank = max(1, min(rank, 2 * max_poles, rows - 2, L - 1))
+    Us = U[:, :rank]
+    U1 = Us[:-1, :]
+    U2 = Us[1:, :]
+    try:
+        psi, *_ = np.linalg.lstsq(U1, U2, rcond=None)
+        eigvals = np.linalg.eigvals(psi)
+    except np.linalg.LinAlgError:
+        return []
+
+    poles: list[dict] = []
+    seen_omegas: list[float] = []
+    for z in eigvals:
+        mag = float(abs(z))
+        if not (0.2 < mag < 5.0):
+            continue
+        omega = float(abs(math.atan2(z.imag, z.real)))
+        alpha = float(-math.log(mag))
+        # Deduplicate conjugate pairs (same |omega|, alpha)
+        if any(abs(omega - w0) < 1e-3 for w0 in seen_omegas):
+            continue
+        seen_omegas.append(omega)
+        poles.append({"omega": round(omega, 6), "alpha": round(alpha, 6), "radius": round(mag, 5)})
+    poles.sort(key=lambda p: abs(p["alpha"]))
+    return poles[:max_poles]
+
+
+def lll_reduce(basis: np.ndarray, delta: float = 0.75, max_iters: int = 200) -> np.ndarray:
+    """Instrument 6a: Textbook Lenstra-Lenstra-Lovász (LLL) lattice basis reduction (`delta = 3/4`).
+
+    Each row of `basis` is a basis vector in R^d; returns reduced integer/float basis.
+    """
+    B = np.array(basis, dtype=np.float64, copy=True)
+    m = B.shape[0]
+    if m <= 1:
+        return B
+
+    def _gram_schmidt(mat: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        ortho = np.zeros_like(mat)
+        mu = np.eye(m, dtype=np.float64)
+        norms = np.zeros(m, dtype=np.float64)
+        for i in range(m):
+            v = mat[i].copy()
+            for j in range(i):
+                if norms[j] > 1e-18:
+                    mu[i, j] = float(np.dot(mat[i], ortho[j]) / norms[j])
+                    v = v - mu[i, j] * ortho[j]
+            ortho[i] = v
+            norms[i] = float(np.dot(v, v))
+        return ortho, mu, norms
+
+    ortho, mu, norms = _gram_schmidt(B)
+    k = 1
+    iters = 0
+    while k < m and iters < max_iters:
+        iters += 1
+        # Size-reduce B[k] against B[j] for j = k-1 .. 0
+        for j in range(k - 1, -1, -1):
+            if abs(mu[k, j]) > 0.5:
+                q = round(float(mu[k, j]))
+                if q != 0:
+                    B[k] -= q * B[j]
+                    ortho, mu, norms = _gram_schmidt(B)
+        # Lovász condition
+        if norms[k] >= (delta - mu[k, k - 1] ** 2) * norms[k - 1]:
+            k += 1
+        else:
+            B[[k, k - 1]] = B[[k - 1, k]]
+            ortho, mu, norms = _gram_schmidt(B)
+            k = max(k - 1, 1)
+    return B
+
+
+def detect_diff_gcd_lattice(arr: np.ndarray) -> dict:
+    """Instrument 6b: Robust Difference-GCD & Rational Scaling Lattice detector (discovers `IntMult` lattices)."""
+    n = int(arr.size)
+    if n < 8:
+        return {"diff_gcd": 1, "inlier_frac": 0.0, "suggested_lattice_scale": None}
+    sub = arr[: min(n, 4096)].astype(np.int64)
+    diffs = np.abs(np.diff(sub))
+    nz = diffs[diffs > 0]
+    if nz.size == 0:
+        return {"diff_gcd": 0, "inlier_frac": 1.0, "suggested_lattice_scale": None}
+
+    # Exact GCD across all non-zero diffs
+    exact_gcd = int(np.gcd.reduce(nz))
+    if exact_gcd > 1:
+        return {"diff_gcd": exact_gcd, "inlier_frac": 1.0, "suggested_lattice_scale": exact_gcd}
+
+    # Robust GCD: check if >= 90% of non-zero differences share a common factor (survives sparse exceptions!)
+    # Sample pairwise GCDs of adjacent non-zero differences to discover dominant divisor
+    sample_nz = nz[: min(nz.size, 512)]
+    cand_gcds: dict[int, int] = {}
+    for k in range(sample_nz.size - 1):
+        g = math.gcd(int(sample_nz[k]), int(sample_nz[k + 1]))
+        if 2 <= g <= 100000:
+            cand_gcds[g] = cand_gcds.get(g, 0) + 1
+    best_g = 1
+    best_frac = 0.0
+    for g in sorted(cand_gcds, key=lambda x: (-cand_gcds[x], -x))[:6]:
+        frac = float(np.mean((nz % g) == 0))
+        if frac >= 0.90 and (frac > best_frac or (abs(frac - best_frac) < 1e-6 and g > best_g)):
+            best_g = g
+            best_frac = frac
+    return {
+        "diff_gcd": best_g,
+        "inlier_frac": round(best_frac, 4),
+        "suggested_lattice_scale": best_g if best_g > 1 else None,
+    }
+
+
+def detect_integer_relations(values: Sequence[float], scale: float = 1e6, max_coeff: int = 200) -> Optional[list[int]]:
+    """Instrument 6c: PSLQ/LLL-style integer linear relation finder for `[v_0, v_1, ..., v_{k-1}]`.
+
+    Finds small non-zero integer vector `c` with `sum(c_i * v_i) ~ 0` via LLL reduction on `[I_k | round(scale * v)]`.
+    """
+    k = len(values)
+    if k < 2 or k > 8:
+        return None
+    vec = np.array(values, dtype=np.float64)
+    if not np.all(np.isfinite(vec)) or float(np.max(np.abs(vec))) < 1e-12:
+        return None
+    vec = vec / float(np.max(np.abs(vec)))
+    B = np.zeros((k, k + 1), dtype=np.float64)
+    for i in range(k):
+        B[i, i] = 1.0
+        B[i, k] = round(float(vec[i]) * scale)
+    R = lll_reduce(B)
+    for row in R:
+        coeffs = [int(round(float(x))) for x in row[:k]]
+        if any(c != 0 for c in coeffs) and all(abs(c) <= max_coeff for c in coeffs):
+            err = abs(float(np.dot(coeffs, vec)))
+            if err < 1e-4:
+                # Normalize sign so first non-zero coefficient is positive
+                for c in coeffs:
+                    if c != 0:
+                        if c < 0:
+                            coeffs = [-x for x in coeffs]
+                        break
+                return coeffs
+    return None
+
+
+def _discretize_bins(arr: np.ndarray, n_bins: int = 16) -> np.ndarray:
+    f = arr.astype(np.float64)
+    lo, hi = float(np.min(f)), float(np.max(f))
+    if hi - lo < 1e-12:
+        return np.zeros(f.size, dtype=np.int32)
+    # Quantile-spaced edges preserve resolution even with outliers
+    qs = np.linspace(0.0, 1.0, n_bins + 1)
+    edges = np.unique(np.quantile(f, qs))
+    if edges.size <= 2:
+        return np.zeros(f.size, dtype=np.int32)
+    return np.clip(np.searchsorted(edges[1:-1], f, side="right"), 0, edges.size - 2).astype(np.int32)
+
+
+def _discrete_entropy(codes: np.ndarray) -> float:
+    if codes.size == 0:
+        return 0.0
+    _, counts = np.unique(codes, return_counts=True)
+    p = counts / float(codes.size)
+    return float(-np.sum(p * np.log2(p)))
+
+
+def compute_transfer_entropy_dag(cols: Sequence[np.ndarray], n_bins: int = 12, max_rows: int = 4096) -> dict:
+    """Instrument 7: Directed Transfer Entropy & Conditional Mutual Information Causal DAG.
+
+    Computes pairwise lag-1 Transfer Entropy `TE(i -> j) = I(X_{j,t}; X_{i,t-1} | X_{j,t-1})`
+    and contemporaneous conditional entropy asymmetry `H(X_j | X_i)` vs `H(X_i | X_j)` to propose
+    an optimal causal DAG column ordering independent of CSV/file column order.
+    """
+    m = len(cols)
+    if m <= 1:
+        return {"te_matrix": [[0.0]] if m == 1 else [], "directed_edges": [], "suggested_dag_order": list(range(m))}
+
+    min_len = min(int(c.size) for c in cols)
+    if min_len < 16:
+        return {
+            "te_matrix": [[0.0] * m for _ in range(m)],
+            "directed_edges": [],
+            "suggested_dag_order": list(range(m)),
+        }
+    step = max(1, min_len // max_rows)
+    binned = [_discretize_bins(c[:min_len:step], n_bins=n_bins) for c in cols]
+    B = n_bins + 1
+
+    # Single-variable entropies H(X_i) and lag-1 conditional H(X_{i,t} | X_{i,t-1})
+    H_self = [_discrete_entropy(b) for b in binned]
+    H_y_given_ypast: list[float] = []
+    for b in binned:
+        yp = b[:-1]
+        yc = b[1:]
+        H_y_given_ypast.append(_discrete_entropy(yc * B + yp) - _discrete_entropy(yp))
+
+    te_mat = [[0.0] * m for _ in range(m)]
+    mi_mat = [[0.0] * m for _ in range(m)]
+    edges: list[dict] = []
+
+    for i in range(m):
+        xi_p = binned[i][:-1]
+        for j in range(m):
+            if i == j:
+                continue
+            yj_p = binned[j][:-1]
+            yj_c = binned[j][1:]
+            # TE(i -> j) = H(Y_t | Y_{t-1}) - H(Y_t | Y_{t-1}, X_{t-1})
+            joint_past = yj_p * B + xi_p
+            joint_all = yj_c * (B * B) + joint_past
+            h_cond = _discrete_entropy(joint_all) - _discrete_entropy(joint_past)
+            te = max(0.0, H_y_given_ypast[j] - h_cond)
+            te_mat[i][j] = round(te, 4)
+
+            # Contemporaneous MI(i; j)
+            h_ij = _discrete_entropy(binned[i] * B + binned[j])
+            mi = max(0.0, H_self[i] + H_self[j] - h_ij)
+            mi_mat[i][j] = round(mi, 4)
+
+    # Net directed influence score: out_te - in_te (drivers have high net outgoing TE / lower conditional uncertainty)
+    net_drive = [0.0] * m
+    for i in range(m):
+        for j in range(i + 1, m):
+            net_te = te_mat[i][j] - te_mat[j][i]
+            if abs(net_te) > 0.02:
+                src, dst = (i, j) if net_te > 0 else (j, i)
+                edges.append({"src": src, "dst": dst, "net_te": round(abs(net_te), 4), "mi": mi_mat[i][j]})
+                net_drive[src] += abs(net_te)
+                net_drive[dst] -= abs(net_te)
+
+    # Topological order: strongest net causal drivers first (tie-break by lower self-entropy then original index)
+    suggested_order = sorted(range(m), key=lambda idx: (-round(net_drive[idx], 3), round(H_y_given_ypast[idx], 2), idx))
+    return {
+        "te_matrix": te_mat,
+        "directed_edges": edges,
+        "suggested_dag_order": suggested_order,
+    }
+
+
+def bit_byte_plane_mi(arr: np.ndarray, elem_width: int = 4) -> dict:
+    """Instrument 8a: Bit-Plane & Byte-Plane Entropy + Mutual Information Matrix."""
+    n = int(arr.size)
+    if n < 8:
+        return {"byte_plane_entropy": [], "byte_plane_mi_max": 0.0, "active_bit_count": 0, "constant_bit_count": 0}
+    sub = arr[: min(n, 4096)]
+    raw = sub.tobytes()
+    mat = np.frombuffer(raw, dtype=np.uint8).reshape(-1, elem_width)
+
+    byte_ent = [round(shannon_entropy_bytes(mat[:, b].tobytes()), 3) for b in range(elem_width)]
+    max_mi = 0.0
+    if elem_width >= 2:
+        # Pairwise byte-plane MI (downsampled to 16 nibble-bins for exact unbiased MI)
+        qmat = (mat >> 4).astype(np.int32)
+        q_ent = [_discrete_entropy(qmat[:, b]) for b in range(elem_width)]
+        for a in range(elem_width):
+            for b in range(a + 1, elem_width):
+                h_ab = _discrete_entropy(qmat[:, a] * 16 + qmat[:, b])
+                mi = max(0.0, q_ent[a] + q_ent[b] - h_ab)
+                if mi > max_mi:
+                    max_mi = mi
+
+    # Bit-plane activity across all 8*elem_width bits
+    u_dtype = {1: np.uint8, 2: "<u2", 4: "<u4", 8: "<u8"}[elem_width]
+    uvals = np.frombuffer(raw, dtype=u_dtype)
+    or_all = int(np.bitwise_or.reduce(uvals))
+    and_all = int(np.bitwise_and.reduce(uvals))
+    varying_mask = or_all ^ and_all
+    active_bits = bin(varying_mask).count("1")
+    const_bits = elem_width * 8 - active_bits
+    return {
+        "byte_plane_entropy": byte_ent,
+        "byte_plane_mi_max": round(max_mi, 4),
+        "active_bit_count": active_bits,
+        "constant_bit_count": const_bits,
+    }
+
+
+def byte_stride_mi(raw_bytes: bytes, max_stride: int = 16) -> dict:
+    """Instrument 8b: Hidden Byte-Stride Mutual Information across misaligned raw binary blobs."""
+    n = len(raw_bytes)
+    if n < 64:
+        return {"best_stride": 1, "best_stride_mi": 0.0}
+    sub = np.frombuffer(raw_bytes[: min(n, 4096)], dtype=np.uint8)
+    # 16-bin quantized bytes so MI estimation on 4096 samples has negligible finite-sample bias
+    q = (sub >> 4).astype(np.int32)
+    h0 = _discrete_entropy(q)
+    best_s = 1
+    best_mi = 0.0
+    for s in range(1, min(max_stride + 1, q.size // 8)):
+        a = q[:-s]
+        b = q[s:]
+        mi = max(0.0, h0 + h0 - _discrete_entropy(a * 16 + b))
+        if mi > best_mi:
+            best_mi = mi
+            best_s = s
+    return {"best_stride": best_s, "best_stride_mi": round(best_mi, 4)}
+
+
+def detect_wrap_jumps(arr: np.ndarray) -> dict:
+    """Instrument 9: Modulo / Wrap-Jump & Periodic Step Detector.
+
+    Recovers arbitrary non-integer-period modular sawtooth laws `y[i] = offset + (a * i) % M`
+    even with sparse outlier spikes by pairing the dominant linear step `s_dom` with opposite-sign wrap jumps `j_wrap`,
+    yielding exact modulus `M = abs(s_dom - j_wrap)` in O(N) time with zero domain hardcoding.
+    """
+    n = int(arr.size)
+    if n < 24:
+        return {"dominant_step": None, "wrap_modulus": None, "wrap_count": 0}
+    sub = arr[: min(n, 4096)].astype(np.int64)
+    d1 = np.diff(sub)
+    if d1.size < 16:
+        return {"dominant_step": None, "wrap_modulus": None, "wrap_count": 0}
+
+    # Find dominant non-zero step (mode of d1)
+    vals, counts = np.unique(d1, return_counts=True)
+    order = np.argsort(counts)[::-1]
+    dom_step = int(vals[order[0]])
+    dom_frac = float(counts[order[0]]) / float(d1.size)
+
+    wrap_mod: Optional[int] = None
+    wrap_count = 0
+    if dom_step != 0 and dom_frac >= 0.45:
+        # Look for opposite-sign jumps matching a consistent wrap offset `j_wrap`
+        opp = d1[d1 < 0] if dom_step > 0 else d1[d1 > 0]
+        if opp.size >= 2:
+            ovals, ocounts = np.unique(opp, return_counts=True)
+            best_o = int(np.argmax(ocounts))
+            j_wrap = int(ovals[best_o])
+            j_cnt = int(ocounts[best_o])
+            cand_m = abs(dom_step - j_wrap)
+            # Confirm consistent wrap jumps (either exact mode >= 2 or tight cluster >= 2)
+            if cand_m > abs(dom_step) and (j_cnt >= 2 or float(np.mean(np.abs(opp - j_wrap) <= 2)) >= 0.5):
+                wrap_mod = cand_m
+                wrap_count = int(opp.size)
+
+    return {
+        "dominant_step": dom_step if dom_frac >= 0.30 else None,
+        "dominant_step_frac": round(dom_frac, 4),
+        "wrap_modulus": wrap_mod,
+        "wrap_count": wrap_count,
+    }
+
+
+def local_volatility_contrast(arr: np.ndarray, n_blocks: int = 16) -> float:
+    """Instrument 10b: Block-wise local volatility contrast `max(blk_MAD) / (Q25(blk_MAD) + 1.0)`.
+
+    Uses the 25th-percentile block MAD as baseline so both localized bursts AND 50/50 two-regime
+    quiet-vs-active volatility transitions produce large contrast ratios while stationary noise stays ~1-2.
+    """
+    n = int(arr.size)
+    if n < 64:
+        return 1.0
+    sub = arr[: min(n, 16384)].astype(np.float64)
+    d1 = np.diff(sub)
+    blk = max(4, d1.size // n_blocks)
+    nb = d1.size // blk
+    if nb < 4:
+        return 1.0
+    mat = d1[: nb * blk].reshape(nb, blk)
+    meds = np.median(mat, axis=1, keepdims=True)
+    mads = np.median(np.abs(mat - meds), axis=1)
+    q25_mad = float(np.percentile(mads, 25))
+    max_mad = float(np.max(mads))
+    if max_mad <= 1e-9:
+        return 1.0
+    return round(max_mad / (q25_mad + 1.0), 2)
+
+
+def run_10_instrument_panel(
+    arr: np.ndarray,
+    elem_width: int = 4,
+    prior_arrays: Sequence[np.ndarray] = (),
+    raw_bytes: Optional[bytes] = None,
+) -> dict:
+    """Execute the complete 10-Instrument Mathematical Diagnostic Panel on a numeric channel."""
+    prof = profile_channel(0, arr, elem_width=elem_width)
+    wht = walsh_hadamard_spectrum(arr)
+    bm = berlekamp_massey_z32_order(arr)
+    poles = matrix_pencil_poles(arr)
+    gcd_lat = detect_diff_gcd_lattice(arr)
+    bp_mi = bit_byte_plane_mi(arr, elem_width=elem_width)
+    wraps = detect_wrap_jumps(arr)
+    vol_contrast = local_volatility_contrast(arr)
+
+    # Instrument 6c + 7 when prior channels exist
+    te_dag: Optional[dict] = None
+    int_rel: Optional[list[int]] = None
+    if prior_arrays:
+        cols = [p for p in prior_arrays if p.size == arr.size] + [arr]
+        if len(cols) >= 2:
+            te_dag = compute_transfer_entropy_dag(cols)
+            # Check LLL cross-channel linear relation on sampled mean-removed projections
+            if len(cols) <= 6 and arr.size >= 16:
+                sample_t = min(arr.size, 64)
+                mat = np.column_stack([c[:sample_t].astype(np.float64) for c in cols])
+                try:
+                    _, _, vt = np.linalg.svd(mat - np.mean(mat, axis=0), full_matrices=False)
+                    null_v = vt[-1]
+                    int_rel = detect_integer_relations(list(null_v))
+                except np.linalg.LinAlgError:
+                    int_rel = None
+
+    panel: dict = {
+        "inst1_stats_acf": {
+            "range": [prof.min_val, prof.max_val],
+            "std": round(prof.std, 2),
+            "d1_med": round(prof.diff1_median, 2),
+            "d1_mad": round(prof.diff1_mad, 2),
+            "d2_mad": round(prof.diff2_mad, 2),
+            "lag1_acf": round(prof.lag1_acf, 3),
+            "zero_frac": round(prof.zero_frac, 4),
+        },
+        "inst2_fft": {
+            "fft_snr": round(prof.fft_peak_snr, 2),
+            "fft_top_freqs": prof.fft_top_freqs,
+        },
+        "inst3_wht_bitwise": wht,
+        "inst4_berlekamp_massey": bm,
+        "inst5_matrix_pencil_poles": poles,
+        "inst6_lll_gcd_lattice": {
+            **gcd_lat,
+            "cross_channel_int_relation": int_rel,
+        },
+        "inst7_transfer_entropy_dag": te_dag,
+        "inst8_bit_byte_plane_mi": {
+            **bp_mi,
+            "raw_stride_mi": byte_stride_mi(raw_bytes) if raw_bytes is not None else None,
+        },
+        "inst9_wrap_jumps": {
+            **wraps,
+            "exact_mod_period": prof.mod_period,
+        },
+        "inst10_changepoints_volatility": {
+            "change_points": prof.change_points,
+            "local_volatility_contrast": vol_contrast,
+        },
+    }
+    return panel
+
+
 @dataclass
 class ChannelProfile:
     index: int
@@ -293,6 +954,13 @@ class ChannelProfile:
     zero_frac: float = 0.0
     change_points: list[int] = field(default_factory=list)
     mod_period: Optional[int] = None
+    # v0.3 10-Instrument summary fields
+    wht_peak_snr: float = 0.0
+    best_shift_xor_k: Optional[int] = None
+    best_shift_xor_ratio: float = 1.0
+    wrap_modulus: Optional[int] = None
+    diff_gcd: int = 1
+    local_volatility_contrast: float = 1.0
 
 
 @dataclass
@@ -338,6 +1006,11 @@ class FileMicroscopeReport:
                     "rec2": p.has_rec2,
                     "cps": p.change_points,
                     "mod_p": p.mod_period,
+                    "wht_snr": p.wht_peak_snr,
+                    "xor_sh_k": p.best_shift_xor_k,
+                    "wrap_m": p.wrap_modulus,
+                    "d_gcd": p.diff_gcd,
+                    "vol_c": p.local_volatility_contrast,
                 }
                 for p in self.channel_profiles
             ],
@@ -401,6 +1074,11 @@ def profile_channel(ch_idx: int, arr: np.ndarray, elem_width: int = 4) -> Channe
         u64_view = arr.astype("<i8", copy=False).view(np.uint64)
         has_lcg64 = try_detect_lcg_u64(u64_view) is not None
 
+    wht_info = walsh_hadamard_spectrum(arr, max_pow2=256)
+    wrap_info = detect_wrap_jumps(arr)
+    gcd_info = detect_diff_gcd_lattice(arr)
+    vol_c = local_volatility_contrast(arr)
+
     return ChannelProfile(
         index=ch_idx,
         count=n,
@@ -421,6 +1099,12 @@ def profile_channel(ch_idx: int, arr: np.ndarray, elem_width: int = 4) -> Channe
         zero_frac=zero_frac,
         change_points=_detect_change_points(f),
         mod_period=_detect_mod_period(arr),
+        wht_peak_snr=float(wht_info["wht_peak_snr"]),
+        best_shift_xor_k=wht_info["best_shift_xor_k"],
+        best_shift_xor_ratio=float(wht_info["best_shift_xor_ratio"]),
+        wrap_modulus=wrap_info["wrap_modulus"],
+        diff_gcd=int(gcd_info["diff_gcd"]),
+        local_volatility_contrast=vol_c,
     )
 
 

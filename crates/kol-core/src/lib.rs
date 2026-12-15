@@ -539,6 +539,7 @@ mod tests {
             max_total_memory_bytes: 512, // smaller than 800 B channels + ~800 B output!
             max_fuel_per_channel: None,
             max_scratch_words: 64,
+            max_compute_tier: 2,
         };
         assert!(matches!(
             decompress(&arc, tight),
@@ -653,26 +654,52 @@ mod tests {
             EncodeOptions::V1,
         )
         .unwrap();
-        let (arc_v2, sum_v2) = encode_with_recipes_options(
+        // Hardcoded 0x05/0x06 are deleted in v0.5 (replaced by closed-loop KolVM-CL programs!)
+        assert_eq!(
+            ResidualCodec::from_u8(0x05),
+            Err(crate::residual::ResidualError::UnsupportedCodec(0x05))
+        );
+        assert_eq!(
+            ResidualCodec::from_u8(0x06),
+            Err(crate::residual::ResidualError::UnsupportedCodec(0x06))
+        );
+
+        // Build a 28-byte closed-loop KolVM-CL Delta-1 program using STEP_PRED!
+        let mut pb = ProgramBuilder::new();
+        pb.out_len(0)
+            .load_imm(1, 2)
+            .alu3(Opcode::Shr, 0, 0, 1) // r0 = count (n)
+            .load_imm(2, 0) // i = 0
+            .load_imm(3, 0) // prev = 0
+            .load_imm(4, 0) // ctx = 0
+            .load_imm(5, 1);
+        let lp = pb.pos();
+        pb.alu3(Opcode::StepPred, 3, 3, 4) // r3 = true_x = pred(r3) + r_t
+            .alu3(Opcode::Add, 2, 2, 5)
+            .alu3(Opcode::CmpLt, 6, 2, 0)
+            .jnz_back_to(6, lp)
+            .halt();
+        let cl_delta_spec = ChannelSpec {
+            elem_width: 4,
+            bytecode: pb.build(),
+        };
+        let (arc_v3, sum_v3) = encode_with_recipes_options(
             &raw,
             LiftMode::None,
-            &[spec.clone()],
+            &[cl_delta_spec.clone()],
             DecompressLimits::default(),
-            EncodeOptions::V2_MINIMAL,
+            EncodeOptions::V3_MINIMAL,
         )
         .unwrap();
-        // Pure no_std v2 Delta/LPC residual must crush v1 Order-0 rANS by >2x on random walk!
+        // Pure no_std v3 KolVM-CL Delta-1 program must crush v1 Order-0 rANS by >2x on random walk!
         assert!(
-            arc_v2.len() * 2 < arc_v1.len(),
-            "Expected v2 ({} B) to be < half of v1 ({} B)",
-            arc_v2.len(),
+            arc_v3.len() * 2 < arc_v1.len(),
+            "Expected v3 KolVM-CL ({} B) to be < half of v1 ({} B)",
+            arc_v3.len(),
             arc_v1.len()
         );
-        assert!(matches!(
-            sum_v2.channels[0].residual_codec,
-            ResidualCodec::DeltaZigZagRans | ResidualCodec::LpcArZigZagRans
-        ));
-        let (dec, _) = decompress(&arc_v2, DecompressLimits::default()).unwrap();
+        assert!(sum_v3.channels[0].residual_codec.is_closed_loop());
+        let (dec, _) = decompress(&arc_v3, DecompressLimits::default()).unwrap();
         assert_eq!(dec, raw);
 
         // ChunkedStream round-trip (2 chunks of 8000 B each)
@@ -680,17 +707,17 @@ mod tests {
         let (c0, _) = encode_with_recipes_options(
             &raw[..mid],
             LiftMode::None,
-            &[spec.clone()],
+            &[cl_delta_spec.clone()],
             DecompressLimits::default(),
-            EncodeOptions::V2_MINIMAL,
+            EncodeOptions::V3_MINIMAL,
         )
         .unwrap();
         let (c1, _) = encode_with_recipes_options(
             &raw[mid..],
             LiftMode::None,
-            &[spec],
+            &[cl_delta_spec],
             DecompressLimits::default(),
-            EncodeOptions::V2_MINIMAL,
+            EncodeOptions::V3_MINIMAL,
         )
         .unwrap();
         let (chunked, ch_sum) =
@@ -869,5 +896,447 @@ mod tests {
         .unwrap();
         let (dec212, _) = decompress(&arc212, DecompressLimits::default()).unwrap();
         assert_eq!(dec212, raw212);
+    }
+
+    // ==================== EXP-010 POST-v0.2 SECURITY & CODEC REGRESSION TESTS ====================
+
+    #[test]
+    fn test_sec_05_lift_none_extra_channels_rejected() {
+        use crate::archive::sha256_bytes;
+        use crate::varint::encode_u64;
+        let raw_n = b"Hello world 1234";
+        let sha_n = sha256_bytes(raw_n);
+        let mut arc = vec![b'K', b'O', b'L', b'1', 2, 1, 0, 2]; // LiftMode::None, num_channels = 2 (illegal!)
+        arc.extend_from_slice(&(raw_n.len() as u64).to_le_bytes());
+        arc.extend_from_slice(&sha_n);
+        arc.extend_from_slice(&0u32.to_le_bytes());
+        encode_u64(raw_n.len() as u64, &mut arc);
+        arc.extend_from_slice(&[1, 3]);
+        encode_u64(1, &mut arc);
+        arc.push(0);
+        encode_u64(raw_n.len() as u64, &mut arc);
+        arc.extend_from_slice(raw_n);
+        // Hidden second channel
+        encode_u64(0, &mut arc);
+        arc.extend_from_slice(&[1, 0]);
+        encode_u64(5, &mut arc);
+        arc.extend_from_slice(b"\x00SMUG");
+        encode_u64(0, &mut arc);
+        assert_eq!(
+            decompress(&arc, DecompressLimits::default()),
+            Err(ArchiveError::InvalidChannelCount(2))
+        );
+    }
+
+    #[test]
+    fn test_sec_07_chunked_stream_fuel_and_empty_chunk_rejected() {
+        use crate::archive::sha256_bytes;
+        use crate::varint::encode_u64;
+        // 1. Zero-length burn chunks in a non-empty ChunkedStream must be rejected immediately.
+        let empty_sha = sha256_bytes(b"");
+        let mut sub_empty = vec![b'K', b'O', b'L', b'1', 2, 1, 0, 1];
+        sub_empty.extend_from_slice(&0u64.to_le_bytes());
+        sub_empty.extend_from_slice(&empty_sha);
+        sub_empty.extend_from_slice(&0u32.to_le_bytes());
+        encode_u64(0, &mut sub_empty);
+        sub_empty.extend_from_slice(&[1, 0]);
+        encode_u64(1, &mut sub_empty);
+        sub_empty.push(0);
+        encode_u64(0, &mut sub_empty);
+
+        let raw_tail = b"ABCD";
+        let raw_sub = crate::archive::encode_raw_fallback(raw_tail);
+        let tail_sha = sha256_bytes(raw_tail);
+        let mut outer = vec![b'K', b'O', b'L', b'1', 2, 3, 0, 1];
+        outer.extend_from_slice(&(raw_tail.len() as u64).to_le_bytes());
+        outer.extend_from_slice(&tail_sha);
+        outer.extend_from_slice(&0u32.to_le_bytes());
+        encode_u64(2, &mut outer);
+        encode_u64(sub_empty.len() as u64, &mut outer);
+        encode_u64(0, &mut outer); // r_len == 0 burn chunk!
+        encode_u64(raw_sub.len() as u64, &mut outer);
+        encode_u64(raw_tail.len() as u64, &mut outer);
+        outer.extend_from_slice(&sub_empty);
+        outer.extend_from_slice(&raw_sub);
+        assert_eq!(
+            decompress(&outer, DecompressLimits::default()),
+            Err(ArchiveError::SizeMismatch)
+        );
+
+        // 2. Non-empty 1-byte chunks attempting cumulative fuel amplification must trap OutOfFuel!
+        let mut pb = ProgramBuilder::new();
+        pb.load_imm(0, 40_000).load_imm(1, 1);
+        let lp = pb.pos();
+        pb.alu3(Opcode::Sub, 0, 0, 1).jnz_back_to(0, lp).halt();
+        let burn_code = pb.build();
+        let one_b = b"X";
+        let one_sha = sha256_bytes(one_b);
+        let mut burn_sub = vec![b'K', b'O', b'L', b'1', 2, 1, 0, 1];
+        burn_sub.extend_from_slice(&1u64.to_le_bytes());
+        burn_sub.extend_from_slice(&one_sha);
+        burn_sub.extend_from_slice(&0u32.to_le_bytes());
+        encode_u64(1, &mut burn_sub);
+        burn_sub.extend_from_slice(&[1, 3]);
+        encode_u64(burn_code.len() as u64, &mut burn_sub);
+        burn_sub.extend_from_slice(&burn_code);
+        encode_u64(1, &mut burn_sub);
+        burn_sub.push(b'X');
+
+        let n_chunks = 5usize; // 5 * 80,000 = 400,000 ops > 64*5 + 100,000 = 100,320 budget!
+        let full = vec![b'X'; n_chunks];
+        let full_sha = sha256_bytes(&full);
+        let mut outer2 = vec![b'K', b'O', b'L', b'1', 2, 3, 0, 1];
+        outer2.extend_from_slice(&(n_chunks as u64).to_le_bytes());
+        outer2.extend_from_slice(&full_sha);
+        outer2.extend_from_slice(&0u32.to_le_bytes());
+        encode_u64(n_chunks as u64, &mut outer2);
+        for _ in 0..n_chunks {
+            encode_u64(burn_sub.len() as u64, &mut outer2);
+            encode_u64(1, &mut outer2);
+        }
+        for _ in 0..n_chunks {
+            outer2.extend_from_slice(&burn_sub);
+        }
+        assert_eq!(
+            decompress(&outer2, DecompressLimits::default()),
+            Err(ArchiveError::Vm(VmError::OutOfFuel))
+        );
+    }
+
+    #[test]
+    fn test_sec_08_disasm_respects_output_limit_and_caps_insns() {
+        use crate::archive::disassemble_archive_channels_bounded;
+        use crate::varint::encode_u64;
+        let prog_spam = vec![0u8; 50_000];
+        let mut arc = vec![b'K', b'O', b'L', b'1', 2, 1, 0, 1];
+        arc.extend_from_slice(&(100u64 * 1024 * 1024 * 1024).to_le_bytes());
+        arc.extend_from_slice(&[0u8; 36]);
+        encode_u64(16, &mut arc);
+        arc.extend_from_slice(&[1, 0]);
+        encode_u64(prog_spam.len() as u64, &mut arc);
+        arc.extend_from_slice(&prog_spam);
+        encode_u64(0, &mut arc);
+        assert!(matches!(
+            disassemble_archive_channels_bounded(&arc, 1024, 4096),
+            Err(ArchiveError::OutputLimitExceeded { .. })
+        ));
+        // Even with a valid declared size, total disassembled lines stay strictly bounded!
+        arc[8..16].copy_from_slice(&16u64.to_le_bytes());
+        let dis = disassemble_archive_channels_bounded(&arc, 1024, 128).unwrap();
+        assert_eq!(dis.len(), 1);
+        assert!(dis[0].len() < 4096);
+        assert!(dis[0].contains("<TRUNCATED: MAX_INSNS>"));
+    }
+
+    #[test]
+    fn test_sec_09_table_metadata_and_tail_smuggling_rejected() {
+        use crate::archive::sha256_bytes;
+        use crate::varint::encode_u64;
+        let raw_t = b"h\na\nb\n";
+        let sha_t = sha256_bytes(raw_t);
+
+        // 1. Unused descriptor bytes [0xAB, 0xFF, 0xCD] on RawStringCol must fail with InvalidHeaderField.
+        let mut arc_meta = vec![b'K', b'O', b'L', b'1', 2, 1, 3, 1];
+        arc_meta.extend_from_slice(&(raw_t.len() as u64).to_le_bytes());
+        arc_meta.extend_from_slice(&sha_t);
+        arc_meta.extend_from_slice(&0u32.to_le_bytes());
+        encode_u64(2, &mut arc_meta);
+        arc_meta.extend_from_slice(b"h\n");
+        encode_u64(2, &mut arc_meta);
+        arc_meta.extend_from_slice(&[2, b',', 0, 5, 0xAB, 0xFF, 0xCD]);
+        encode_u64(0, &mut arc_meta);
+        let ch0 = b"a\x00b\x00";
+        encode_u64(ch0.len() as u64, &mut arc_meta);
+        arc_meta.extend_from_slice(&[1, 3]);
+        encode_u64(1, &mut arc_meta);
+        arc_meta.push(0);
+        encode_u64(ch0.len() as u64, &mut arc_meta);
+        arc_meta.extend_from_slice(ch0);
+        assert_eq!(
+            decompress(&arc_meta, DecompressLimits::default()),
+            Err(ArchiveError::InvalidHeaderField)
+        );
+
+        // 2. Clean descriptors + smuggled trailing bytes "XYZ!" inside RawStringCol must fail with TrailingBytes.
+        let mut arc_tail = vec![b'K', b'O', b'L', b'1', 2, 1, 3, 1];
+        arc_tail.extend_from_slice(&(raw_t.len() as u64).to_le_bytes());
+        arc_tail.extend_from_slice(&sha_t);
+        arc_tail.extend_from_slice(&0u32.to_le_bytes());
+        encode_u64(2, &mut arc_tail);
+        arc_tail.extend_from_slice(b"h\n");
+        encode_u64(2, &mut arc_tail);
+        arc_tail.extend_from_slice(&[2, b',', 0, 5, 0, 0, 0]);
+        encode_u64(0, &mut arc_tail);
+        let ch0_smug = b"a\x00b\x00XYZ!";
+        encode_u64(ch0_smug.len() as u64, &mut arc_tail);
+        arc_tail.extend_from_slice(&[1, 3]);
+        encode_u64(1, &mut arc_tail);
+        arc_tail.push(0);
+        encode_u64(ch0_smug.len() as u64, &mut arc_tail);
+        arc_tail.extend_from_slice(ch0_smug);
+        assert_eq!(
+            decompress(&arc_tail, DecompressLimits::default()),
+            Err(ArchiveError::TrailingBytes)
+        );
+    }
+
+    #[cfg(feature = "zstd-codec")]
+    #[test]
+    fn test_sec_04_zstd_trailing_smuggling_and_perf_bug_01_zigzag_zstd() {
+        use crate::archive::{encode_zstd_fallback, encode_with_recipes_options, EncodeOptions};
+        // 1. BUG-NEW-SEC-04: Appending trailing bytes to ZSTD_FALLBACK must fail with TrailingBytes.
+        let raw = b"The quick brown fox jumps over the lazy dog. ".repeat(200);
+        let mut arc = encode_zstd_fallback(&raw).unwrap();
+        assert_eq!(arc[5], ArchiveMode::ZstdFallback as u8);
+        arc.extend_from_slice(b"SECRET_SMUGGLED_PAYLOAD");
+        assert_eq!(
+            decompress(&arc, DecompressLimits::default()),
+            Err(ArchiveError::TrailingBytes)
+        );
+
+        // 2. PERF-BUG-01: Smooth signed random walk with ModDeltaZstd ZigZag filters (5..=8) round-trips bit-exactly
+        //    and cuts size by >10% vs raw signed shuffle!
+        let n = 8000usize;
+        let mut walk = Vec::with_capacity(n * 4);
+        let mut v: i32 = 0;
+        let mut st: u32 = 0x1234_5678;
+        for _ in 0..n {
+            st = st.wrapping_mul(1664525).wrapping_add(1013904223);
+            let step = ((st >> 24) % 51) as i32 - 25;
+            v = v.wrapping_add(step);
+            walk.extend_from_slice(&v.to_le_bytes());
+        }
+        let spec = ChannelSpec {
+            elem_width: 4,
+            bytecode: vec![Opcode::Halt as u8],
+        };
+        let (arc_full, _) = encode_with_recipes_options(
+            &walk,
+            LiftMode::None,
+            &[spec],
+            DecompressLimits::default(),
+            EncodeOptions::V2_FULL,
+        )
+        .unwrap();
+        let (dec, _) = decompress(&arc_full, DecompressLimits::default()).unwrap();
+        assert_eq!(dec, walk);
+
+        // 3. BUG-NEW-SEC-04 on MOD_DELTA_ZSTD: trailing bytes inside res_bytes must fail!
+        let mut bad_mod_zstd = vec![0u8]; // filter 0
+        bad_mod_zstd.extend_from_slice(&crate::residual::zstd_compress_level(&walk[..16], 3).unwrap());
+        bad_mod_zstd.extend_from_slice(b"TRAILING_SMUGGLE");
+        let mut pred_buf = vec![0u8; 16];
+        assert!(crate::residual::decode_and_apply_residual(
+            &mut pred_buf,
+            ResidualCodec::ModDeltaZstd,
+            &bad_mod_zstd,
+            4
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn test_sec_08_table_64col_exception_amplification_blocked() {
+        use crate::residual::rans_encode_compact;
+        use crate::varint::encode_u64;
+        // 64 columns, 1000 rows, each column has mode-2 exception run of 1000 empty strings ("").
+        // Each row costs 32 bytes -> 64 * 1000 * 32 = 2,048,000 B > tight max_total_memory_bytes (256 KB)!
+        let mut raw_exc = Vec::new();
+        encode_u64(0, &mut raw_exc); // common_tok = b""
+        encode_u64(0, &mut raw_exc); // tag = gap 0 << 1 | 0 (common run)
+        encode_u64(999, &mut raw_exc); // run_len = 1000
+        let mut exc_mode2 = vec![2u8];
+        exc_mode2.extend_from_slice(&rans_encode_compact(&raw_exc));
+
+        let orig_sz = 100_000usize;
+        let mut arc = vec![b'K', b'O', b'L', b'1', 2, 1, 3, 64]; // GeneralTable, 64 cols
+        arc.extend_from_slice(&(orig_sz as u64).to_le_bytes());
+        arc.extend_from_slice(&[0u8; 36]);
+        encode_u64(0, &mut arc); // preamble
+        encode_u64(1000, &mut arc); // num_rows
+        arc.extend_from_slice(&[2, b',']); // flags=trailing_nl, delim=','
+        for c in 0..64u8 {
+            arc.push(c);
+        }
+        for _ in 0..64 {
+            arc.extend_from_slice(&[0, 0, 0, 0]); // Int32, valid reserved fields
+            encode_u64(exc_mode2.len() as u64, &mut arc);
+            arc.extend_from_slice(&exc_mode2);
+        }
+        let tight = DecompressLimits {
+            max_output_bytes: 200_000,
+            max_total_memory_bytes: 262_144,
+            max_fuel_per_channel: None,
+            max_scratch_words: 64,
+            max_compute_tier: 2,
+        };
+        assert!(matches!(
+            decompress(&arc, tight),
+            Err(ArchiveError::MemoryLimitExceeded { .. })
+        ));
+    }
+
+    #[test]
+    fn test_v3_kolvm_cl_mul_hi_bit_len_step_pred_latent_dist_and_tiers() {
+        use crate::archive::{
+            disassemble_archive_channels, encode_with_lift_config_v3, EncodeOptions, LiftConfig,
+            FORMAT_VERSION_V3,
+        };
+        use crate::vm::execute_vm_versioned;
+
+        // 1. Verify MUL_HI_S, MUL_HI_U, BIT_LEN deterministic behavior
+        let mut pb = ProgramBuilder::new();
+        pb.load_imm(1, 1i64 << 61)
+            .load_imm(2, 1i64 << 61)
+            .alu3(Opcode::MulHiS, 3, 1, 2) // (2^61 * 2^61) >> 64 = 2^58
+            .emit_i64le(3)
+            .load_imm(4, -1) // u64::MAX
+            .load_imm(5, 3)
+            .alu3(Opcode::MulHiU, 6, 4, 5) // ((2^64-1)*3) >> 64 = 2
+            .emit_i64le(6)
+            .load_imm(7, 255)
+            .unary(Opcode::BitLen, 8, 7) // 8
+            .emit_i64le(8)
+            .halt();
+        let out = execute_vm_versioned(
+            &pb.build(),
+            24,
+            &[],
+            VmLimits::default_for_output(24),
+            FORMAT_VERSION_V3,
+        )
+        .unwrap()
+        .output;
+        assert_eq!(i64::from_le_bytes(out[0..8].try_into().unwrap()), 1i64 << 58);
+        assert_eq!(i64::from_le_bytes(out[8..16].try_into().unwrap()), 2);
+        assert_eq!(i64::from_le_bytes(out[16..24].try_into().unwrap()), 8);
+
+        // 2. Verify STEP_LATENT + bijective transform + sparse exception patch overlay!
+        // Target: y[i] = 100 * z[i] + 7, except indices 5 and 99 have unrepresentable exceptions!
+        let n = 256usize;
+        let mut latent = Vec::with_capacity(n);
+        let mut target = Vec::with_capacity(n * 4);
+        for i in 0..n {
+            let z = (i as i64) * 3 - 50;
+            latent.push(z);
+            let y = if i == 5 {
+                999_999i32
+            } else if i == 99 {
+                -777_777i32
+            } else {
+                (100 * z + 7) as i32
+            };
+            target.extend_from_slice(&y.to_le_bytes());
+        }
+        let mut pb_lat = ProgramBuilder::new();
+        pb_lat
+            .out_len(0)
+            .load_imm(1, 2)
+            .alu3(Opcode::Shr, 0, 0, 1) // n
+            .load_imm(2, 0) // i
+            .load_imm(3, 0) // prev_z
+            .load_imm(4, 0) // ctx
+            .load_imm(5, 100)
+            .load_imm(6, 7)
+            .load_imm(7, 1);
+        let lp = pb_lat.pos();
+        pb_lat
+            .alu3(Opcode::StepLatent, 3, 3, 4) // r3 = true_z
+            .alu3(Opcode::Mul, 8, 3, 5)
+            .alu3(Opcode::Add, 8, 8, 6)
+            .emit_i32le(8)
+            .alu3(Opcode::Add, 2, 2, 7)
+            .alu3(Opcode::CmpLt, 9, 2, 0)
+            .jnz_back_to(9, lp)
+            .halt();
+        let (arc_lat, sum_lat) = encode_with_lift_config_v3(
+            &target,
+            &LiftConfig::None,
+            &[ChannelSpec {
+                elem_width: 4,
+                bytecode: pb_lat.build(),
+            }],
+            &[Some(latent)],
+            DecompressLimits::default(),
+            EncodeOptions::V3_MINIMAL,
+        )
+        .unwrap();
+        assert_eq!(sum_lat.version, FORMAT_VERSION_V3);
+        let (dec_lat, _) = decompress(&arc_lat, DecompressLimits::default()).unwrap();
+        assert_eq!(dec_lat, target);
+        // Trailing byte on closed-loop archive MUST fail!
+        let mut bad_lat = arc_lat.clone();
+        bad_lat.push(0x00);
+        assert!(decompress(&bad_lat, DecompressLimits::default()).is_err());
+        // Disassembler handles v3 archives cleanly
+        let asm = disassemble_archive_channels(&arc_lat).unwrap();
+        assert!(asm[0].contains("STEP_LATENT"));
+
+        // 3. Verify STEP_DIST + CL_RANGE_DIST (order-0 adaptive byte coder inside KolVM-CL!)
+        let mut prose = Vec::new();
+        for _ in 0..8 {
+            prose.extend_from_slice(
+                b"abracadabra! abracadabra! kolmogorov closed-loop range coder test 0123456789\n",
+            );
+        }
+        let mut pb_dist = ProgramBuilder::new();
+        // Store a 256-entry uniform table in mem[0..256]: mem[s] = (s << 32) | 1
+        pb_dist
+            .out_len(0) // N bytes
+            .load_imm(1, 0) // s = 0
+            .load_imm(2, 256)
+            .load_imm(3, 32)
+            .load_imm(4, 1);
+        let init_lp = pb_dist.pos();
+        pb_dist
+            .alu3(Opcode::Shl, 5, 1, 3)
+            .alu3(Opcode::Or, 5, 5, 4)
+            .alu3(Opcode::Add, 6, 1, 4); // just mem[s] = (s<<32)|1
+        // mem_store(r1, r5)
+        pb_dist.code_push_raw(&[Opcode::MemStore as u8, 1, 5]);
+        pb_dist
+            .mov(1, 6)
+            .alu3(Opcode::CmpLt, 7, 1, 2)
+            .jnz_back_to(7, init_lp)
+            .load_imm(1, 0) // i = 0
+            .load_imm(8, 0); // ptr = 0
+        let dec_lp = pb_dist.pos();
+        pb_dist
+            .alu3(Opcode::StepDist, 9, 8, 2) // decode sym from mem[0..256]
+            // Increment frequency of decoded sym in mem[sym] (adaptive Order-0!)
+            .code_push_raw(&[Opcode::MemLoad as u8, 10, 9])
+            .alu3(Opcode::Add, 10, 10, 4)
+            .code_push_raw(&[Opcode::MemStore as u8, 9, 10])
+            .alu3(Opcode::Add, 1, 1, 4)
+            .alu3(Opcode::CmpLt, 7, 1, 0)
+            .jnz_back_to(7, dec_lp)
+            .halt();
+        let (arc_dist, sum_dist) = encode_with_lift_config_v3(
+            &prose,
+            &LiftConfig::None,
+            &[ChannelSpec {
+                elem_width: 1,
+                bytecode: pb_dist.build(),
+            }],
+            &[],
+            DecompressLimits::default(),
+            EncodeOptions {
+                version: FORMAT_VERSION_V3,
+                allow_zstd: false,
+                compute_tier: 1,
+                scratch_words: 4096,
+            },
+        )
+        .unwrap();
+        assert_eq!(sum_dist.channels[0].residual_codec, ResidualCodec::ClRangeDist);
+        let (dec_dist, _) = decompress(&arc_dist, DecompressLimits::default()).unwrap();
+        assert_eq!(dec_dist, prose);
+        // Tier enforcement: tier=1 archive rejected when max_compute_tier=0!
+        let mut tier0_only = DecompressLimits::default();
+        tier0_only.max_compute_tier = 0;
+        assert!(matches!(
+            decompress(&arc_dist, tier0_only),
+            Err(ArchiveError::InvalidHeaderField)
+        ));
     }
 }

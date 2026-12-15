@@ -4,27 +4,57 @@ use alloc::vec;
 use alloc::vec::Vec;
 use sha2::{Digest, Sha256};
 
-use crate::disasm::disassemble_bytecode;
+use crate::disasm::disassemble_bytecode_bounded;
 use crate::framed::{
     decode_framed_schema, encode_framed_schema, lift_framed_binary, unlift_framed_binary,
     FramedBinarySchema,
 };
 use crate::residual::{
-    decode_and_apply_residual, encode_best_residual_with_options, ResidualCodec, ResidualError,
-    ResidualOptions,
+    decode_and_apply_residual, encode_best_closed_loop, encode_best_residual_with_options,
+    encode_exception_patch, ClLatentRecorder, ClPredRecorder, ClRangeDistDec, ClRangeDistEnc,
+    ClRansDec, ResidualCodec, ResidualError, ResidualOptions,
 };
 use crate::table::{
-    decode_table_schema, encode_table_schema, lift_general_table, unlift_general_table,
-    GeneralTableSchema, TableColKind,
+    decode_table_exceptions, decode_table_schema, encode_table_schema, lift_general_table,
+    unlift_general_table_with_excs, GeneralTableSchema, TableColKind,
 };
 use crate::varint::{decode_u64, encode_u64};
-use crate::vm::{execute_vm_versioned, VmError, VmLimits};
+use crate::vm::{
+    detect_closed_loop_kind, execute_vm_closed_loop, execute_vm_versioned, VmError, VmLimits,
+};
 
 pub const MAGIC: [u8; 4] = *b"KOL1";
 pub const FORMAT_VERSION: u8 = 0x01;
 pub const FORMAT_VERSION_V2: u8 = 0x02;
+pub const FORMAT_VERSION_V3: u8 = 0x03;
+pub const MAX_COMPUTE_TIER: u8 = 2;
 pub const HEADER_SIZE: usize = 52;
 pub const MAX_CHANNELS: usize = 64;
+
+/// Per-channel fuel cap for a given compute tier (`0` Real-Time, `1` Compute, `2` Archival).
+#[inline]
+pub fn tier_fuel_cap(ch_len: usize, tier: u8) -> u64 {
+    match tier {
+        0 => (ch_len as u64).saturating_mul(64).saturating_add(100_000),
+        1 => (ch_len as u64)
+            .saturating_mul(1024)
+            .saturating_add(1_000_000),
+        _ => (ch_len as u64)
+            .saturating_mul(32_768)
+            .saturating_add(16_000_000)
+            .min(2_000_000_000),
+    }
+}
+
+/// Proportional scratchpad byte cap (`<= 4 * original_size`, minimum `32 KiB`).
+#[inline]
+pub fn tier_scratch_cap_bytes(original_size: usize, tier: u8) -> usize {
+    if tier == 0 {
+        4096 * 8
+    } else {
+        original_size.saturating_mul(4).max(4096 * 8)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -39,20 +69,40 @@ pub enum ArchiveMode {
 pub struct EncodeOptions {
     pub version: u8,
     pub allow_zstd: bool,
+    pub compute_tier: u8,
+    pub scratch_words: usize,
 }
 
 impl EncodeOptions {
     pub const V1: Self = Self {
         version: FORMAT_VERSION,
         allow_zstd: false,
+        compute_tier: 0,
+        scratch_words: 4096,
     };
     pub const V2_MINIMAL: Self = Self {
         version: FORMAT_VERSION_V2,
         allow_zstd: false,
+        compute_tier: 0,
+        scratch_words: 4096,
     };
     pub const V2_FULL: Self = Self {
         version: FORMAT_VERSION_V2,
         allow_zstd: true,
+        compute_tier: 0,
+        scratch_words: 4096,
+    };
+    pub const V3_MINIMAL: Self = Self {
+        version: FORMAT_VERSION_V3,
+        allow_zstd: false,
+        compute_tier: 0,
+        scratch_words: 4096,
+    };
+    pub const V3_FULL: Self = Self {
+        version: FORMAT_VERSION_V3,
+        allow_zstd: true,
+        compute_tier: 0,
+        scratch_words: 4096,
     };
 }
 
@@ -253,6 +303,7 @@ pub fn lift_csv_schema(input: &[u8], delimiter: u8) -> Result<(CsvSchema, Vec<Ve
 }
 
 /// Reconstruct exact ASCII CSV bytes from `CsvSchema` + `M` parallel `i32` channels (`#![no_std]`).
+#[inline(never)]
 pub fn unlift_csv_schema(
     schema: &CsvSchema,
     channels: &[Vec<u8>],
@@ -306,6 +357,7 @@ pub struct DecompressLimits {
     pub max_total_memory_bytes: usize,
     pub max_fuel_per_channel: Option<u64>,
     pub max_scratch_words: usize,
+    pub max_compute_tier: u8,
 }
 
 impl DecompressLimits {
@@ -316,7 +368,8 @@ impl DecompressLimits {
                 .saturating_mul(2)
                 .saturating_add(4 * 1024 * 1024),
             max_fuel_per_channel: None,
-            max_scratch_words: 4096,
+            max_scratch_words: (max_output_bytes / 2).clamp(4096, 2 * 1024 * 1024),
+            max_compute_tier: MAX_COMPUTE_TIER,
         }
     }
 }
@@ -424,6 +477,7 @@ pub fn lift_fixed_stride(input: &[u8], widths: &[u8]) -> Result<Vec<Vec<u8>>, Ar
 }
 
 /// Reconstruct interleaved records from parallel channels.
+#[inline(never)]
 pub fn unlift_fixed_stride(
     channels: &[Vec<u8>],
     widths: &[u8],
@@ -656,6 +710,84 @@ pub fn encode_with_recipes_options(
     encode_with_lift_config(original, &cfg, specs, limits, opts)
 }
 
+/// Encode one channel (open-loop v1/v2/v3 OR closed-loop v3 `STEP_PRED` / `STEP_LATENT` / `STEP_DIST`).
+pub fn encode_channel_any(
+    ch_data: &[u8],
+    elem_width: u8,
+    bytecode: &[u8],
+    decoded_prior: &[Vec<u8>],
+    latent_vals: Option<&[i64]>,
+    vm_limits: VmLimits,
+    version: u8,
+    res_opts: ResidualOptions,
+) -> Result<(ResidualCodec, Vec<u8>, u64), ArchiveError> {
+    let cl_kind = if version >= FORMAT_VERSION_V3 {
+        detect_closed_loop_kind(bytecode)
+    } else {
+        0
+    };
+    match cl_kind {
+        0 => {
+            let outcome =
+                execute_vm_versioned(bytecode, ch_data.len(), decoded_prior, vm_limits, version)?;
+            let (codec, res_payload) =
+                encode_best_residual_with_options(ch_data, &outcome.output, elem_width, res_opts)?;
+            Ok((codec, res_payload, outcome.fuel_used))
+        }
+        1 => {
+            let mut rec = ClPredRecorder::new(ch_data, elem_width);
+            let outcome = execute_vm_closed_loop(
+                bytecode,
+                ch_data.len(),
+                elem_width,
+                decoded_prior,
+                vm_limits,
+                &mut rec,
+            )?;
+            if outcome.output.len() != ch_data.len() {
+                return Err(ArchiveError::SizeMismatch);
+            }
+            let (codec, res_payload) = encode_best_closed_loop(&rec.pairs, elem_width, false, &[]);
+            Ok((codec, res_payload, outcome.fuel_used))
+        }
+        2 => {
+            let lat = latent_vals.ok_or(ArchiveError::InvalidHeaderField)?;
+            let mut rec = ClLatentRecorder::new(lat);
+            let outcome = execute_vm_closed_loop(
+                bytecode,
+                ch_data.len(),
+                elem_width,
+                decoded_prior,
+                vm_limits,
+                &mut rec,
+            )?;
+            if outcome.output.len() != ch_data.len() {
+                return Err(ArchiveError::SizeMismatch);
+            }
+            let exc_patch = encode_exception_patch(ch_data, &outcome.output, elem_width)?;
+            let (codec, res_payload) =
+                encode_best_closed_loop(&rec.pairs, elem_width, true, &exc_patch);
+            Ok((codec, res_payload, outcome.fuel_used))
+        }
+        3 => {
+            let mut enc = ClRangeDistEnc::new(ch_data);
+            let outcome = execute_vm_closed_loop(
+                bytecode,
+                ch_data.len(),
+                elem_width,
+                decoded_prior,
+                vm_limits,
+                &mut enc,
+            )?;
+            if outcome.output.len() != ch_data.len() {
+                return Err(ArchiveError::SizeMismatch);
+            }
+            Ok((ResidualCodec::ClRangeDist, enc.finish(), outcome.fuel_used))
+        }
+        _ => Err(ArchiveError::InvalidHeaderField),
+    }
+}
+
 /// Encode an archive using any `LiftConfig` (including v2 `GeneralTable` and `FramedBinary`).
 pub fn encode_with_lift_config(
     original: &[u8],
@@ -664,16 +796,52 @@ pub fn encode_with_lift_config(
     limits: DecompressLimits,
     opts: EncodeOptions,
 ) -> Result<(Vec<u8>, ArchiveSummary), ArchiveError> {
+    encode_with_lift_config_v3(original, lift_cfg, specs, &[], limits, opts)
+}
+
+/// Encode an archive (v1, v2, or v3 `KolVM-CL` with Compute Tiers & optional bijective `STEP_LATENT` values).
+pub fn encode_with_lift_config_v3(
+    original: &[u8],
+    lift_cfg: &LiftConfig,
+    specs: &[ChannelSpec],
+    latents: &[Option<Vec<i64>>],
+    limits: DecompressLimits,
+    opts: EncodeOptions,
+) -> Result<(Vec<u8>, ArchiveSummary), ArchiveError> {
     if specs.is_empty() || specs.len() > MAX_CHANNELS {
         return Err(ArchiveError::InvalidChannelCount(specs.len() as u8));
     }
     let lift = lift_cfg.mode();
-    let version = if opts.version >= FORMAT_VERSION_V2
+    let any_cl = specs.iter().any(|s| detect_closed_loop_kind(&s.bytecode) != 0);
+    let version = if opts.version >= FORMAT_VERSION_V3 || opts.compute_tier > 0 || any_cl {
+        FORMAT_VERSION_V3
+    } else if opts.version >= FORMAT_VERSION_V2
         || matches!(lift, LiftMode::GeneralTable | LiftMode::FramedBinary)
     {
         FORMAT_VERSION_V2
     } else {
         FORMAT_VERSION
+    };
+    let compute_tier = if version >= FORMAT_VERSION_V3 {
+        if opts.compute_tier > MAX_COMPUTE_TIER {
+            return Err(ArchiveError::InvalidHeaderField);
+        }
+        opts.compute_tier
+    } else {
+        0
+    };
+    let scratch_words = if compute_tier == 0 {
+        4096
+    } else {
+        let cap_words = tier_scratch_cap_bytes(original.len(), compute_tier) / 8;
+        let sw = opts.scratch_words.max(4096);
+        if sw > cap_words || sw > limits.max_scratch_words {
+            return Err(ArchiveError::MemoryLimitExceeded {
+                required: sw.saturating_mul(8),
+                limit: cap_words.min(limits.max_scratch_words).saturating_mul(8),
+            });
+        }
+        sw
     };
     let res_opts = ResidualOptions {
         allow_v2_codecs: version >= FORMAT_VERSION_V2,
@@ -734,6 +902,13 @@ pub fn encode_with_lift_config(
         if lift == LiftMode::FixedStride { stride } else { 0 },
     );
 
+    if version >= FORMAT_VERSION_V3 {
+        archive.push(compute_tier);
+        if compute_tier >= 1 {
+            encode_u64(scratch_words as u64, &mut archive);
+        }
+    }
+
     if let Some(ref schema) = csv_schema_opt {
         encode_u64(schema.header_bytes.len() as u64, &mut archive);
         archive.extend_from_slice(&schema.header_bytes);
@@ -759,13 +934,20 @@ pub fn encode_with_lift_config(
         let vm_limits = VmLimits {
             max_fuel: limits
                 .max_fuel_per_channel
-                .unwrap_or_else(|| VmLimits::default_for_output(ch_data.len()).max_fuel),
-            max_scratch_words: limits.max_scratch_words,
+                .unwrap_or_else(|| tier_fuel_cap(ch_data.len(), compute_tier)),
+            max_scratch_words: scratch_words,
         };
-        let outcome =
-            execute_vm_versioned(&spec.bytecode, ch_data.len(), &decoded_prior, vm_limits, version)?;
-        let (codec, res_payload) =
-            encode_best_residual_with_options(ch_data, &outcome.output, spec.elem_width, res_opts)?;
+        let lat_opt = latents.get(idx).and_then(|o| o.as_deref());
+        let (codec, res_payload, fuel_used) = encode_channel_any(
+            ch_data,
+            spec.elem_width,
+            &spec.bytecode,
+            &decoded_prior,
+            lat_opt,
+            vm_limits,
+            version,
+            res_opts,
+        )?;
 
         encode_u64(ch_data.len() as u64, &mut archive);
         archive.push(spec.elem_width);
@@ -783,10 +965,9 @@ pub fn encode_with_lift_config(
             prog_bytes: spec.bytecode.len(),
             residual_codec: codec,
             residual_bytes: res_payload.len(),
-            fuel_used: outcome.fuel_used,
+            fuel_used,
         });
 
-        let _ = idx;
         decoded_prior.push(ch_data.clone());
     }
 
@@ -819,11 +1000,94 @@ fn take_slice<'a>(data: &'a [u8], pos: &mut usize, len: usize) -> Result<&'a [u8
     Ok(slice)
 }
 
-/// Decompress any `.kol` v1 archive with zero AI, hard safety limits, and mandatory `SHA-256` verification.
+#[inline(never)]
+fn decode_cl_channel(
+    codec: ResidualCodec,
+    prog_bytes: &[u8],
+    res_bytes: &[u8],
+    ch_len: usize,
+    elem_width: u8,
+    decoded_channels: &[Vec<u8>],
+    vm_limits: VmLimits,
+) -> Result<(Vec<u8>, u64), ArchiveError> {
+    let elem_count = match elem_width {
+        1 | 2 | 4 | 8 if ch_len % (elem_width as usize) == 0 => ch_len / (elem_width as usize),
+        1 | 2 | 4 | 8 => return Err(ArchiveError::Residual(ResidualError::LengthMismatch)),
+        other => return Err(ArchiveError::Residual(ResidualError::InvalidElemWidth(other))),
+    };
+    enum ClDec<'a> {
+        Rans(ClRansDec<'a>),
+        Dist(ClRangeDistDec<'a>),
+    }
+    let mut dec = match codec {
+        ResidualCodec::ClAdaptiveRiceRans | ResidualCodec::ClMultiCtxRans => ClDec::Rans(
+            ClRansDec::new(
+                codec == ResidualCodec::ClAdaptiveRiceRans,
+                res_bytes,
+                elem_count,
+                elem_width,
+            )?,
+        ),
+        ResidualCodec::ClRangeDist => {
+            if elem_width != 1 {
+                return Err(ArchiveError::Residual(ResidualError::InvalidElemWidth(
+                    elem_width,
+                )));
+            }
+            ClDec::Dist(ClRangeDistDec::new(res_bytes)?)
+        }
+        _ => {
+            return Err(ArchiveError::Residual(ResidualError::UnsupportedCodec(
+                codec as u8,
+            )));
+        }
+    };
+    let host: &mut dyn crate::vm::StepHost = match &mut dec {
+        ClDec::Rans(d) => d,
+        ClDec::Dist(d) => d,
+    };
+    let outcome = match execute_vm_closed_loop(
+        prog_bytes,
+        ch_len,
+        elem_width,
+        decoded_channels,
+        vm_limits,
+        host,
+    ) {
+        Ok(o) => o,
+        Err(ve) => {
+            let re = match &mut dec {
+                ClDec::Rans(d) => d.take_err(),
+                ClDec::Dist(d) => d.take_err(),
+            };
+            return Err(re.map(ArchiveError::Residual).unwrap_or(ArchiveError::Vm(ve)));
+        }
+    };
+    let mut out = outcome.output;
+    if out.len() != ch_len {
+        return Err(ArchiveError::SizeMismatch);
+    }
+    match dec {
+        ClDec::Rans(d) => d.finish(&mut out)?,
+        ClDec::Dist(d) => d.finish()?,
+    }
+    Ok((out, outcome.fuel_used))
+}
+
+/// Decompress any `.kol` v1/v2/v3 archive with zero AI, hard safety limits, and mandatory `SHA-256` verification.
 #[inline(never)]
 pub fn decompress(
     archive: &[u8],
     limits: DecompressLimits,
+) -> Result<(Vec<u8>, ArchiveSummary), ArchiveError> {
+    decompress_inner(archive, limits, None)
+}
+
+#[inline(never)]
+fn decompress_inner(
+    archive: &[u8],
+    limits: DecompressLimits,
+    mut shared_fuel: Option<&mut u64>,
 ) -> Result<(Vec<u8>, ArchiveSummary), ArchiveError> {
     if archive.len() < HEADER_SIZE {
         return Err(ArchiveError::TruncatedHeader);
@@ -832,7 +1096,7 @@ pub fn decompress(
         return Err(ArchiveError::InvalidMagic);
     }
     let version = archive[4];
-    if version != FORMAT_VERSION && version != FORMAT_VERSION_V2 {
+    if version != FORMAT_VERSION && version != FORMAT_VERSION_V2 && version != FORMAT_VERSION_V3 {
         return Err(ArchiveError::UnsupportedVersion(version));
     }
     let mode = match archive[5] {
@@ -876,6 +1140,12 @@ pub fn decompress(
             limit: limits.max_output_bytes,
         }
     })?;
+    if original_size > limits.max_total_memory_bytes {
+        return Err(ArchiveError::MemoryLimitExceeded {
+            required: original_size,
+            limit: limits.max_total_memory_bytes,
+        });
+    }
 
     let mut expected_sha = [0u8; 32];
     expected_sha.copy_from_slice(&archive[16..48]);
@@ -906,7 +1176,11 @@ pub fn decompress(
             #[cfg(feature = "zstd-decode")]
             {
                 let payload = &archive[pos..];
-                let decoded = crate::residual::zstd_decompress_bounded(payload, original_size)?;
+                let (decoded, trailing) =
+                    crate::residual::zstd_decompress_bounded_exact(payload, original_size)?;
+                if trailing != 0 {
+                    return Err(ArchiveError::TrailingBytes);
+                }
                 if decoded.len() != original_size {
                     return Err(ArchiveError::SizeMismatch);
                 }
@@ -928,7 +1202,10 @@ pub fn decompress(
             if num_chunks > original_size.saturating_add(1) || num_chunks > 1_048_576 {
                 return Err(ArchiveError::SizeMismatch);
             }
-            let mut table: Vec<(usize, usize)> = Vec::with_capacity(num_chunks);
+            if original_size > 0 && num_chunks == 0 {
+                return Err(ArchiveError::SizeMismatch);
+            }
+            let mut table: Vec<(usize, usize)> = Vec::with_capacity(num_chunks.min(4096));
             let mut sum_raw = 0usize;
             for _ in 0..num_chunks {
                 let c_len_u64 =
@@ -939,6 +1216,10 @@ pub fn decompress(
                     usize::try_from(c_len_u64).map_err(|_| ArchiveError::TruncatedPayload)?;
                 let r_len =
                     usize::try_from(r_len_u64).map_err(|_| ArchiveError::TruncatedPayload)?;
+                // Reject empty-payload burn chunks (BUG-NEW-SEC-07): r_len == 0 only valid for a single 0-byte archive.
+                if c_len < HEADER_SIZE || (r_len == 0 && !(original_size == 0 && num_chunks == 1)) {
+                    return Err(ArchiveError::SizeMismatch);
+                }
                 sum_raw = sum_raw.checked_add(r_len).ok_or(ArchiveError::SizeMismatch)?;
                 if sum_raw > original_size {
                     return Err(ArchiveError::SizeMismatch);
@@ -948,6 +1229,10 @@ pub fn decompress(
             if sum_raw != original_size {
                 return Err(ArchiveError::SizeMismatch);
             }
+            // Single cumulative fuel budget across ALL sub-chunks (eliminates 860x-100,000x BUG-NEW-SEC-07 DoS!).
+            let mut remaining_fuel: u64 = limits
+                .max_fuel_per_channel
+                .unwrap_or_else(|| VmLimits::default_for_output(original_size).max_fuel);
             let mut out = Vec::with_capacity(original_size.min(64 * 1024));
             let mut tot_prog = 0usize;
             let mut tot_res = 0usize;
@@ -957,13 +1242,16 @@ pub fn decompress(
                 if sub_arc.len() >= 6 && sub_arc[5] == ArchiveMode::ChunkedStream as u8 {
                     return Err(ArchiveError::UnsupportedMode(ArchiveMode::ChunkedStream as u8));
                 }
+                let rem_mem = limits.max_total_memory_bytes.saturating_sub(out.len());
                 let sub_limits = DecompressLimits {
                     max_output_bytes: r_len,
-                    max_total_memory_bytes: limits.max_total_memory_bytes,
-                    max_fuel_per_channel: limits.max_fuel_per_channel,
+                    max_total_memory_bytes: rem_mem,
+                    max_fuel_per_channel: Some(remaining_fuel),
                     max_scratch_words: limits.max_scratch_words,
+                    max_compute_tier: limits.max_compute_tier,
                 };
-                let (chunk_out, sub_sum) = decompress(sub_arc, sub_limits)?;
+                let (chunk_out, sub_sum) =
+                    decompress_inner(sub_arc, sub_limits, Some(&mut remaining_fuel))?;
                 if chunk_out.len() != r_len {
                     return Err(ArchiveError::SizeMismatch);
                 }
@@ -977,6 +1265,38 @@ pub fn decompress(
             (out, Vec::new(), tot_prog, tot_res)
         }
         ArchiveMode::ProgramResidual => {
+            // BUG-NEW-SEC-05: LiftMode::None MUST have exactly 1 channel (prevents hidden extra-channel smuggling).
+            if lift == LiftMode::None && num_channels != 1 {
+                return Err(ArchiveError::InvalidChannelCount(num_channels));
+            }
+            let (compute_tier, ch_scratch_words) = if version >= FORMAT_VERSION_V3 {
+                let tier_b = take_slice(archive, &mut pos, 1)?[0];
+                if tier_b > MAX_COMPUTE_TIER || tier_b > limits.max_compute_tier {
+                    return Err(ArchiveError::InvalidHeaderField);
+                }
+                let sw = if tier_b == 0 {
+                    4096usize.min(limits.max_scratch_words)
+                } else {
+                    let sw_u64 = decode_u64(archive, &mut pos)
+                        .map_err(|_| ArchiveError::TruncatedPayload)?;
+                    let sw_u =
+                        usize::try_from(sw_u64).map_err(|_| ArchiveError::TruncatedPayload)?;
+                    let cap_bytes = tier_scratch_cap_bytes(original_size, tier_b);
+                    let req_bytes = sw_u.saturating_mul(8);
+                    let lim_bytes = limits.max_scratch_words.saturating_mul(8).min(cap_bytes);
+                    if sw_u == 0 || req_bytes > lim_bytes {
+                        return Err(ArchiveError::MemoryLimitExceeded {
+                            required: req_bytes,
+                            limit: lim_bytes,
+                        });
+                    }
+                    sw_u
+                };
+                (tier_b, sw)
+            } else {
+                (0u8, 4096usize.min(limits.max_scratch_words))
+            };
+            let scratch_bytes = ch_scratch_words.saturating_mul(8);
             let csv_schema_opt = if lift == LiftMode::CsvSchema {
                 let hdr_len_u64 =
                     decode_u64(archive, &mut pos).map_err(|_| ArchiveError::TruncatedPayload)?;
@@ -1027,15 +1347,18 @@ pub fn decompress(
                 None
             };
 
-            let table_schema_opt = if lift == LiftMode::GeneralTable {
-                Some(decode_table_schema(
+            let (table_schema_opt, table_excs_opt, table_exc_mem) = if lift == LiftMode::GeneralTable {
+                let ts = decode_table_schema(
                     archive,
                     &mut pos,
                     num_channels as usize,
                     original_size,
-                )?)
+                )?;
+                let exc_cap = limits.max_total_memory_bytes.saturating_sub(original_size);
+                let (excs, exc_mem) = decode_table_exceptions(&ts, exc_cap)?;
+                (Some(ts), Some(excs), exc_mem)
             } else {
-                None
+                (None, None, 0usize)
             };
 
             let framed_schema_opt = if lift == LiftMode::FramedBinary {
@@ -1070,15 +1393,15 @@ pub fn decompress(
                 exp_len
                     .checked_mul(num_channels as usize)
                     .ok_or(ArchiveError::SizeMismatch)?
-            } else if let Some(ref ts) = table_schema_opt {
+            } else if let (Some(ref ts), Some(ref excs)) = (&table_schema_opt, &table_excs_opt) {
                 let mut sum_num = 0usize;
                 let mut has_raw = false;
-                for c in &ts.cols {
+                for (c_idx, c) in ts.cols.iter().enumerate() {
                     if c.kind == TableColKind::RawStringCol {
                         has_raw = true;
                     } else {
-                        let cl = ts
-                            .num_rows
+                        let n_valid = ts.num_rows.checked_sub(excs[c_idx].len()).ok_or(ArchiveError::SizeMismatch)?;
+                        let cl = n_valid
                             .checked_mul(c.kind.elem_width() as usize)
                             .ok_or(ArchiveError::SizeMismatch)?;
                         sum_num = sum_num.checked_add(cl).ok_or(ArchiveError::SizeMismatch)?;
@@ -1102,11 +1425,14 @@ pub fn decompress(
             } else {
                 original_size
             };
-            // Pre-check total RAM (decoded_channels + unlifted output) before any large VM allocation!
+            // Pre-check worst-case total RAM (scratchpad + exceptions + decoded_channels + unlifted output) before any large VM allocation!
             let peak_needed = if lift == LiftMode::None {
-                max_ch_total
+                max_ch_total.saturating_add(scratch_bytes)
             } else {
-                max_ch_total.saturating_add(original_size)
+                table_exc_mem
+                    .saturating_add(max_ch_total)
+                    .saturating_add(original_size)
+                    .saturating_add(scratch_bytes)
             };
             if peak_needed > limits.max_total_memory_bytes {
                 return Err(ArchiveError::MemoryLimitExceeded {
@@ -1125,11 +1451,11 @@ pub fn decompress(
                         return Err(ArchiveError::SizeMismatch);
                     }
                 }
-                if let Some(ref ts) = table_schema_opt {
+                if let (Some(ref ts), Some(ref excs)) = (&table_schema_opt, &table_excs_opt) {
                     let c = &ts.cols[ch_i];
                     if c.kind != TableColKind::RawStringCol {
-                        let exp = ts
-                            .num_rows
+                        let n_valid = ts.num_rows.checked_sub(excs[ch_i].len()).ok_or(ArchiveError::SizeMismatch)?;
+                        let exp = n_valid
                             .checked_mul(c.kind.elem_width() as usize)
                             .ok_or(ArchiveError::SizeMismatch)?;
                         if ch_len != exp {
@@ -1160,6 +1486,11 @@ pub fn decompress(
                         codec as u8,
                     )));
                 }
+                if version < FORMAT_VERSION_V3 && codec.is_closed_loop() {
+                    return Err(ArchiveError::Residual(ResidualError::UnsupportedCodec(
+                        codec as u8,
+                    )));
+                }
                 if lift == LiftMode::CsvSchema && elem_width != 4 {
                     return Err(ArchiveError::InvalidHeaderField);
                 }
@@ -1186,18 +1517,58 @@ pub fn decompress(
                     usize::try_from(res_len_u64).map_err(|_| ArchiveError::TruncatedPayload)?;
                 let res_bytes = take_slice(archive, &mut pos, res_len)?;
 
-                let vm_limits = VmLimits {
-                    max_fuel: limits
+                // Fast-fail obviously invalid residual payloads BEFORE allocating channel output buffer.
+                if codec == ResidualCodec::ExactZero && !res_bytes.is_empty() {
+                    return Err(ArchiveError::Residual(ResidualError::CorruptStream));
+                }
+                if codec == ResidualCodec::RawModDelta && res_bytes.len() != ch_len {
+                    return Err(ArchiveError::Residual(ResidualError::CorruptStream));
+                }
+                // Account for ModDeltaZstd's temporary 1x `raw` buffer against `max_total_memory_bytes`.
+                if codec == ResidualCodec::ModDeltaZstd {
+                    let z_peak = table_exc_mem
+                        .saturating_add(total_ch_bytes)
+                        .saturating_add(ch_len);
+                    if z_peak > limits.max_total_memory_bytes {
+                        return Err(ArchiveError::MemoryLimitExceeded {
+                            required: z_peak,
+                            limit: limits.max_total_memory_bytes,
+                        });
+                    }
+                }
+
+                let ch_fuel = match shared_fuel.as_deref() {
+                    Some(&rem) => rem,
+                    None => limits
                         .max_fuel_per_channel
-                        .unwrap_or_else(|| VmLimits::default_for_output(ch_len).max_fuel),
-                    max_scratch_words: limits.max_scratch_words,
+                        .unwrap_or_else(|| tier_fuel_cap(ch_len, compute_tier)),
                 };
-                let mut outcome =
-                    execute_vm_versioned(prog_bytes, ch_len, &decoded_channels, vm_limits, version)?;
-                decode_and_apply_residual(&mut outcome.output, codec, res_bytes, elem_width)?;
+                let vm_limits = VmLimits {
+                    max_fuel: ch_fuel,
+                    max_scratch_words: ch_scratch_words,
+                };
+                let (ch_out, fuel_used) = if codec.is_closed_loop() {
+                    decode_cl_channel(
+                        codec,
+                        prog_bytes,
+                        res_bytes,
+                        ch_len,
+                        elem_width,
+                        &decoded_channels,
+                        vm_limits,
+                    )?
+                } else {
+                    let mut outcome =
+                        execute_vm_versioned(prog_bytes, ch_len, &decoded_channels, vm_limits, version)?;
+                    decode_and_apply_residual(&mut outcome.output, codec, res_bytes, elem_width)?;
+                    (outcome.output, outcome.fuel_used)
+                };
+                if let Some(ref mut rem) = shared_fuel {
+                    **rem = rem.saturating_sub(fuel_used);
+                }
 
                 widths.push(elem_width);
-                decoded_channels.push(outcome.output);
+                decoded_channels.push(ch_out);
                 total_prog += prog_len;
                 total_res += res_len;
                 stats.push(ChannelStats {
@@ -1206,7 +1577,7 @@ pub fn decompress(
                     prog_bytes: prog_len,
                     residual_codec: codec,
                     residual_bytes: res_len,
-                    fuel_used: outcome.fuel_used,
+                    fuel_used,
                 });
             }
 
@@ -1234,7 +1605,8 @@ pub fn decompress(
                 }
                 LiftMode::GeneralTable => {
                     let schema = table_schema_opt.ok_or(ArchiveError::TruncatedPayload)?;
-                    unlift_general_table(&schema, &decoded_channels, original_size)?
+                    let excs = table_excs_opt.ok_or(ArchiveError::TruncatedPayload)?;
+                    unlift_general_table_with_excs(&schema, &decoded_channels, &excs, original_size)?
                 }
                 LiftMode::FramedBinary => {
                     let schema = framed_schema_opt.ok_or(ArchiveError::TruncatedPayload)?;
@@ -1270,8 +1642,13 @@ pub fn decompress(
 }
 
 /// Safely extract and disassemble every channel's `KolVM` bytecode from a `.kol` v1/v2 archive
-/// without executing the VM (used by Web X-Ray and `kol-cli inspect --disasm`).
-pub fn disassemble_archive_channels(archive: &[u8]) -> Result<Vec<alloc::string::String>, ArchiveError> {
+/// without executing the VM, strictly enforcing `max_output_bytes` BEFORE parsing and capping
+/// total disassembled instructions to `max_insns_total` (eliminates `BUG-NEW-SEC-08`).
+pub fn disassemble_archive_channels_bounded(
+    archive: &[u8],
+    max_output_bytes: usize,
+    max_insns_total: usize,
+) -> Result<Vec<alloc::string::String>, ArchiveError> {
     if archive.len() < HEADER_SIZE {
         return Err(ArchiveError::TruncatedHeader);
     }
@@ -1279,7 +1656,7 @@ pub fn disassemble_archive_channels(archive: &[u8]) -> Result<Vec<alloc::string:
         return Err(ArchiveError::InvalidMagic);
     }
     let version = archive[4];
-    if version != FORMAT_VERSION && version != FORMAT_VERSION_V2 {
+    if version != FORMAT_VERSION && version != FORMAT_VERSION_V2 && version != FORMAT_VERSION_V3 {
         return Err(ArchiveError::UnsupportedVersion(version));
     }
     let mode = archive[5];
@@ -1289,6 +1666,9 @@ pub fn disassemble_archive_channels(archive: &[u8]) -> Result<Vec<alloc::string:
     let lift = archive[6];
     let num_channels = archive[7];
     if num_channels == 0 || (num_channels as usize) > MAX_CHANNELS {
+        return Err(ArchiveError::InvalidChannelCount(num_channels));
+    }
+    if lift == LiftMode::None as u8 && num_channels != 1 {
         return Err(ArchiveError::InvalidChannelCount(num_channels));
     }
     let original_size_u64 = u64::from_le_bytes([
@@ -1301,8 +1681,28 @@ pub fn disassemble_archive_channels(archive: &[u8]) -> Result<Vec<alloc::string:
         archive[14],
         archive[15],
     ]);
-    let orig_cap = usize::try_from(original_size_u64).unwrap_or(usize::MAX);
+    if original_size_u64 > max_output_bytes as u64 {
+        return Err(ArchiveError::OutputLimitExceeded {
+            declared: original_size_u64,
+            limit: max_output_bytes,
+        });
+    }
+    let orig_cap = usize::try_from(original_size_u64).map_err(|_| {
+        ArchiveError::OutputLimitExceeded {
+            declared: original_size_u64,
+            limit: max_output_bytes,
+        }
+    })?;
     let mut pos = HEADER_SIZE;
+    if version >= FORMAT_VERSION_V3 {
+        let tier_b = take_slice(archive, &mut pos, 1)?[0];
+        if tier_b > MAX_COMPUTE_TIER {
+            return Err(ArchiveError::InvalidHeaderField);
+        }
+        if tier_b >= 1 {
+            let _ = decode_u64(archive, &mut pos).map_err(|_| ArchiveError::TruncatedPayload)?;
+        }
+    }
     if lift == LiftMode::CsvSchema as u8 {
         let hdr_len_u64 = decode_u64(archive, &mut pos).map_err(|_| ArchiveError::TruncatedPayload)?;
         let hdr_len = usize::try_from(hdr_len_u64).map_err(|_| ArchiveError::TruncatedPayload)?;
@@ -1316,6 +1716,7 @@ pub fn disassemble_archive_channels(archive: &[u8]) -> Result<Vec<alloc::string:
     }
 
     let mut out = Vec::with_capacity(num_channels as usize);
+    let mut rem_insns = max_insns_total;
     for _ in 0..num_channels {
         let _ = decode_u64(archive, &mut pos).map_err(|_| ArchiveError::TruncatedPayload)?;
         let _ = take_slice(archive, &mut pos, 2)?;
@@ -1325,7 +1726,14 @@ pub fn disassemble_archive_channels(archive: &[u8]) -> Result<Vec<alloc::string:
         let res_len_u64 = decode_u64(archive, &mut pos).map_err(|_| ArchiveError::TruncatedPayload)?;
         let res_len = usize::try_from(res_len_u64).map_err(|_| ArchiveError::TruncatedPayload)?;
         let _ = take_slice(archive, &mut pos, res_len)?;
-        out.push(disassemble_bytecode(prog_bytes));
+        let (asm, used) = disassemble_bytecode_bounded(prog_bytes, rem_insns);
+        rem_insns = rem_insns.saturating_sub(used);
+        out.push(asm);
     }
     Ok(out)
+}
+
+/// Safely extract and disassemble every channel's `KolVM` bytecode with default limits (4,096 instructions max).
+pub fn disassemble_archive_channels(archive: &[u8]) -> Result<Vec<alloc::string::String>, ArchiveError> {
+    disassemble_archive_channels_bounded(archive, DecompressLimits::default().max_output_bytes, 4096)
 }

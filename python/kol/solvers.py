@@ -1268,7 +1268,7 @@ def solve_channel_classical(
             )
             scored.append(c)
             if c.eval_stats and c.eval_stats.get("codec") == "EXACT_ZERO":
-                return c, scored
+                return min(scored, key=lambda x: x.total_bytes), scored
 
         rec2 = try_detect_rec2_u32(u32)
         if rec2 is not None:
@@ -1287,7 +1287,7 @@ def solve_channel_classical(
             )
             scored.append(c)
             if c.eval_stats and c.eval_stats.get("codec") == "EXACT_ZERO":
-                return c, scored
+                return min(scored, key=lambda x: x.total_bytes), scored
 
     elif elem_width == 8 and allow_v2:
         u64 = arr.view(np.uint64)
@@ -1308,20 +1308,20 @@ def solve_channel_classical(
             )
             scored.append(c)
             if c.eval_stats and c.eval_stats.get("codec") == "EXACT_ZERO":
-                return c, scored
+                return min(scored, key=lambda x: x.total_bytes), scored
 
     # 2. Robust RANSAC/L1 Polynomial candidates (constant, linear, quadratic)
     for pc in solve_poly_ransac_l1(arr, elem_width=elem_width):
         sc = _score_candidate(ch_bytes, pc, prior_bytes, allow_v2=allow_v2, allow_zstd=allow_zstd)
         scored.append(sc)
         if sc.eval_stats and sc.eval_stats.get("codec") == "EXACT_ZERO":
-            return sc, scored
+            return min(scored, key=lambda x: x.total_bytes), scored
 
     # 3. Periodic sawtooth / modulo affine check
     for pm in solve_periodic_mod(ch_bytes, arr, elem_width=elem_width, allow_v2=allow_v2, allow_zstd=allow_zstd):
         scored.append(pm)
         if pm.eval_stats and pm.eval_stats.get("codec") == "EXACT_ZERO":
-            return pm, scored
+            return min(scored, key=lambda x: x.total_bytes), scored
 
     # 4. FFT Multi-Harmonic + Symbolic Residual Boosting (when signal fits I32F32)
     harm_cands = solve_harmonics_boosted(
@@ -1352,6 +1352,28 @@ def solve_channel_classical(
                 prior_arrays,
                 prior_bytes,
                 elem_width=elem_width,
+                prior_widths=prior_widths,
+                allow_v2=allow_v2,
+                allow_zstd=allow_zstd,
+            )
+        )
+
+    # 7. Zero-Cost Vectorized Bottom-Up Observational-Equivalence SyGuS (v0.3)
+    best_pre_sygus = min(scored, key=lambda c: c.total_bytes)
+    if (
+        arr.size >= 32
+        and (not best_pre_sygus.eval_stats or best_pre_sygus.eval_stats.get("codec") != "EXACT_ZERO")
+        and float((best_pre_sygus.eval_stats or {}).get("exact_match_pct", 0.0)) < 95.0
+    ):
+        from kol.sygus import solve_sygus_channel
+
+        scored.extend(
+            solve_sygus_channel(
+                ch_bytes,
+                arr,
+                elem_width=elem_width,
+                prior_arrays=prior_arrays,
+                prior_bytes=prior_bytes,
                 prior_widths=prior_widths,
                 allow_v2=allow_v2,
                 allow_zstd=allow_zstd,

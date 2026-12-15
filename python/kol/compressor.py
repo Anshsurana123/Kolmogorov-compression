@@ -12,6 +12,7 @@ import numpy as np
 
 from kol.asm import Op
 from kol.bridge import eval_channel_bytes, pack_file, predict_channel_bytes
+from kol.cl_solvers import ClCandidate, solve_channel_closed_loop
 from kol.detective import run_llm_detective_channel
 from kol.lifter import (
     LiftedChannel,
@@ -59,6 +60,8 @@ def _residual_is_white_noise(
         return False
     if eval_stats.get("codec") == "EXACT_ZERO":
         return True
+    if str(eval_stats.get("codec", "")).startswith("CL_"):
+        return False
     dt = DTYPE_FOR_WIDTH.get(elem_width)
     if dt is None or elem_width == 1:
         return False
@@ -174,7 +177,7 @@ def _select_layout(
 
     # 3. Binary Framed Lifter (`0x04`: prefix/tail headers, 12-bit ADC 212, BE, floats, i16/i64, mixed structs, M<=32)
     if version >= 2 and enable_framed_lift and report.ascii_printable_ratio < 0.85:
-        framed = detect_framed_binary_layout(raw)
+        framed = detect_framed_binary_layout(raw, prefer_raw_f64_lattice=(version >= 3))
         if framed is not None:
             return framed
 
@@ -197,6 +200,99 @@ def _select_layout(
     return None
 
 
+@dataclass
+class _ChosenChannel:
+    bytecode: bytes
+    solver_name: str
+    description: str
+    eval_stats: dict
+    total_bytes: int
+    layer: str = "L3_OPEN_LOOP_SYNTHESIS"
+    compute_tier: int = 0
+    scratch_words: int = 4096
+    latent_bytes: bytes = b""
+
+
+def _solve_channel_best(
+    ch_bytes: bytes,
+    elem_width: int,
+    prior_arrays: list[np.ndarray],
+    prior_bytes: list[bytes],
+    prior_widths: list[int],
+    version: int,
+    allow_zstd: bool,
+    is_numeric: bool,
+    include_l2_ppm: bool = False,
+    l2_only: bool = False,
+) -> _ChosenChannel:
+    """Race Open-Loop Classical/SyGuS candidates against Archive v3 `KolVM-CL` candidates via exact MDL."""
+    allow_v2 = version >= 2
+    if l2_only:
+        halt_code = bytes([Op.HALT])
+        h_st = eval_channel_bytes(
+            ch_bytes, elem_width, halt_code, prior_bytes, allow_v2=allow_v2, allow_zstd=allow_zstd
+        )
+        best_ol = SolverCandidate(
+            solver_name="halt_baseline",
+            description="1-byte HALT (L2 entropy baseline)",
+            elem_width=elem_width,
+            bytecode=halt_code,
+            eval_stats=h_st,
+        )
+    else:
+        best_ol, _ = solve_channel_classical(
+            ch_bytes,
+            elem_width=elem_width,
+            prior_arrays=prior_arrays,
+            prior_bytes=prior_bytes,
+            prior_widths=prior_widths,
+            allow_v2=allow_v2,
+            allow_zstd=allow_zstd,
+            is_numeric=is_numeric,
+        )
+
+    ol_stats = best_ol.eval_stats or {}
+    ol_layer = "L2_HALT" if best_ol.solver_name == "halt_baseline" else "L3_OPEN_LOOP_SYNTHESIS"
+    winner = _ChosenChannel(
+        bytecode=best_ol.bytecode,
+        solver_name=best_ol.solver_name,
+        description=best_ol.description,
+        eval_stats=ol_stats,
+        total_bytes=best_ol.total_bytes,
+        layer=ol_layer,
+    )
+
+    if version >= 3 and ol_stats.get("codec") != "EXACT_ZERO":
+        cl_cands = solve_channel_closed_loop(
+            ch_bytes,
+            elem_width=elem_width,
+            prior_arrays=prior_arrays,
+            prior_bytes=prior_bytes,
+            prior_widths=prior_widths,
+            allow_zstd=allow_zstd,
+            is_numeric=is_numeric,
+            include_l2_ppm=include_l2_ppm,
+            l2_only=l2_only,
+        )
+        valid_cl = [c for c in cl_cands if c.eval_stats and c.eval_stats.get("ok")]
+        if valid_cl:
+            best_cl = min(valid_cl, key=lambda c: c.total_bytes)
+            if best_cl.total_bytes < winner.total_bytes:
+                winner = _ChosenChannel(
+                    bytecode=best_cl.bytecode,
+                    solver_name=best_cl.solver_name,
+                    description=best_cl.description,
+                    eval_stats=best_cl.eval_stats or {},
+                    total_bytes=best_cl.total_bytes,
+                    layer=best_cl.layer,
+                    compute_tier=best_cl.compute_tier,
+                    scratch_words=best_cl.scratch_words,
+                    latent_bytes=best_cl.latent_bytes,
+                )
+
+    return winner
+
+
 def compress_file(
     in_path: Path,
     out_kol_path: Path,
@@ -204,12 +300,13 @@ def compress_file(
     llm_max_rounds: int = 4,
     trace_log_path: Optional[Path] = None,
     enable_csv_lift: bool = True,
-    version: int = 2,
+    version: int = 3,
     allow_zstd: bool = True,
     enable_framed_lift: bool = True,
+    enable_ppm4_fallback: bool = True,
 ) -> CompressionRun:
-    """Automatically analyze, lift (raw/stride/CSV/GeneralTable/FramedBinary), synthesize KolVM bytecode
-    (Classical + optional LLM), pack `.kol`, and verify bit-exact SHA-256 through Rust `kol-cli`.
+    """Automatically analyze, lift (raw/stride/CSV/GeneralTable/FramedBinary), synthesize KolVM / KolVM-CL
+    bytecode (Classical + Closed-Loop + optional LLM), pack `.kol`, and verify bit-exact SHA-256 through Rust `kol-cli`.
     """
     t0 = time.perf_counter()
     raw = in_path.read_bytes()
@@ -230,7 +327,7 @@ def compress_file(
             early_exited=True,
             lift_mode="none",
             num_channels=1,
-            chosen_solvers=[{"ch": 0, "solver": "early_exit_fallback", "desc": report.early_exit_reason}],
+            chosen_solvers=[{"ch": 0, "solver": "early_exit_fallback", "layer": "L0_EARLY_EXIT", "desc": report.early_exit_reason}],
             microscope_report=report.to_compact_dict(),
             pack_stats=pack_stats,
         )
@@ -242,35 +339,76 @@ def compress_file(
     layout = _select_layout(raw, report, enable_csv_lift, enable_framed_lift, version)
 
     if layout is None:
-        # Byte-level channel (natural prose / pi digits / unaligned binary / Wasm / JSON / PNG)
-        halt_code = bytes([Op.HALT])
-        best_code = halt_code
-        solver_info = {
-            "ch": 0,
-            "solver": "byte_codec_or_zstd_fallback" if allow_zstd else "byte_rans_or_raw_fallback",
-            "desc": "ASCII/unaligned -> Zstd/rANS/RAW fallback",
-        }
+        # Byte-level channel (natural prose / logs / unaligned binary / Wasm / JSON / PNG)
+        use_ppm4 = (
+            version >= 3
+            and enable_ppm4_fallback
+            and len(raw) >= 256
+            and (len(raw) <= 300 * 1024 if not allow_zstd else len(raw) <= 200 * 1024)
+        )
+        chosen_raw = _solve_channel_best(
+            raw,
+            elem_width=1,
+            prior_arrays=[],
+            prior_bytes=[],
+            prior_widths=[],
+            version=version,
+            allow_zstd=allow_zstd,
+            is_numeric=False,
+            include_l2_ppm=use_ppm4,
+            l2_only=False,
+        )
+        best_code = chosen_raw.bytecode
+        best_tier = chosen_raw.compute_tier
+        best_scratch = chosen_raw.scratch_words
+        if chosen_raw.solver_name == "halt_baseline":
+            solver_info = {
+                "ch": 0,
+                "solver": "byte_codec_or_zstd_fallback" if allow_zstd else "byte_rans_or_raw_fallback",
+                "layer": "L2_HALT",
+                "desc": "ASCII/unaligned -> Zstd/rANS/RAW fallback",
+                "prog_bytes": len(best_code),
+                "residual_bytes": chosen_raw.eval_stats.get("residual_bytes", -1),
+                "codec": chosen_raw.eval_stats.get("codec", "UNKNOWN"),
+            }
+        else:
+            solver_info = {
+                "ch": 0,
+                "solver": chosen_raw.solver_name,
+                "layer": chosen_raw.layer,
+                "desc": chosen_raw.description,
+                "prog_bytes": len(best_code),
+                "residual_bytes": chosen_raw.eval_stats.get("residual_bytes", -1),
+                "codec": chosen_raw.eval_stats.get("codec", "UNKNOWN"),
+                "compute_tier": best_tier,
+                "scratch_words": best_scratch,
+                "peak_scratch_bytes": best_scratch * 8,
+            }
         if llm_backend is not None:
-            base_st = eval_channel_bytes(raw, 1, halt_code, allow_v2=allow_v2, allow_zstd=allow_zstd)
-            base_bytes = min(int(base_st["total_bytes"]), len(raw))
+            base_bytes = min(int(chosen_raw.total_bytes), len(raw))
             det = run_llm_detective_channel(
                 backend=llm_backend,
                 ch_bytes=raw,
                 elem_width=1,
                 ch_index=0,
                 baseline_bytes=base_bytes,
-                baseline_desc="byte_fallback_baseline",
+                baseline_desc=chosen_raw.solver_name,
                 max_rounds=llm_max_rounds,
                 trace_log_path=trace_log_path,
+                allow_v2=allow_v2,
+                allow_zstd=allow_zstd,
             )
             total_llm_usd += det.total_usd
             total_llm_tokens += det.total_prompt_tokens + det.total_completion_tokens
             if det.improved:
                 best_code = det.best_bytecode
+                best_tier = 0
+                best_scratch = 4096
                 llm_improved.append(0)
                 solver_info = {
                     "ch": 0,
                     "solver": f"llm_detective({llm_backend.model_id})",
+                    "layer": "L3_LLM_SYNTHESIS",
                     "desc": f"Synthesized KolLang ({len(best_code)} B bytecode)",
                     "prog_bytes": len(best_code),
                     "residual_bytes": det.best_eval_stats.get("residual_bytes", -1),
@@ -278,7 +416,14 @@ def compress_file(
                 }
 
         pack_stats = pack_file(
-            in_path, out_kol_path, "none", [(1, best_code)], version=version, allow_zstd=allow_zstd
+            in_path,
+            out_kol_path,
+            "none",
+            [(1, best_code)],
+            version=version,
+            allow_zstd=allow_zstd,
+            compute_tier=best_tier,
+            scratch_words=best_scratch,
         )
         comp_ms = (time.perf_counter() - t0) * 1000.0
         return CompressionRun(
@@ -301,24 +446,32 @@ def compress_file(
     prior_bytes: list[bytes] = []
     prior_widths: list[int] = []
     specs: list[tuple[int, bytes]] = []
+    latent_blobs: list[Optional[bytes]] = []
     chosen_info: list[dict] = []
+    max_tier = 0
+    max_scratch = 4096
 
     for c, ch in enumerate(layout.channels):
-        best: SolverCandidate
-        best, _ = solve_channel_classical(
+        best = _solve_channel_best(
             ch.data,
             elem_width=ch.elem_width,
             prior_arrays=prior_arrays,
             prior_bytes=prior_bytes,
             prior_widths=prior_widths,
-            allow_v2=allow_v2,
+            version=version,
             allow_zstd=allow_zstd,
             is_numeric=ch.is_numeric,
+            include_l2_ppm=False,
+            l2_only=False,
         )
         chosen_code = best.bytecode
         chosen_name = best.solver_name
         chosen_desc = best.description
-        chosen_stats = best.eval_stats or {}
+        chosen_stats = best.eval_stats
+        chosen_layer = best.layer
+        chosen_tier = best.compute_tier
+        chosen_scratch = best.scratch_words
+        chosen_latent = best.latent_bytes
 
         # Invoke LLM Detective ONLY on numeric channels not already EXACT_ZERO or white-noise sufficient!
         if (
@@ -337,8 +490,11 @@ def compress_file(
                 baseline_bytes=best.total_bytes,
                 baseline_desc=best.description,
                 prior_bytes=prior_bytes,
+                prior_widths=prior_widths,
                 max_rounds=llm_max_rounds,
                 trace_log_path=trace_log_path,
+                allow_v2=allow_v2,
+                allow_zstd=allow_zstd,
             )
             total_llm_usd += det.total_usd
             total_llm_tokens += det.total_prompt_tokens + det.total_completion_tokens
@@ -347,9 +503,16 @@ def compress_file(
                 chosen_name = f"llm_detective({llm_backend.model_id})"
                 chosen_desc = f"LLM-refined KolLang beating {best.solver_name}"
                 chosen_stats = det.best_eval_stats
+                chosen_layer = "L3_LLM_SYNTHESIS"
+                chosen_tier = 0
+                chosen_scratch = 4096
+                chosen_latent = b""
                 llm_improved.append(c)
 
+        max_tier = max(max_tier, chosen_tier)
+        max_scratch = max(max_scratch, chosen_scratch)
         specs.append((ch.elem_width, chosen_code))
+        latent_blobs.append(chosen_latent if chosen_latent else None)
         chosen_info.append(
             {
                 "ch": c,
@@ -357,10 +520,13 @@ def compress_file(
                 "elem_width": ch.elem_width,
                 "col_desc": ch.desc,
                 "solver": chosen_name,
+                "layer": chosen_layer,
                 "desc": chosen_desc,
                 "prog_bytes": len(chosen_code),
                 "residual_bytes": chosen_stats.get("residual_bytes", -1),
                 "codec": chosen_stats.get("codec", "UNKNOWN"),
+                "compute_tier": chosen_tier,
+                "scratch_words": chosen_scratch,
             }
         )
         # Only push numeric channels with matching element layout into causal priors
@@ -379,25 +545,66 @@ def compress_file(
         version=version,
         allow_zstd=allow_zstd,
         schema_bytes=layout.schema_bytes,
+        compute_tier=max_tier,
+        scratch_words=max_scratch,
+        latent_blobs=latent_blobs if any(latent_blobs) else None,
     )
 
-    # End-to-End MDL Layout Guard: never allow a heuristic multi-channel binary split
-    # (`framed` / `stride`) to perform worse than unlifted 1-channel compression!
-    # Fixes false 4-channel splits on periodic bitwise streams (e.g., `(i*13) ^ (i>>2)`).
-    if layout.lift_mode in ("framed", "stride") and len(layout.channels) > 1:
-        w_single = 4 if (len(raw) >= 16 and len(raw) % 4 == 0) else 1
-        halt_1ch = eval_channel_bytes(
-            raw, w_single, bytes([Op.HALT]), allow_v2=allow_v2, allow_zstd=allow_zstd
+    # Generalized End-to-End MDL Layout Guard (BUG-NEW-CODE-16):
+    # Test single-channel unlifted alternatives across all divisible widths `w in {1, 2, 4, 8}`
+    # for ANY lifted layout (`framed`, `stride`, `table`, `csv`) — not just when HALT alone wins!
+    if layout.lift_mode != "none" and len(raw) >= 16:
+        is_text_lift = layout.lift_mode in ("table", "csv")
+        cand_widths = (
+            [1]
+            if is_text_lift
+            else [w for w in (1, 2, 4, 8) if len(raw) >= w * 4 and len(raw) % w == 0 and (w <= 4 or allow_v2)]
         )
-        if halt_1ch.get("ok") and int(halt_1ch["total_bytes"]) + 64 < int(pack_stats["archive_bytes"]):
-            cand_1ch, _ = solve_channel_classical(
+        halt_scores: list[tuple[int, int]] = []
+        for w_c in cand_widths:
+            st_h = eval_channel_bytes(raw, w_c, bytes([Op.HALT]), allow_v2=allow_v2, allow_zstd=allow_zstd)
+            if st_h.get("ok"):
+                halt_scores.append((int(st_h["total_bytes"]), w_c))
+        halt_scores.sort()
+
+        widths_to_solve: list[int] = []
+        cur_arc = int(pack_stats["archive_bytes"])
+        if halt_scores:
+            best_h_bytes, best_h_w = halt_scores[0]
+            # Always test best HALT width if within 20% of lifted archive (so a strong 1-ch solver can win!)
+            if best_h_bytes + 52 < int(cur_arc * 1.20):
+                widths_to_solve.append(best_h_w)
+            # For multi-channel binary splits, ALWAYS guard against false periodic stride splits (e.g., i>>2
+            # creating period-4 autocorrelation!) by testing unlifted 1-channel synthesis at the common width
+            # whenever the lifted archive still has residuals to eliminate!
+            if not is_text_lift and len(layout.channels) > 1 and (len(raw) <= 256 * 1024 or best_h_bytes < int(cur_arc * 1.40)):
+                all_exact = all(info.get("codec") == "EXACT_ZERO" for info in chosen_info)
+                ch_widths = {ch.elem_width for ch in layout.channels}
+                if not all_exact and len(ch_widths) == 1:
+                    w_common = next(iter(ch_widths))
+                    if w_common in cand_widths and w_common not in widths_to_solve:
+                        widths_to_solve.append(w_common)
+                any_vm_win = any(info.get("prog_bytes", 1) > 1 for info in chosen_info)
+                if not any_vm_win:
+                    for w_pref in (4, 2, 8):
+                        if w_pref in cand_widths and w_pref not in widths_to_solve:
+                            widths_to_solve.append(w_pref)
+                            break
+
+        for w_single in widths_to_solve:
+            cand_1ch = _solve_channel_best(
                 raw,
                 elem_width=w_single,
-                allow_v2=allow_v2,
+                prior_arrays=[],
+                prior_bytes=[],
+                prior_widths=[],
+                version=version,
                 allow_zstd=allow_zstd,
-                is_numeric=(w_single > 1),
+                is_numeric=(w_single > 1 and not is_text_lift),
+                include_l2_ppm=False,
+                l2_only=False,
             )
-            alt_kol = out_kol_path.with_name(out_kol_path.name + ".1ch_guard.tmp")
+            alt_kol = out_kol_path.with_name(out_kol_path.name + f".1ch_guard_w{w_single}.tmp")
             try:
                 alt_stats = pack_file(
                     in_path,
@@ -406,6 +613,9 @@ def compress_file(
                     [(w_single, cand_1ch.bytecode)],
                     version=version,
                     allow_zstd=allow_zstd,
+                    compute_tier=cand_1ch.compute_tier,
+                    scratch_words=cand_1ch.scratch_words,
+                    latent_blobs=[cand_1ch.latent_bytes] if cand_1ch.latent_bytes else None,
                 )
                 if int(alt_stats["archive_bytes"]) < int(pack_stats["archive_bytes"]):
                     alt_kol.replace(out_kol_path)
@@ -415,7 +625,7 @@ def compress_file(
                         schema_bytes=None,
                         channels=[
                             LiftedChannel(
-                                w_single, raw, w_single > 1, 0, f"raw_1ch_mdl_guard(w={w_single})"
+                                w_single, raw, (w_single > 1 and not is_text_lift), 0, f"raw_1ch_mdl_guard(w={w_single})"
                             )
                         ],
                         col_order=[0],
@@ -429,10 +639,13 @@ def compress_file(
                             "elem_width": w_single,
                             "col_desc": f"raw_1ch_mdl_guard(w={w_single})",
                             "solver": cand_1ch.solver_name,
+                            "layer": cand_1ch.layer,
                             "desc": cand_1ch.description,
                             "prog_bytes": len(cand_1ch.bytecode),
                             "residual_bytes": c_st.get("residual_bytes", -1),
                             "codec": c_st.get("codec", "UNKNOWN"),
+                            "compute_tier": cand_1ch.compute_tier,
+                            "scratch_words": cand_1ch.scratch_words,
                         }
                     ]
             finally:
@@ -460,14 +673,12 @@ def measure_halt_only_archive(
     in_path: Path,
     out_kol_path: Path,
     enable_csv_lift: bool = True,
-    version: int = 2,
+    version: int = 3,
     allow_zstd: bool = True,
     enable_framed_lift: bool = True,
 ) -> dict:
-    """Pack `in_path` using ONLY Layer 1 (Structural Lifting) + Layer 2 (Classical DSP/Residual Coding),
-    with a 1-byte `Op.HALT` on every channel (zero `KolVM` generative program synthesis).
-
-    Used for strict component attribution (EXP-009, X-Ray UI) isolating Lifting+DSP vs. KolVM programs.
+    """Pack `in_path` using ONLY Layer 1 (Structural Lifting) + 1-byte `Op.HALT` on every channel
+    (zero `KolVM` / `KolVM-CL` program synthesis; pure entropy coding / Zstd baseline).
     """
     raw = in_path.read_bytes()
     report = inspect_file(raw, detect_best_i32_stride)
@@ -490,36 +701,105 @@ def measure_halt_only_archive(
         allow_zstd=allow_zstd,
         schema_bytes=layout.schema_bytes,
     )
-    # Apply the same 1-channel MDL layout guard to HALT-only baseline for apples-to-apples fairness!
-    if layout.lift_mode in ("framed", "stride") and len(layout.channels) > 1:
-        w_single = 4 if (len(raw) >= 16 and len(raw) % 4 == 0) else 1
-        alt_kol = out_kol_path.with_name(out_kol_path.name + ".1ch_halt.tmp")
-        try:
-            alt_stats = pack_file(
-                in_path,
-                alt_kol,
-                "none",
-                [(w_single, bytes([Op.HALT]))],
-                version=version,
-                allow_zstd=allow_zstd,
-            )
-            if int(alt_stats["archive_bytes"]) < int(pack_stats["archive_bytes"]):
-                alt_kol.replace(out_kol_path)
-                pack_stats = alt_stats
-        finally:
-            if alt_kol.exists():
-                alt_kol.unlink()
+    # Apply the matching generalized 1-channel MDL layout guard across w in {1,2,4,8} & all lifts!
+    if layout.lift_mode != "none" and len(raw) >= 16:
+        allow_v2 = version >= 2
+        is_text_lift = layout.lift_mode in ("table", "csv")
+        cand_widths = (
+            [1]
+            if is_text_lift
+            else [w for w in (1, 2, 4, 8) if len(raw) >= w * 4 and len(raw) % w == 0 and (w <= 4 or allow_v2)]
+        )
+        best_w = None
+        best_b = int(pack_stats["archive_bytes"])
+        for w_c in cand_widths:
+            st_h = eval_channel_bytes(raw, w_c, bytes([Op.HALT]), allow_v2=allow_v2, allow_zstd=allow_zstd)
+            if st_h.get("ok") and int(st_h["total_bytes"]) + 52 < best_b:
+                best_b = int(st_h["total_bytes"]) + 52
+                best_w = w_c
+        if best_w is not None:
+            alt_kol = out_kol_path.with_name(out_kol_path.name + ".1ch_halt.tmp")
+            try:
+                alt_stats = pack_file(
+                    in_path,
+                    alt_kol,
+                    "none",
+                    [(best_w, bytes([Op.HALT]))],
+                    version=version,
+                    allow_zstd=allow_zstd,
+                )
+                if int(alt_stats["archive_bytes"]) < int(pack_stats["archive_bytes"]):
+                    alt_kol.replace(out_kol_path)
+                    pack_stats = alt_stats
+            finally:
+                if alt_kol.exists():
+                    alt_kol.unlink()
     return pack_stats
+
+
+def measure_l2_baseline_archive(
+    in_path: Path,
+    out_kol_path: Path,
+    enable_csv_lift: bool = True,
+    version: int = 3,
+    allow_zstd: bool = False,
+    enable_framed_lift: bool = True,
+) -> dict:
+    """Honest Layer-2 Core DSP Baseline for Archive v3 attribution:
+    Allows ONLY Layer 1 (Structural Lifting) + Layer 2 (`HALT` + `L2_CL_CORE_DSP` Delta-1/2 & Q12 LPC-AR),
+    with ZERO Layer-3 autonomous synthesis (no Cross-VAR, Motif, Seasonal, OMP, Float Lattice, Bayes Switcher, SyGuS).
+
+    Ensures deleting hardcoded Rust `0x05`/`0x06` never inflates claimed Layer-3 VM synthesis gain!
+    """
+    raw = in_path.read_bytes()
+    report = inspect_file(raw, detect_best_i32_stride)
+    if report.early_exit_incompressible:
+        return pack_file(in_path, out_kol_path, "none", [], version=version, allow_zstd=allow_zstd)
+
+    layout = _select_layout(raw, report, enable_csv_lift, enable_framed_lift, version)
+    if layout is None:
+        return pack_file(
+            in_path, out_kol_path, "none", [(1, bytes([Op.HALT]))], version=version, allow_zstd=allow_zstd
+        )
+
+    specs: list[tuple[int, bytes]] = []
+    max_tier = 0
+    for ch in layout.channels:
+        best_l2 = _solve_channel_best(
+            ch.data,
+            elem_width=ch.elem_width,
+            prior_arrays=[],
+            prior_bytes=[],
+            prior_widths=[],
+            version=version,
+            allow_zstd=allow_zstd,
+            is_numeric=ch.is_numeric,
+            include_l2_ppm=False,
+            l2_only=True,
+        )
+        specs.append((ch.elem_width, best_l2.bytecode))
+        max_tier = max(max_tier, best_l2.compute_tier)
+
+    return pack_file(
+        in_path,
+        out_kol_path,
+        layout.lift_mode,
+        specs,
+        version=version,
+        allow_zstd=allow_zstd,
+        schema_bytes=layout.schema_bytes,
+        compute_tier=max_tier,
+    )
 
 
 def compress_file_classical(
     in_path: Path,
     out_kol_path: Path,
     enable_csv_lift: bool = True,
-    version: int = 2,
+    version: int = 3,
     allow_zstd: bool = True,
 ) -> CompressionRun:
-    """Backward-compatible helper for Zero-AI Classical + Universal Lifters compression."""
+    """Backward-compatible helper for Zero-AI Classical + Closed-Loop `KolVM-CL` + Universal Lifters."""
     return compress_file(
         in_path,
         out_kol_path,

@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 
 use kol_core::archive::{
-    decompress, disassemble_archive_channels, ArchiveError, ArchiveMode, DecompressLimits,
+    decompress, disassemble_archive_channels_bounded, ArchiveError, ArchiveMode, DecompressLimits,
     LiftMode, HEADER_SIZE,
 };
 use kol_core::residual::ResidualError;
@@ -33,10 +33,14 @@ thread_local! {
     };
 }
 
-fn with_state<R>(f: impl FnOnce(&mut WasmState) -> R) -> R {
-    STATE.with(|cell| f(&mut cell.borrow_mut()))
+fn with_state<R: Default>(f: impl FnOnce(&mut WasmState) -> R) -> R {
+    STATE.with(|cell| match cell.try_borrow_mut() {
+        Ok(mut g) => f(&mut g),
+        Err(_) => R::default(),
+    })
 }
 
+#[inline(never)]
 fn push_u64(out: &mut String, mut v: u64) {
     if v == 0 {
         out.push('0');
@@ -55,6 +59,20 @@ fn push_u64(out: &mut String, mut v: u64) {
     }
 }
 
+#[inline(never)]
+fn push_kv_u64(out: &mut String, key: &str, v: u64) {
+    out.push_str(key);
+    push_u64(out, v);
+}
+
+#[inline(never)]
+fn push_kv_str(out: &mut String, key: &str, val: &str) {
+    out.push_str(key);
+    out.push_str(val);
+    out.push('"');
+}
+
+#[inline(never)]
 fn push_hex(out: &mut String, bytes: &[u8]) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     for &b in bytes {
@@ -83,43 +101,32 @@ fn push_json_escaped(out: &mut String, s: &str) {
     }
 }
 
+#[inline(never)]
+fn push_call_u64(out: &mut String, name: &str, v: u64) {
+    out.push_str(name);
+    out.push('(');
+    push_u64(out, v);
+    out.push(')');
+}
+
+#[inline(never)]
 fn push_error_str(out: &mut String, err: &ArchiveError) {
     match err {
         ArchiveError::TruncatedHeader => out.push_str("TruncatedHeader"),
         ArchiveError::InvalidMagic => out.push_str("InvalidMagic"),
-        ArchiveError::UnsupportedVersion(v) => {
-            out.push_str("UnsupportedVersion(");
-            push_u64(out, *v as u64);
-            out.push(')');
-        }
-        ArchiveError::UnsupportedMode(m) => {
-            out.push_str("UnsupportedMode(");
-            push_u64(out, *m as u64);
-            out.push(')');
-        }
-        ArchiveError::UnsupportedLift(l) => {
-            out.push_str("UnsupportedLift(");
-            push_u64(out, *l as u64);
-            out.push(')');
-        }
+        ArchiveError::UnsupportedVersion(v) => push_call_u64(out, "UnsupportedVersion", *v as u64),
+        ArchiveError::UnsupportedMode(m) => push_call_u64(out, "UnsupportedMode", *m as u64),
+        ArchiveError::UnsupportedLift(l) => push_call_u64(out, "UnsupportedLift", *l as u64),
         ArchiveError::InvalidHeaderField => out.push_str("InvalidHeaderField"),
-        ArchiveError::InvalidChannelCount(c) => {
-            out.push_str("InvalidChannelCount(");
-            push_u64(out, *c as u64);
-            out.push(')');
-        }
+        ArchiveError::InvalidChannelCount(c) => push_call_u64(out, "InvalidChannelCount", *c as u64),
         ArchiveError::OutputLimitExceeded { declared, limit } => {
-            out.push_str("OutputLimitExceeded { declared: ");
-            push_u64(out, *declared);
-            out.push_str(", limit: ");
-            push_u64(out, *limit as u64);
+            push_kv_u64(out, "OutputLimitExceeded { declared: ", *declared);
+            push_kv_u64(out, ", limit: ", *limit as u64);
             out.push_str(" }");
         }
         ArchiveError::MemoryLimitExceeded { required, limit } => {
-            out.push_str("MemoryLimitExceeded { required: ");
-            push_u64(out, *required as u64);
-            out.push_str(", limit: ");
-            push_u64(out, *limit as u64);
+            push_kv_u64(out, "MemoryLimitExceeded { required: ", *required as u64);
+            push_kv_u64(out, ", limit: ", *limit as u64);
             out.push_str(" }");
         }
         ArchiveError::TruncatedPayload => out.push_str("TruncatedPayload"),
@@ -129,16 +136,8 @@ fn push_error_str(out: &mut String, err: &ArchiveError) {
         ArchiveError::Vm(ve) => {
             out.push_str("Vm(");
             match ve {
-                VmError::InvalidOpcode(op) => {
-                    out.push_str("InvalidOpcode(");
-                    push_u64(out, *op as u64);
-                    out.push(')');
-                }
-                VmError::InvalidRegister(r) => {
-                    out.push_str("InvalidRegister(");
-                    push_u64(out, *r as u64);
-                    out.push(')');
-                }
+                VmError::InvalidOpcode(op) => push_call_u64(out, "InvalidOpcode", *op as u64),
+                VmError::InvalidRegister(r) => push_call_u64(out, "InvalidRegister", *r as u64),
                 VmError::TruncatedBytecode => out.push_str("TruncatedBytecode"),
                 VmError::OutOfFuel => out.push_str("OutOfFuel"),
                 VmError::OutputLimitExceeded => out.push_str("OutputLimitExceeded"),
@@ -153,17 +152,9 @@ fn push_error_str(out: &mut String, err: &ArchiveError) {
         ArchiveError::Residual(re) => {
             out.push_str("Residual(");
             match re {
-                ResidualError::InvalidElemWidth(w) => {
-                    out.push_str("InvalidElemWidth(");
-                    push_u64(out, *w as u64);
-                    out.push(')');
-                }
+                ResidualError::InvalidElemWidth(w) => push_call_u64(out, "InvalidElemWidth", *w as u64),
                 ResidualError::LengthMismatch => out.push_str("LengthMismatch"),
-                ResidualError::UnsupportedCodec(c) => {
-                    out.push_str("UnsupportedCodec(");
-                    push_u64(out, *c as u64);
-                    out.push(')');
-                }
+                ResidualError::UnsupportedCodec(c) => push_call_u64(out, "UnsupportedCodec", *c as u64),
                 ResidualError::CorruptStream => out.push_str("CorruptStream"),
                 ResidualError::InvalidFrequencyTable => out.push_str("InvalidFrequencyTable"),
             }
@@ -190,14 +181,17 @@ pub extern "C" fn kol_reset() {
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn kol_prepare_input(len: usize) -> *mut u8 {
-    with_state(|st| {
-        st.out_buf.clear();
-        st.out_buf.shrink_to_fit();
-        st.disasm_buf.clear();
-        st.disasm_buf.shrink_to_fit();
-        st.in_buf.clear();
-        st.in_buf.resize(len, 0);
-        st.in_buf.as_mut_ptr()
+    STATE.with(|cell| match cell.try_borrow_mut() {
+        Ok(mut st) => {
+            st.out_buf.clear();
+            st.out_buf.shrink_to_fit();
+            st.disasm_buf.clear();
+            st.disasm_buf.shrink_to_fit();
+            st.in_buf.clear();
+            st.in_buf.resize(len, 0);
+            st.in_buf.as_mut_ptr()
+        }
+        Err(_) => core::ptr::null_mut(),
     })
 }
 
@@ -211,8 +205,19 @@ pub extern "C" fn kol_decompress(max_output_bytes: usize) -> i32 {
     st.disasm_buf.clear();
 
     let limits = DecompressLimits::with_max_output(max_output_bytes);
-    let disasm_res = disassemble_archive_channels(&st.in_buf);
+    // BUG-NEW-SEC-08: Always enforce decompress limits FIRST; only disassemble after header/memory limits pass
+    // (or for bounded VM-trap inspection inside max_output_bytes, capped at 4,096 instructions total).
     let result = decompress(&st.in_buf, limits);
+    let allow_disasm = match &result {
+        Ok(_) => true,
+        Err(ArchiveError::Vm(_)) | Err(ArchiveError::ChecksumMismatch) => true,
+        Err(_) => false,
+    };
+    let disasm_res = if allow_disasm {
+        disassemble_archive_channels_bounded(&st.in_buf, limits.max_output_bytes, 4096)
+    } else {
+        Ok(Vec::new())
+    };
     st.in_buf.clear();
     st.in_buf.shrink_to_fit();
 
@@ -251,26 +256,16 @@ pub extern "C" fn kol_decompress(max_output_bytes: usize) -> i32 {
             let total_fuel: u64 = summary.channels.iter().map(|c| c.fuel_used).sum();
 
             let mut json = String::with_capacity(384);
-            json.push_str("{\"ok\":true,\"version\":");
-            push_u64(&mut json, summary.version as u64);
-            json.push_str(",\"mode\":\"");
-            json.push_str(mode_str);
-            json.push_str("\",\"lift\":\"");
-            json.push_str(lift_str);
-            json.push_str("\",\"num_channels\":");
-            push_u64(&mut json, summary.num_channels as u64);
-            json.push_str(",\"original_size\":");
-            push_u64(&mut json, summary.original_size as u64);
-            json.push_str(",\"archive_size\":");
-            push_u64(&mut json, summary.archive_size as u64);
-            json.push_str(",\"header_bytes\":");
-            push_u64(&mut json, HEADER_SIZE as u64);
-            json.push_str(",\"prog_bytes\":");
-            push_u64(&mut json, summary.total_prog_bytes as u64);
-            json.push_str(",\"residual_bytes\":");
-            push_u64(&mut json, summary.total_residual_bytes as u64);
-            json.push_str(",\"total_fuel\":");
-            push_u64(&mut json, total_fuel);
+            push_kv_u64(&mut json, "{\"ok\":true,\"version\":", summary.version as u64);
+            push_kv_str(&mut json, ",\"mode\":\"", mode_str);
+            push_kv_str(&mut json, ",\"lift\":\"", lift_str);
+            push_kv_u64(&mut json, ",\"num_channels\":", summary.num_channels as u64);
+            push_kv_u64(&mut json, ",\"original_size\":", summary.original_size as u64);
+            push_kv_u64(&mut json, ",\"archive_size\":", summary.archive_size as u64);
+            push_kv_u64(&mut json, ",\"header_bytes\":", HEADER_SIZE as u64);
+            push_kv_u64(&mut json, ",\"prog_bytes\":", summary.total_prog_bytes as u64);
+            push_kv_u64(&mut json, ",\"residual_bytes\":", summary.total_residual_bytes as u64);
+            push_kv_u64(&mut json, ",\"total_fuel\":", total_fuel);
             json.push_str(",\"sha256\":\"");
             push_hex(&mut json, &summary.sha256);
             json.push_str("\",\"channels\":[");
@@ -279,20 +274,13 @@ pub extern "C" fn kol_decompress(max_output_bytes: usize) -> i32 {
                 if idx > 0 {
                     json.push(',');
                 }
-                json.push_str("{\"ch\":");
-                push_u64(&mut json, idx as u64);
-                json.push_str(",\"len\":");
-                push_u64(&mut json, c.channel_len as u64);
-                json.push_str(",\"elem_width\":");
-                push_u64(&mut json, c.elem_width as u64);
-                json.push_str(",\"prog_bytes\":");
-                push_u64(&mut json, c.prog_bytes as u64);
-                json.push_str(",\"residual_bytes\":");
-                push_u64(&mut json, c.residual_bytes as u64);
-                json.push_str(",\"codec\":\"");
-                json.push_str(c.residual_codec.name());
-                json.push_str("\",\"fuel_used\":");
-                push_u64(&mut json, c.fuel_used);
+                push_kv_u64(&mut json, "{\"ch\":", idx as u64);
+                push_kv_u64(&mut json, ",\"len\":", c.channel_len as u64);
+                push_kv_u64(&mut json, ",\"elem_width\":", c.elem_width as u64);
+                push_kv_u64(&mut json, ",\"prog_bytes\":", c.prog_bytes as u64);
+                push_kv_u64(&mut json, ",\"residual_bytes\":", c.residual_bytes as u64);
+                push_kv_str(&mut json, ",\"codec\":\"", c.residual_codec.name());
+                push_kv_u64(&mut json, ",\"fuel_used\":", c.fuel_used);
                 json.push('}');
             }
             json.push_str("]}");
@@ -316,7 +304,7 @@ pub extern "C" fn kol_decompress(max_output_bytes: usize) -> i32 {
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn kol_out_ptr() -> *const u8 {
-    with_state(|st| st.out_buf.as_ptr())
+    STATE.with(|cell| cell.try_borrow().map(|st| st.out_buf.as_ptr()).unwrap_or(core::ptr::null()))
 }
 
 #[allow(unsafe_code)]
@@ -328,7 +316,7 @@ pub extern "C" fn kol_out_len() -> usize {
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn kol_meta_ptr() -> *const u8 {
-    with_state(|st| st.meta_buf.as_ptr())
+    STATE.with(|cell| cell.try_borrow().map(|st| st.meta_buf.as_ptr()).unwrap_or(core::ptr::null()))
 }
 
 #[allow(unsafe_code)]
@@ -340,7 +328,7 @@ pub extern "C" fn kol_meta_len() -> usize {
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn kol_disasm_ptr() -> *const u8 {
-    with_state(|st| st.disasm_buf.as_ptr())
+    STATE.with(|cell| cell.try_borrow().map(|st| st.disasm_buf.as_ptr()).unwrap_or(core::ptr::null()))
 }
 
 #[allow(unsafe_code)]

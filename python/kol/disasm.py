@@ -55,6 +55,11 @@ def disassemble_kolvm(code: bytes) -> str:
         Op.DIV_EUCLID: "DIV_EUCLID",
         Op.MIN: "MIN",
         Op.MAX: "MAX",
+        Op.MUL_HI_S: "MUL_HI_S",
+        Op.MUL_HI_U: "MUL_HI_U",
+        Op.STEP_PRED: "STEP_PRED",
+        Op.STEP_LATENT: "STEP_LATENT",
+        Op.STEP_DIST: "STEP_DIST",
     }
     unary_names = {
         Op.FX_SIN: "FX_SIN",
@@ -63,6 +68,7 @@ def disassemble_kolvm(code: bytes) -> str:
         Op.ABS: "ABS",
         Op.FX_EXP: "FX_EXP",
         Op.FX_LN: "FX_LN",
+        Op.BIT_LEN: "BIT_LEN",
     }
     single_reg_names = {
         Op.EMIT_U8: "EMIT_U8",

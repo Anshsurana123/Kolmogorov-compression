@@ -9,7 +9,6 @@
 //!   integer Taylor trig (~12x faster and < 22 ULPs error across all platforms).
 //! - Cross-channel reads (`READ_CH_*`) strictly enforce DAG ordering (`ch_idx < current_channel`) with checked math.
 
-use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::varint::{decode_i32, decode_i64, encode_i32, encode_i64};
@@ -170,6 +169,13 @@ pub enum Opcode {
     Max = 0x26,
     FxExp = 0x27,
     FxLn = 0x28,
+    // --- KolVM-CL v0.5 closed-loop & wide-arithmetic extensions (0x29..=0x2E) ---
+    MulHiS = 0x29,
+    MulHiU = 0x2A,
+    StepPred = 0x2B,
+    StepLatent = 0x2C,
+    StepDist = 0x2D,
+    BitLen = 0x2E,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,6 +251,7 @@ pub fn fx_div_sat(a: i64, b: i64) -> Result<i64, VmError> {
 }
 
 /// Bit-exact `I32F32` square root using integer square root over `u128`.
+#[inline(never)]
 pub fn fx_sqrt(a: i64) -> Result<i64, VmError> {
     if a < 0 {
         return Err(VmError::DomainError);
@@ -272,6 +279,7 @@ pub fn fx_sqrt(a: i64) -> Result<i64, VmError> {
 }
 
 /// Legacy v0.1 pure integer 32-iteration CORDIC returning `(sin(angle), cos(angle))` in `I32F32`.
+#[inline(never)]
 pub fn fx_sin_cos(angle: i64) -> (i64, i64) {
     let mut rem = angle.rem_euclid(FX_TAU);
     if rem >= FX_PI {
@@ -314,7 +322,7 @@ pub fn fx_sin_cos(angle: i64) -> (i64, i64) {
 /// v0.2 fast deterministic integer quarter-wave LUT + 2nd-order Taylor `(sin(angle), cos(angle))` in `I32F32`.
 /// Uses 96-bit `2*pi` reduction (eliminating huge-angle phase drift), achieves < 22 ULPs max error,
 /// and runs ~12x faster than 32-step CORDIC with zero FPU instructions.
-#[inline]
+#[inline(never)]
 pub fn fx_sin_cos_v2(angle: i64) -> (i64, i64) {
     // High-precision reduction into [0, 2*pi) then [-pi, pi) in Q64 -> Q32.
     let mut rem_q64 = ((angle as i128) << 32).rem_euclid(FX_TAU_Q64);
@@ -347,6 +355,7 @@ pub fn fx_sin_cos_v2(angle: i64) -> (i64, i64) {
 }
 
 /// Pure-integer deterministic `I32F32` exponential `exp(x)` (saturating on overflow, 0 on underflow).
+#[inline(never)]
 pub fn fx_exp(x: i64) -> i64 {
     if x >= 92_288_139_190 {
         return i64::MAX;
@@ -385,6 +394,7 @@ pub fn fx_exp(x: i64) -> i64 {
 }
 
 /// Pure-integer deterministic `I32F32` natural logarithm `ln(x)` (traps `DomainError` if `x <= 0`).
+#[inline(never)]
 pub fn fx_ln(x: i64) -> Result<i64, VmError> {
     if x <= 0 {
         return Err(VmError::DomainError);
@@ -424,7 +434,7 @@ pub fn fx_ln(x: i64) -> Result<i64, VmError> {
     Ok(total.clamp(i64::MIN as i128, i64::MAX as i128) as i64)
 }
 
-#[inline]
+#[inline(never)]
 fn read_u8(code: &[u8], pc: &mut usize) -> Result<u8, VmError> {
     if *pc >= code.len() {
         return Err(VmError::TruncatedBytecode);
@@ -434,13 +444,98 @@ fn read_u8(code: &[u8], pc: &mut usize) -> Result<u8, VmError> {
     Ok(b)
 }
 
-#[inline]
+#[inline(never)]
 fn read_reg(code: &[u8], pc: &mut usize) -> Result<usize, VmError> {
     let r = read_u8(code, pc)?;
     if (r as usize) >= NUM_REGS {
         return Err(VmError::InvalidRegister(r));
     }
     Ok(r as usize)
+}
+
+#[inline(never)]
+fn read_reg2(code: &[u8], pc: &mut usize) -> Result<(usize, usize), VmError> {
+    Ok((read_reg(code, pc)?, read_reg(code, pc)?))
+}
+
+#[inline(never)]
+fn read_reg3(code: &[u8], pc: &mut usize) -> Result<(usize, usize, usize), VmError> {
+    Ok((read_reg(code, pc)?, read_reg(code, pc)?, read_reg(code, pc)?))
+}
+
+#[inline(never)]
+fn read_ch_elem(
+    prior_channels: &[Vec<u8>],
+    ch_idx: usize,
+    raw_idx: i64,
+    width: usize,
+) -> Result<i64, VmError> {
+    let ch = prior_channels
+        .get(ch_idx)
+        .ok_or(VmError::InvalidChannelAccess)?;
+    let elem = usize::try_from(raw_idx).map_err(|_| VmError::InvalidChannelAccess)?;
+    let off = elem
+        .checked_mul(width)
+        .ok_or(VmError::InvalidChannelAccess)?;
+    let end = off
+        .checked_add(width)
+        .ok_or(VmError::InvalidChannelAccess)?;
+    let s = ch.get(off..end).ok_or(VmError::InvalidChannelAccess)?;
+    Ok(match width {
+        1 => s[0] as i64,
+        2 => i16::from_le_bytes([s[0], s[1]]) as i64,
+        4 => i32::from_le_bytes([s[0], s[1], s[2], s[3]]) as i64,
+        _ => i64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]),
+    })
+}
+
+#[inline(never)]
+fn apply_jump(code: &[u8], pc: &mut usize, take: bool) -> Result<(), VmError> {
+    let rel = decode_i32(code, pc).map_err(|_| VmError::TruncatedBytecode)?;
+    if take {
+        let target = (*pc as isize)
+            .checked_add(rel as isize)
+            .ok_or(VmError::JumpOutOfBounds)?;
+        if target < 0 || (target as usize) > code.len() {
+            return Err(VmError::JumpOutOfBounds);
+        }
+        *pc = target as usize;
+    }
+    Ok(())
+}
+
+/// Host coroutine interface for closed-loop `KolVM-CL` instructions (`STEP_PRED`, `STEP_LATENT`, `STEP_DIST`).
+/// Implemented by both the streaming `#![no_std]` decoders and the dual-mode encoder recorders so
+/// encode and decode execute the exact same bytecode loop with zero desync.
+pub trait StepHost {
+    fn step_pred(&mut self, pred: i64, ctx: i64, elem_width: u8) -> Result<i64, VmError>;
+    fn step_latent(&mut self, pred: i64, ctx: i64) -> Result<i64, VmError>;
+    fn step_dist(&mut self, table: &[i64], out_pos: usize) -> Result<i64, VmError>;
+}
+
+#[inline]
+fn write_elem_le(
+    output: &mut Vec<u8>,
+    val: i64,
+    elem_width: u8,
+    target_output_bytes: usize,
+) -> Result<(), VmError> {
+    let w = elem_width as usize;
+    let next_len = output
+        .len()
+        .checked_add(w)
+        .ok_or(VmError::OutputLimitExceeded)?;
+    if next_len > target_output_bytes {
+        return Err(VmError::OutputLimitExceeded);
+    }
+    match elem_width {
+        1 => output.push((val & 0xFF) as u8),
+        2 => output.extend_from_slice(&(val as i16).to_le_bytes()),
+        4 => output.extend_from_slice(&(val as i32).to_le_bytes()),
+        8 => output.extend_from_slice(&val.to_le_bytes()),
+        _ => return Err(VmError::DomainError),
+    }
+    Ok(())
 }
 
 /// Execute `bytecode` inside the deterministic fuel-metered sandbox (defaults to v0.2 ISA;
@@ -454,7 +549,7 @@ pub fn execute_vm(
     execute_vm_versioned(bytecode, target_output_bytes, prior_channels, limits, 2)
 }
 
-/// Execute `bytecode` with explicit ISA version (`1` = legacy `.kol` v1 CORDIC, `2` = `.kol` v2 ISA + LUT-Taylor).
+/// Execute `bytecode` with explicit ISA version (`1` = v1, `2` = v2, `3` = v3 `KolVM-CL` open-loop).
 pub fn execute_vm_versioned(
     bytecode: &[u8],
     target_output_bytes: usize,
@@ -462,10 +557,59 @@ pub fn execute_vm_versioned(
     limits: VmLimits,
     vm_version: u8,
 ) -> Result<VmOutcome, VmError> {
+    execute_vm_core(
+        bytecode,
+        target_output_bytes,
+        1,
+        prior_channels,
+        limits,
+        vm_version,
+        None,
+    )
+}
+
+/// Execute `KolVM-CL` v3 bytecode coupled to a streaming closed-loop `StepHost` coroutine.
+pub fn execute_vm_closed_loop(
+    bytecode: &[u8],
+    target_output_bytes: usize,
+    elem_width: u8,
+    prior_channels: &[Vec<u8>],
+    limits: VmLimits,
+    host: &mut dyn StepHost,
+) -> Result<VmOutcome, VmError> {
+    execute_vm_core(
+        bytecode,
+        target_output_bytes,
+        elem_width,
+        prior_channels,
+        limits,
+        3,
+        Some(host),
+    )
+}
+
+#[inline(never)]
+fn execute_vm_core(
+    bytecode: &[u8],
+    target_output_bytes: usize,
+    elem_width: u8,
+    prior_channels: &[Vec<u8>],
+    limits: VmLimits,
+    vm_version: u8,
+    mut host: Option<&mut dyn StepHost>,
+) -> Result<VmOutcome, VmError> {
     let is_v2 = vm_version >= 2;
+    let is_v3 = vm_version >= 3;
     let mut regs = [0i64; NUM_REGS];
-    let mut mem = vec![0i64; limits.max_scratch_words];
-    let mut output = Vec::with_capacity(target_output_bytes.min(64 * 1024));
+    let mut mem = Vec::new();
+    mem.try_reserve_exact(limits.max_scratch_words)
+        .map_err(|_| VmError::MemoryOutOfBounds)?;
+    mem.resize(limits.max_scratch_words, 0i64);
+    let mut output = Vec::new();
+    let init_cap = target_output_bytes.min(64 * 1024);
+    output
+        .try_reserve_exact(init_cap)
+        .map_err(|_| VmError::OutputLimitExceeded)?;
     let mut pc: usize = 0;
     let mut fuel_left: u64 = limits.max_fuel;
 
@@ -481,365 +625,178 @@ pub fn execute_vm_versioned(
         match op {
             0x00 => break, // HALT
             0x01 => {
-                // LOAD_IMM rd, varint_s64
                 let rd = read_reg(bytecode, &mut pc)?;
-                let imm = decode_i64(bytecode, &mut pc).map_err(|_| VmError::TruncatedBytecode)?;
-                regs[rd] = imm;
+                regs[rd] = decode_i64(bytecode, &mut pc).map_err(|_| VmError::TruncatedBytecode)?;
             }
             0x02 => {
-                // MOV rd, rs
-                let rd = read_reg(bytecode, &mut pc)?;
-                let rs = read_reg(bytecode, &mut pc)?;
+                let (rd, rs) = read_reg2(bytecode, &mut pc)?;
                 regs[rd] = regs[rs];
             }
-            0x03 => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                regs[rd] = regs[ra].wrapping_add(regs[rb]);
-            }
-            0x04 => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                regs[rd] = regs[ra].wrapping_sub(regs[rb]);
-            }
-            0x05 => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                regs[rd] = regs[ra].wrapping_mul(regs[rb]);
-            }
-            0x06 => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                if regs[rb] == 0 {
-                    return Err(VmError::DivideByZero);
-                }
-                regs[rd] = regs[ra].saturating_div(regs[rb]);
-            }
-            0x07 => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                if regs[rb] == 0 {
-                    return Err(VmError::DivideByZero);
-                }
-                regs[rd] = if regs[ra] == i64::MIN && regs[rb] == -1 {
-                    0
-                } else {
-                    regs[ra].rem_euclid(regs[rb])
-                };
-            }
-            0x08 => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                regs[rd] = regs[ra] & regs[rb];
-            }
-            0x09 => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                regs[rd] = regs[ra] | regs[rb];
-            }
-            0x0A => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                regs[rd] = regs[ra] ^ regs[rb];
-            }
-            0x0B => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                regs[rd] = regs[ra].wrapping_shl((regs[rb] as u32) & 63);
-            }
-            0x0C => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                regs[rd] = regs[ra].wrapping_shr((regs[rb] as u32) & 63);
-            }
-            0x0D => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                regs[rd] = ((regs[ra] as u64).wrapping_shr((regs[rb] as u32) & 63)) as i64;
-            }
-            0x0E => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                regs[rd] = if is_v2 {
-                    fx_mul_sat(regs[ra], regs[rb])
-                } else {
-                    fx_mul(regs[ra], regs[rb])
-                };
-            }
-            0x0F => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                regs[rd] = if is_v2 {
-                    fx_div_sat(regs[ra], regs[rb])?
-                } else {
-                    fx_div(regs[ra], regs[rb])?
-                };
-            }
-            0x10 => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                regs[rd] = if is_v2 {
-                    fx_sin_cos_v2(regs[ra]).0
-                } else {
-                    fx_sin_cos(regs[ra]).0
-                };
-            }
-            0x11 => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                regs[rd] = if is_v2 {
-                    fx_sin_cos_v2(regs[ra]).1
-                } else {
-                    fx_sin_cos(regs[ra]).1
-                };
-            }
-            0x12 => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                regs[rd] = fx_sqrt(regs[ra])?;
-            }
-            0x13 => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                regs[rd] = if regs[ra] < regs[rb] { 1 } else { 0 };
-            }
-            0x14 => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                regs[rd] = if regs[ra] == regs[rb] { 1 } else { 0 };
-            }
-            0x15 => {
-                let rel = decode_i32(bytecode, &mut pc).map_err(|_| VmError::TruncatedBytecode)?;
-                let target = (pc as isize)
-                    .checked_add(rel as isize)
-                    .ok_or(VmError::JumpOutOfBounds)?;
-                if target < 0 || (target as usize) > bytecode.len() {
-                    return Err(VmError::JumpOutOfBounds);
-                }
-                pc = target as usize;
-            }
-            0x16 => {
-                let rs = read_reg(bytecode, &mut pc)?;
-                let rel = decode_i32(bytecode, &mut pc).map_err(|_| VmError::TruncatedBytecode)?;
-                if regs[rs] == 0 {
-                    let target = (pc as isize)
-                        .checked_add(rel as isize)
-                        .ok_or(VmError::JumpOutOfBounds)?;
-                    if target < 0 || (target as usize) > bytecode.len() {
-                        return Err(VmError::JumpOutOfBounds);
+            // All 3-register ALU/comparison/v2/v3 ops share ONE `read_reg3` call (slashes Wasm size!)
+            0x03..=0x0F | 0x13 | 0x14 => {
+                let (rd, ra, rb) = read_reg3(bytecode, &mut pc)?;
+                let a = regs[ra];
+                let b = regs[rb];
+                regs[rd] = match op {
+                    0x03 => a.wrapping_add(b),
+                    0x04 => a.wrapping_sub(b),
+                    0x05 => a.wrapping_mul(b),
+                    0x06 => {
+                        if b == 0 {
+                            return Err(VmError::DivideByZero);
+                        }
+                        a.saturating_div(b)
                     }
-                    pc = target as usize;
-                }
-            }
-            0x17 => {
-                let rs = read_reg(bytecode, &mut pc)?;
-                let rel = decode_i32(bytecode, &mut pc).map_err(|_| VmError::TruncatedBytecode)?;
-                if regs[rs] != 0 {
-                    let target = (pc as isize)
-                        .checked_add(rel as isize)
-                        .ok_or(VmError::JumpOutOfBounds)?;
-                    if target < 0 || (target as usize) > bytecode.len() {
-                        return Err(VmError::JumpOutOfBounds);
+                    0x07 => {
+                        if b == 0 {
+                            return Err(VmError::DivideByZero);
+                        }
+                        if a == i64::MIN && b == -1 { 0 } else { a.rem_euclid(b) }
                     }
-                    pc = target as usize;
-                }
+                    0x08 => a & b,
+                    0x09 => a | b,
+                    0x0A => a ^ b,
+                    0x0B => a.wrapping_shl((b as u32) & 63),
+                    0x0C => a.wrapping_shr((b as u32) & 63),
+                    0x0D => ((a as u64).wrapping_shr((b as u32) & 63)) as i64,
+                    0x0E => if is_v2 { fx_mul_sat(a, b) } else { fx_mul(a, b) },
+                    0x0F => if is_v2 { fx_div_sat(a, b)? } else { fx_div(a, b)? },
+                    0x13 => if a < b { 1 } else { 0 },
+                    _ => if a == b { 1 } else { 0 },
+                };
             }
-            0x18 => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let r_addr = read_reg(bytecode, &mut pc)?;
-                let idx = usize::try_from(regs[r_addr]).map_err(|_| VmError::MemoryOutOfBounds)?;
+            0x10..=0x12 => {
+                let (rd, ra) = read_reg2(bytecode, &mut pc)?;
+                let a = regs[ra];
+                regs[rd] = match op {
+                    0x10 => if is_v2 { fx_sin_cos_v2(a).0 } else { fx_sin_cos(a).0 },
+                    0x11 => if is_v2 { fx_sin_cos_v2(a).1 } else { fx_sin_cos(a).1 },
+                    _ => fx_sqrt(a)?,
+                };
+            }
+            0x15 => apply_jump(bytecode, &mut pc, true)?,
+            0x16 | 0x17 => {
+                let rs = read_reg(bytecode, &mut pc)?;
+                let take = if op == 0x16 { regs[rs] == 0 } else { regs[rs] != 0 };
+                apply_jump(bytecode, &mut pc, take)?;
+            }
+            0x18 | 0x19 => {
+                let (r1, r2) = read_reg2(bytecode, &mut pc)?;
+                let addr_reg = if op == 0x18 { r2 } else { r1 };
+                let idx = usize::try_from(regs[addr_reg]).map_err(|_| VmError::MemoryOutOfBounds)?;
                 if idx >= mem.len() {
                     return Err(VmError::MemoryOutOfBounds);
                 }
-                regs[rd] = mem[idx];
-            }
-            0x19 => {
-                let r_addr = read_reg(bytecode, &mut pc)?;
-                let r_val = read_reg(bytecode, &mut pc)?;
-                let idx = usize::try_from(regs[r_addr]).map_err(|_| VmError::MemoryOutOfBounds)?;
-                if idx >= mem.len() {
-                    return Err(VmError::MemoryOutOfBounds);
+                if op == 0x18 {
+                    regs[r1] = mem[idx];
+                } else {
+                    mem[idx] = regs[r2];
                 }
-                mem[idx] = regs[r_val];
             }
-            0x1A => {
+            0x1A | 0x1B => {
                 let rs = read_reg(bytecode, &mut pc)?;
-                if output.len() >= target_output_bytes {
-                    return Err(VmError::OutputLimitExceeded);
-                }
-                output.push((regs[rs] & 0xFF) as u8);
+                let w = if op == 0x1A { 1 } else { 4 };
+                write_elem_le(&mut output, regs[rs], w, target_output_bytes)?;
             }
-            0x1B => {
-                let rs = read_reg(bytecode, &mut pc)?;
-                let next_len = output
-                    .len()
-                    .checked_add(4)
-                    .ok_or(VmError::OutputLimitExceeded)?;
-                if next_len > target_output_bytes {
-                    return Err(VmError::OutputLimitExceeded);
-                }
-                output.extend_from_slice(&(regs[rs] as i32).to_le_bytes());
-            }
-            0x1C => {
+            0x1C | 0x1D => {
                 let rd = read_reg(bytecode, &mut pc)?;
                 let ch_idx = read_u8(bytecode, &mut pc)? as usize;
                 let r_pos = read_reg(bytecode, &mut pc)?;
-                let ch = prior_channels
-                    .get(ch_idx)
-                    .ok_or(VmError::InvalidChannelAccess)?;
-                let pos =
-                    usize::try_from(regs[r_pos]).map_err(|_| VmError::InvalidChannelAccess)?;
-                let b = *ch.get(pos).ok_or(VmError::InvalidChannelAccess)?;
-                regs[rd] = b as i64;
-            }
-            0x1D => {
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ch_idx = read_u8(bytecode, &mut pc)? as usize;
-                let r_elem = read_reg(bytecode, &mut pc)?;
-                let ch = prior_channels
-                    .get(ch_idx)
-                    .ok_or(VmError::InvalidChannelAccess)?;
-                let elem =
-                    usize::try_from(regs[r_elem]).map_err(|_| VmError::InvalidChannelAccess)?;
-                let off = elem
-                    .checked_mul(4)
-                    .ok_or(VmError::InvalidChannelAccess)?;
-                let end = off.checked_add(4).ok_or(VmError::InvalidChannelAccess)?;
-                let slice = ch.get(off..end).ok_or(VmError::InvalidChannelAccess)?;
-                let val = i32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]);
-                regs[rd] = val as i64;
+                let w = if op == 0x1C { 1 } else { 4 };
+                regs[rd] = read_ch_elem(prior_channels, ch_idx, regs[r_pos], w)?;
             }
             0x1E => {
                 let rd = read_reg(bytecode, &mut pc)?;
                 regs[rd] = target_output_bytes as i64;
             }
             // --- KolVM v0.2 opcodes ---
-            0x1F if is_v2 => {
-                // DIV_EUCLID rd, ra, rb
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                if regs[rb] == 0 {
-                    return Err(VmError::DivideByZero);
-                }
-                regs[rd] = if regs[ra] == i64::MIN && regs[rb] == -1 {
-                    i64::MAX
-                } else {
-                    regs[ra].div_euclid(regs[rb])
+            0x1F | 0x25 | 0x26 if is_v2 => {
+                let (rd, ra, rb) = read_reg3(bytecode, &mut pc)?;
+                let a = regs[ra];
+                let b = regs[rb];
+                regs[rd] = match op {
+                    0x1F => {
+                        if b == 0 {
+                            return Err(VmError::DivideByZero);
+                        }
+                        if a == i64::MIN && b == -1 { i64::MAX } else { a.div_euclid(b) }
+                    }
+                    0x25 => a.min(b),
+                    _ => a.max(b),
                 };
             }
-            0x20 if is_v2 => {
-                // EMIT_I16LE rs
+            0x20 | 0x21 if is_v2 => {
                 let rs = read_reg(bytecode, &mut pc)?;
-                let next_len = output
-                    .len()
-                    .checked_add(2)
-                    .ok_or(VmError::OutputLimitExceeded)?;
-                if next_len > target_output_bytes {
-                    return Err(VmError::OutputLimitExceeded);
-                }
-                output.extend_from_slice(&(regs[rs] as i16).to_le_bytes());
+                let w = if op == 0x20 { 2 } else { 8 };
+                write_elem_le(&mut output, regs[rs], w, target_output_bytes)?;
             }
-            0x21 if is_v2 => {
-                // EMIT_I64LE rs
-                let rs = read_reg(bytecode, &mut pc)?;
-                let next_len = output
-                    .len()
-                    .checked_add(8)
-                    .ok_or(VmError::OutputLimitExceeded)?;
-                if next_len > target_output_bytes {
-                    return Err(VmError::OutputLimitExceeded);
-                }
-                output.extend_from_slice(&regs[rs].to_le_bytes());
-            }
-            0x22 if is_v2 => {
-                // READ_CH_I16LE rd, ch_idx, r_elem
+            0x22 | 0x23 if is_v2 => {
                 let rd = read_reg(bytecode, &mut pc)?;
                 let ch_idx = read_u8(bytecode, &mut pc)? as usize;
                 let r_elem = read_reg(bytecode, &mut pc)?;
-                let ch = prior_channels
-                    .get(ch_idx)
-                    .ok_or(VmError::InvalidChannelAccess)?;
-                let elem =
-                    usize::try_from(regs[r_elem]).map_err(|_| VmError::InvalidChannelAccess)?;
-                let off = elem
-                    .checked_mul(2)
-                    .ok_or(VmError::InvalidChannelAccess)?;
-                let end = off.checked_add(2).ok_or(VmError::InvalidChannelAccess)?;
-                let slice = ch.get(off..end).ok_or(VmError::InvalidChannelAccess)?;
-                regs[rd] = i16::from_le_bytes([slice[0], slice[1]]) as i64;
+                let w = if op == 0x22 { 2 } else { 8 };
+                regs[rd] = read_ch_elem(prior_channels, ch_idx, regs[r_elem], w)?;
             }
-            0x23 if is_v2 => {
-                // READ_CH_I64LE rd, ch_idx, r_elem
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ch_idx = read_u8(bytecode, &mut pc)? as usize;
-                let r_elem = read_reg(bytecode, &mut pc)?;
-                let ch = prior_channels
-                    .get(ch_idx)
-                    .ok_or(VmError::InvalidChannelAccess)?;
-                let elem =
-                    usize::try_from(regs[r_elem]).map_err(|_| VmError::InvalidChannelAccess)?;
-                let off = elem
-                    .checked_mul(8)
-                    .ok_or(VmError::InvalidChannelAccess)?;
-                let end = off.checked_add(8).ok_or(VmError::InvalidChannelAccess)?;
-                let slice = ch.get(off..end).ok_or(VmError::InvalidChannelAccess)?;
-                regs[rd] = i64::from_le_bytes([
-                    slice[0], slice[1], slice[2], slice[3], slice[4], slice[5], slice[6], slice[7],
-                ]);
+            0x24 | 0x27 | 0x28 if is_v2 => {
+                let (rd, ra) = read_reg2(bytecode, &mut pc)?;
+                let a = regs[ra];
+                regs[rd] = match op {
+                    0x24 => a.saturating_abs(),
+                    0x27 => fx_exp(a),
+                    _ => fx_ln(a)?,
+                };
             }
-            0x24 if is_v2 => {
-                // ABS rd, ra
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                regs[rd] = regs[ra].saturating_abs();
+            // --- KolVM-CL v0.5 opcodes (v3+) ---
+            0x29 | 0x2A if is_v3 => {
+                let (rd, ra, rb) = read_reg3(bytecode, &mut pc)?;
+                let a = regs[ra];
+                let b = regs[rb];
+                regs[rd] = if op == 0x29 {
+                    (((a as i128) * (b as i128)) >> 64) as i64
+                } else {
+                    (((a as u64 as u128) * (b as u64 as u128)) >> 64) as i64
+                };
             }
-            0x25 if is_v2 => {
-                // MIN rd, ra, rb
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                regs[rd] = regs[ra].min(regs[rb]);
+            0x2B | 0x2C if is_v3 => {
+                let (rd, r_pred, r_ctx) = read_reg3(bytecode, &mut pc)?;
+                let h = host.as_deref_mut().ok_or(VmError::InvalidOpcode(op))?;
+                if op == 0x2B {
+                    let true_x = h.step_pred(regs[r_pred], regs[r_ctx], elem_width)?;
+                    write_elem_le(&mut output, true_x, elem_width, target_output_bytes)?;
+                    regs[rd] = true_x;
+                } else {
+                    regs[rd] = h.step_latent(regs[r_pred], regs[r_ctx])?;
+                }
             }
-            0x26 if is_v2 => {
-                // MAX rd, ra, rb
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                let rb = read_reg(bytecode, &mut pc)?;
-                regs[rd] = regs[ra].max(regs[rb]);
+            0x2D if is_v3 => {
+                let (rd, r_ptr, r_len) = read_reg3(bytecode, &mut pc)?;
+                let ptr = usize::try_from(regs[r_ptr]).map_err(|_| VmError::MemoryOutOfBounds)?;
+                let len = usize::try_from(regs[r_len]).map_err(|_| VmError::DomainError)?;
+                if len == 0 || len > 257 {
+                    return Err(VmError::DomainError);
+                }
+                let end = ptr.checked_add(len).ok_or(VmError::MemoryOutOfBounds)?;
+                let slice = mem.get(ptr..end).ok_or(VmError::MemoryOutOfBounds)?;
+                let h = host.as_deref_mut().ok_or(VmError::InvalidOpcode(0x2D))?;
+                let sym = h.step_dist(slice, output.len())?;
+                if (0..256).contains(&sym) {
+                    write_elem_le(&mut output, sym, 1, target_output_bytes)?;
+                }
+                regs[rd] = sym;
             }
-            0x27 if is_v2 => {
-                // FX_EXP rd, ra
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                regs[rd] = fx_exp(regs[ra]);
-            }
-            0x28 if is_v2 => {
-                // FX_LN rd, ra
-                let rd = read_reg(bytecode, &mut pc)?;
-                let ra = read_reg(bytecode, &mut pc)?;
-                regs[rd] = fx_ln(regs[ra])?;
+            0x2E if is_v3 => {
+                let (rd, ra) = read_reg2(bytecode, &mut pc)?;
+                regs[rd] = (64 - (regs[ra] as u64).leading_zeros()) as i64;
             }
             other => return Err(VmError::InvalidOpcode(other)),
         }
     }
 
-    if output.len() < target_output_bytes {
+    if host.is_none() && output.len() < target_output_bytes {
+        let extra = target_output_bytes - output.len();
+        output
+            .try_reserve_exact(extra)
+            .map_err(|_| VmError::OutputLimitExceeded)?;
         output.resize(target_output_bytes, 0);
     }
 
@@ -977,7 +934,67 @@ impl ProgramBuilder {
         self
     }
 
+    pub fn code_push_raw(&mut self, bytes: &[u8]) -> &mut Self {
+        self.code.extend_from_slice(bytes);
+        self
+    }
+
     pub fn build(self) -> Vec<u8> {
         self.code
     }
+}
+
+/// Inspect `KolVM` bytecode to classify closed-loop instruction usage:
+/// `0` = open-loop only, `1` = `STEP_PRED (0x2B)`, `2` = `STEP_LATENT (0x2C)`, `3` = `STEP_DIST (0x2D)`.
+pub fn detect_closed_loop_kind(code: &[u8]) -> u8 {
+    let mut pc = 0usize;
+    let mut kind = 0u8;
+    while pc < code.len() {
+        let op = code[pc];
+        pc += 1;
+        match op {
+            0x00 => {}
+            0x01 => {
+                pc = pc.saturating_add(1);
+                if decode_i64(code, &mut pc).is_err() {
+                    break;
+                }
+            }
+            0x02 | 0x10 | 0x11 | 0x12 | 0x18 | 0x19 | 0x24 | 0x27 | 0x28 | 0x2E => {
+                pc = pc.saturating_add(2);
+            }
+            0x03..=0x0F | 0x13 | 0x14 | 0x1C | 0x1D | 0x1F | 0x22 | 0x23 | 0x25 | 0x26 | 0x29
+            | 0x2A => {
+                pc = pc.saturating_add(3);
+            }
+            0x2B => {
+                kind = 1;
+                pc = pc.saturating_add(3);
+            }
+            0x2C => {
+                kind = 2;
+                pc = pc.saturating_add(3);
+            }
+            0x2D => {
+                kind = 3;
+                pc = pc.saturating_add(3);
+            }
+            0x15 => {
+                if decode_i32(code, &mut pc).is_err() {
+                    break;
+                }
+            }
+            0x16 | 0x17 => {
+                pc = pc.saturating_add(1);
+                if decode_i32(code, &mut pc).is_err() {
+                    break;
+                }
+            }
+            0x1A | 0x1B | 0x1E | 0x20 | 0x21 => {
+                pc = pc.saturating_add(1);
+            }
+            _ => break,
+        }
+    }
+    kind
 }
