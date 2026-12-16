@@ -1,14 +1,14 @@
 {
   "experiment_id": "EXP-026_executive_verdict_closure",
-  "elapsed_ms": 375.91,
+  "elapsed_ms": 469.56,
   "all_gates_passed": true,
   "tcb_and_zero_domain_audit": {
     "passed": true,
     "c_wasm_minimal_bytes": 99369,
     "c_wasm_minimal_kib": 97.04,
     "c_wasm_minimal_under_100kib": true,
-    "c_wasm_full_bytes": 176349,
-    "c_wasm_full_kib": 172.22,
+    "c_wasm_full_bytes": 177115,
+    "c_wasm_full_kib": 172.96,
     "kol_core_no_std": true,
     "kol_core_forbid_unsafe": true,
     "kol_core_zero_fpu": true,
@@ -31,8 +31,8 @@
       "evidence": [
         "EXP-018",
         "EXP-019",
-        "EXP-024 (196.4x O(1) point lookup)",
-        "Wasm32 SIMD128 391.7 MB/s >= 150 MB/s"
+        "EXP-024 (O(1) 16MiB point lookup)",
+        "Wasm32 SIMD128 >= 150 MB/s"
       ]
     },
     "wall_3_two_part_mdl_parameter_tax": {
@@ -53,16 +53,17 @@
     },
     "wall_5_storage_only_vs_executable_data": {
       "status": "CLOSED",
-      "mechanism": "Pushdown queries + Progressive lossy-to-lossless + Conditional Delta K(y|x) + Live h_x(alpha) Web Explorer",
+      "mechanism": "Pushdown queries + Wire-truncated Progressive Streaming + Conditional Delta K(y|x) + Live h_x(alpha) Web Explorer",
       "evidence": [
-        "EXP-024: 12/12 sparse anomalies, 196.42x O(1) 16MiB lookup, 789.6x Stage-0 preview -> SHA-256 bit-exact, K(y|x) up to 2.37x vs zstd --patch-from + crypto traps"
+        "EXP-024: 12/12 sparse anomalies, 131.66x O(1) 16MiB lookup, wire-truncated Stage 0..100 SparseRlePatch + honest full-res bit-plane preview on monolithic rANS, K(y|x) up to 2.37x vs zstd --patch-from + crypto traps"
       ],
       "gate_passed": true
     }
   },
   "phase4_gates": {
     "exp022_axis_a_chudnovsky_call_ret": {
-      "passed": true,
+      "call_ret_ops_reduction_verified": true,
+      "tier1_500b_aspirational_met": false,
       "archive_bytes": 6510,
       "residual_bytes": 0,
       "fuel_ops": 589295751,
@@ -83,8 +84,9 @@
     },
     "exp024_beyond_storage": {
       "passed": true,
-      "o1_point_lookup_speedup_x": 196.42,
+      "o1_point_lookup_speedup_x": 131.66,
       "sparse_anomalies_exact": true,
+      "progressive_wire_truncation_verified": true,
       "progressive_monotonic_and_exact": true,
       "conditional_delta_geo_mean_vs_zstd_patch": 1.309,
       "conditional_delta_crypto_traps_ok": true

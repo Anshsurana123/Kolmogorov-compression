@@ -36,6 +36,11 @@ pub struct ProgressiveStage {
     pub total_archive_bytes: usize,
     pub original_size: usize,
     pub sha256_verified: bool,
+    /// `true` iff this stage decodes strictly from a wire prefix of `bytes_transmitted` bytes
+    /// (Stage 0 program-only, `SparseRlePatch` prefix, `KolVec` checkpoint prefix, or Stage 100).
+    /// `false` for monolithic rANS/CL/BB-ANS intermediate stages `1..=99` where the full residual
+    /// payload is decoded before MSB-to-LSB bit-plane visualization (`bytes_transmitted == archive.len()`).
+    pub wire_progressive: bool,
     pub output: Vec<u8>,
 }
 
@@ -162,6 +167,7 @@ pub fn decode_progressive(
             total_archive_bytes: archive.len(),
             original_size: sum.original_size as usize,
             sha256_verified: true,
+            wire_progressive: true,
             output: out,
         });
     }
@@ -185,6 +191,7 @@ pub fn decode_progressive(
             total_archive_bytes: archive.len(),
             original_size: sum.original_size as usize,
             sha256_verified: true,
+            wire_progressive: false,
             output: out,
         });
     }
@@ -271,10 +278,12 @@ pub fn decode_progressive(
     };
 
     let mut bytes_tx = pos; // Header + tier + lift schema bytes
+    let mut wire_progressive = true;
     let mut channels_out: Vec<Vec<u8>> = Vec::with_capacity(num_channels);
     let mut widths: Vec<u8> = Vec::with_capacity(num_channels);
 
-    for _ in 0..num_channels {
+    for ch_idx in 0..num_channels {
+        let ch_hdr_start = pos;
         let ch_len = usize::try_from(
             decode_u64(archive, &mut pos).map_err(|_| ArchiveError::TruncatedPayload)?,
         )
@@ -291,9 +300,24 @@ pub fn decode_progressive(
             decode_u64(archive, &mut pos).map_err(|_| ArchiveError::TruncatedPayload)?,
         )
         .map_err(|_| ArchiveError::TruncatedPayload)?;
-        let res = take_sl(archive, &mut pos, res_len)?;
+        let ch_meta_and_prog_bytes = pos.saturating_sub(ch_hdr_start);
+        bytes_tx = bytes_tx.saturating_add(ch_meta_and_prog_bytes);
 
-        bytes_tx = bytes_tx.saturating_add(4 + prog_len);
+        // Allow genuine truncated wire prefixes on the last/only channel when Stage 0 (`residual_pct == 0`)
+        // or when streaming prefix-decodable codecs (`SparseRlePatch`, `KolVec`).
+        let is_last_ch = ch_idx + 1 == num_channels;
+        let can_use_prefix = residual_pct == 0
+            || (is_last_ch && (codec == ResidualCodec::SparseRlePatch || codec.is_kolvec()));
+        let res: &[u8] = if can_use_prefix {
+            let avail = archive.len().saturating_sub(pos);
+            let take_n = res_len.min(avail);
+            let sl = &archive[pos..pos + take_n];
+            pos = pos.saturating_add(take_n);
+            sl
+        } else {
+            take_sl(archive, &mut pos, res_len)?
+        };
+
         widths.push(elem_width);
 
         let w = elem_width as usize;
@@ -313,7 +337,7 @@ pub fn decode_progressive(
 
         let ch_buf = if codec.is_kolvec() {
             if residual_pct == 0 {
-                // Stage 0: zero-residual preview (first element carry or zeroed prediction)
+                // Stage 0: zero-residual preview (0 residual bytes required on the wire)
                 vec![0u8; ch_len]
             } else {
                 let tbl = parse_checkpoint_table(res, n_elems).map_err(|_| ArchiveError::SizeMismatch)?;
@@ -338,26 +362,25 @@ pub fn decode_progressive(
                 })?;
                 let mut buf = sl;
                 buf.resize(ch_len, 0);
-                let ck_bytes: usize = tbl.entries[..take_ck]
-                    .iter()
-                    .map(|e| e.stream_end.saturating_sub(e.stream_start))
-                    .sum();
-                bytes_tx = bytes_tx.saturating_add(ck_bytes.min(res_len));
+                // Exact wire prefix up to end of `take_ck`-th checkpoint payload
+                let ck_prefix_end = tbl.entries[take_ck - 1].stream_end;
+                bytes_tx = bytes_tx.saturating_add(ck_prefix_end.min(res.len()));
                 buf
             }
         } else if codec == ResidualCodec::SparseRlePatch {
-            // Stage 0: 0 residual bytes; Stages 1..99: apply prefix `residual_pct%` of sparse patches!
+            // Stage 0: 0 residual bytes; Stages 1..99: apply prefix `residual_pct%` of sparse patches
+            // directly from the wire prefix (works even if `archive` is truncated at `bytes_tx`!).
             let mut pred = execute_vm_versioned(prog, ch_len, &channels_out, vm_lim, version)?.output;
             if residual_pct > 0 && !res.is_empty() {
-                let byte_cap = ((res_len * (residual_pct as usize) + 99) / 100).min(res_len);
-                bytes_tx = bytes_tx.saturating_add(byte_cap);
+                let target_cap = ((res_len * (residual_pct as usize) + 99) / 100).min(res.len());
                 let mut rpos = 0usize;
                 let mut idx = 0usize;
-                while rpos < byte_cap {
+                let mut consumed = 0usize;
+                while rpos < target_cap {
                     let prev_pos = rpos;
                     let Ok(run_u) = decode_u64(res, &mut rpos) else { break; };
                     let Ok(zz) = decode_u64(res, &mut rpos) else { break; };
-                    if rpos > byte_cap && prev_pos > 0 {
+                    if rpos > target_cap && prev_pos > 0 {
                         break;
                     }
                     let Ok(run) = usize::try_from(run_u) else { break; };
@@ -370,7 +393,9 @@ pub fn decode_progressive(
                     let d = zigzag_decode_i64(zz);
                     write_le(&mut pred, off, elem_width, cur.wrapping_add(d));
                     idx = next_i + 1;
+                    consumed = rpos;
                 }
+                bytes_tx = bytes_tx.saturating_add(consumed);
             }
             pred
         } else if codec.is_bbans() {
@@ -381,13 +406,15 @@ pub fn decode_progressive(
                 )?
                 .output
             } else {
+                // Monolithic LIFO rANS stream requires the full residual payload before bit-plane preview.
+                wire_progressive = false;
                 let (full, _) = decode_bb_ans_channel(prog, res, ch_len, elem_width, &channels_out, vm_lim)?;
                 let mut zh = ZeroResidualHost;
                 let pred = execute_vm_closed_loop_versioned(
                     prog, ch_len, elem_width, &channels_out, vm_lim, version, &mut zh,
                 )?
                 .output;
-                bytes_tx = bytes_tx.saturating_add((res_len * (residual_pct as usize) + 99) / 100);
+                bytes_tx = bytes_tx.saturating_add(res.len());
                 apply_bitplane_refinement(&pred, &full, elem_width, residual_pct)
             }
         } else if codec.is_closed_loop() {
@@ -399,6 +426,8 @@ pub fn decode_progressive(
             if residual_pct == 0 {
                 pred
             } else {
+                // Monolithic closed-loop rANS/range stream requires full residual payload before bit-plane preview.
+                wire_progressive = false;
                 let full = if codec == ResidualCodec::ClRangeDist {
                     let mut d = ClRangeDistDec::new(res)?;
                     let o = execute_vm_closed_loop_versioned(
@@ -420,19 +449,20 @@ pub fn decode_progressive(
                     d.finish(&mut o)?;
                     o
                 };
-                bytes_tx = bytes_tx.saturating_add((res_len * (residual_pct as usize) + 99) / 100);
+                bytes_tx = bytes_tx.saturating_add(res.len());
                 apply_bitplane_refinement(&pred, &full, elem_width, residual_pct)
             }
         } else {
-            // Open-loop v1/v2/v5 channel: Stage 0 runs ONLY the program (`0` residual bytes!),
-            // Stages 1..99 apply progressive MSB-to-LSB bit-plane residual refinement!
+            // Open-loop v1/v2/v5 channel: Stage 0 runs ONLY the program (`0` residual bytes on the wire!).
+            // Stages 1..99 on monolithic rANS/Zstd decode full residual before MSB-to-LSB bit-plane visualization.
             let pred = execute_vm_versioned(prog, ch_len, &channels_out, vm_lim, version)?.output;
             if residual_pct == 0 || codec == ResidualCodec::ExactZero {
                 pred
             } else {
+                wire_progressive = false;
                 let mut full = pred.clone();
                 decode_and_apply_residual(&mut full, codec, res, elem_width)?;
-                bytes_tx = bytes_tx.saturating_add((res_len * (residual_pct as usize) + 99) / 100);
+                bytes_tx = bytes_tx.saturating_add(res.len());
                 apply_bitplane_refinement(&pred, &full, elem_width, residual_pct)
             }
         };
@@ -484,6 +514,7 @@ pub fn decode_progressive(
         total_archive_bytes: archive.len(),
         original_size,
         sha256_verified: false,
+        wire_progressive,
         output: out,
     })
 }

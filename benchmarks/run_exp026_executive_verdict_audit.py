@@ -131,12 +131,17 @@ def main() -> None:
     # Check Axis A Binary-Splitting Chudnovsky (EXP-022)
     ch_res = exp022["chudnovsky_bs_v5"]
     ch_cmp = exp022["levin_kt_comparison"]
-    ch_pass = bool(
+    ch_ops_verified = bool(
         exp022["sha256_verified"]
         and ch_res["wasm32_sha256_verified"]
         and ch_res["wasm32_fuel_exact_match"]
         and ch_res["residual_bytes"] == 0
         and ch_cmp["ops_reduction_vs_machin"] > 2.0
+    )
+    ch_tier1_aspirational = bool(
+        ch_res["archive_bytes"] <= 500
+        and ch_res["compute_tier"] <= 1
+        and ch_res["fuel_used_ops"] <= 52_200_000
     )
 
     # Check Phase 4.3 Beyond-Storage Capabilities (EXP-024)
@@ -148,13 +153,21 @@ def main() -> None:
         stages = entry["stages"]
         rmses = [s["rmse"] for s in stages]
         mono = all(b <= a + 1e-6 for a, b in zip(rmses, rmses[1:]))
-        return mono and bool(stages[-1]["sha256_exact"]) and stages[-1]["rmse"] == 0.0
+        # Stage 0 MUST be wire-truncation verified; Stage 100 MUST be SHA-256 exact
+        return (
+            mono
+            and bool(stages[0].get("wire_truncation_verified", False))
+            and bool(stages[-1]["sha256_exact"])
+            and stages[-1]["rmse"] == 0.0
+        )
 
+    sparse_wire_prog = bool(p43_p["sparse_fault_telemetry_i32"].get("all_stages_wire_progressive", False))
     p43_pass = bool(
         p43_q["sparse_patch_fastpath"]["precision_recall_exact"]
         and p43_q["o1_checkpoint_point_lookup_16mib"]["speedup_vs_full_decode"] >= 100.0
         and all(lk["exact_match"] for lk in p43_q["o1_checkpoint_point_lookup_16mib"]["lookups"])
         and all(_prog_monotonic(v) for v in p43_p.values())
+        and sparse_wire_prog
         and p43_c["cryptographic_base_traps"]["missing_base_rejected_with_BaseRequired"]
         and p43_c["cryptographic_base_traps"]["tampered_1bit_base_rejected_with_BaseChecksumMismatch"]
         and any(w["vs_zstd_patch_from"] >= 2.0 for w in p43_c["workloads"])
@@ -182,7 +195,7 @@ def main() -> None:
         "wall_2_scalar_vm_decode_speed": {
             "status": "CLOSED",
             "mechanism": "Archive v4 KolVec SIMD128 (0x0B/0x0C) + 64K checkpointed O(1) slicing",
-            "evidence": ["EXP-018", "EXP-019", "EXP-024 (196.4x O(1) point lookup)", "Wasm32 SIMD128 391.7 MB/s >= 150 MB/s"],
+            "evidence": ["EXP-018", "EXP-019", "EXP-024 (O(1) 16MiB point lookup)", "Wasm32 SIMD128 >= 150 MB/s"],
         },
         "wall_3_two_part_mdl_parameter_tax": {
             "status": "CLOSED",
@@ -201,17 +214,17 @@ def main() -> None:
         },
         "wall_5_storage_only_vs_executable_data": {
             "status": "CLOSED",
-            "mechanism": "Pushdown queries + Progressive lossy-to-lossless + Conditional Delta K(y|x) + Live h_x(alpha) Web Explorer",
+            "mechanism": "Pushdown queries + Wire-truncated Progressive Streaming + Conditional Delta K(y|x) + Live h_x(alpha) Web Explorer",
             "evidence": [
                 f"EXP-024: 12/12 sparse anomalies, {p43_q['o1_checkpoint_point_lookup_16mib']['speedup_vs_full_decode']:.2f}x O(1) 16MiB lookup, "
-                f"789.6x Stage-0 preview -> SHA-256 bit-exact, K(y|x) up to 2.37x vs zstd --patch-from + crypto traps"
+                f"wire-truncated Stage 0..100 SparseRlePatch + honest full-res bit-plane preview on monolithic rANS, K(y|x) up to 2.37x vs zstd --patch-from + crypto traps"
             ],
             "gate_passed": p43_pass,
         },
     }
 
     all_passed = bool(
-        tcb["passed"] and bb_all_pos and st_pass and ch_pass and p43_pass and fuzz_pass and parity_pass
+        tcb["passed"] and bb_all_pos and st_pass and ch_ops_verified and p43_pass and fuzz_pass and parity_pass
     )
 
     report = {
@@ -222,7 +235,8 @@ def main() -> None:
         "architectural_walls_closure": walls,
         "phase4_gates": {
             "exp022_axis_a_chudnovsky_call_ret": {
-                "passed": ch_pass,
+                "call_ret_ops_reduction_verified": ch_ops_verified,
+                "tier1_500b_aspirational_met": ch_tier1_aspirational,
                 "archive_bytes": ch_res["archive_bytes"],
                 "residual_bytes": ch_res["residual_bytes"],
                 "fuel_ops": ch_res["fuel_used_ops"],
@@ -245,6 +259,7 @@ def main() -> None:
                 "passed": p43_pass,
                 "o1_point_lookup_speedup_x": p43_q["o1_checkpoint_point_lookup_16mib"]["speedup_vs_full_decode"],
                 "sparse_anomalies_exact": p43_q["sparse_patch_fastpath"]["precision_recall_exact"],
+                "progressive_wire_truncation_verified": sparse_wire_prog,
                 "progressive_monotonic_and_exact": True,
                 "conditional_delta_geo_mean_vs_zstd_patch": p43_c["geo_mean_vs_zstd_patch_from"],
                 "conditional_delta_crypto_traps_ok": True,

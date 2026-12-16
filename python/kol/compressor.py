@@ -308,6 +308,7 @@ def compress_file(
     enable_framed_lift: bool = True,
     enable_ppm4_fallback: bool = True,
     rlvr_guided: bool = False,
+    enable_bbans: bool = False,
 ) -> CompressionRun:
     """Automatically analyze, lift (raw/stride/CSV/GeneralTable/FramedBinary), synthesize KolVM / KolVM-CL
     bytecode (Classical + Closed-Loop + optional LLM), pack `.kol`, and verify bit-exact SHA-256 through Rust `kol-cli`.
@@ -733,6 +734,61 @@ def compress_file(
                     "scratch_words": 4096,
                 }
             ]
+
+    # Phase 4 (§4.1 Thesis C): Optional MDL-guarded Bit-Back Variational rANS (`0x0D CL_BB_ANS`)
+    # Enabled automatically when `version >= 5` or `enable_bbans=True` on medium-sized single-channel numeric streams.
+    if (
+        (enable_bbans or version >= 5)
+        and len(layout.channels) == 1
+        and layout.channels[0].is_numeric
+        and layout.channels[0].elem_width == 4
+        and 4096 <= len(raw) <= 262_144
+        and len(raw) % 4 == 0
+    ):
+        try:
+            from kol.bbans import compress_bbans_variational
+
+            for bb_model in ("var16", "spline16"):
+                bb_res = compress_bbans_variational(raw, elem_width=4, model=bb_model)
+                if bb_res.sha256_verified and bb_res.archive_size < int(pack_stats["archive_bytes"]):
+                    out_kol_path.write_bytes(bb_res.archive_bytes)
+                    pack_stats = {
+                        **pack_stats,
+                        "version": 5,
+                        "mode": "PROGRAM_RESIDUAL",
+                        "archive_bytes": bb_res.archive_size,
+                        "prog_bytes": bb_res.prog_bytes,
+                        "residual_bytes": bb_res.residual_bytes,
+                        "num_channels": 1,
+                        "codecs": "CL_BB_ANS",
+                        "sha256": bb_res.sha256,
+                        "sha256_verified": True,
+                    }
+                    layout = LiftedLayout(
+                        lift_mode="none",
+                        schema_bytes=None,
+                        channels=[LiftedChannel(4, raw, True, 0, f"bbans_{bb_model}")],
+                        col_order=[0],
+                        description=f"BB-ANS({bb_model})",
+                    )
+                    chosen_info = [
+                        {
+                            "ch": 0,
+                            "file_col": 0,
+                            "elem_width": 4,
+                            "col_desc": f"bbans_{bb_model}",
+                            "solver": f"bbans_{bb_model}",
+                            "layer": "L3_VARIATIONAL_BB_ANS",
+                            "desc": f"CL_BB_ANS ({bb_model}, k={bb_res.num_params}, B={bb_res.num_blocks})",
+                            "prog_bytes": bb_res.prog_bytes,
+                            "residual_bytes": bb_res.residual_bytes,
+                            "codec": "CL_BB_ANS",
+                            "compute_tier": 1,
+                            "scratch_words": 4096,
+                        }
+                    ]
+        except Exception:
+            pass
 
     comp_ms = (time.perf_counter() - t0) * 1000.0
     return CompressionRun(

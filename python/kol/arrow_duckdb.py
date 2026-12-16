@@ -167,7 +167,10 @@ def kolvec_pack_table(
             [(w, 0) for w in widths],
         )
 
-    # Synthesize best KolVec v4 program per column
+    # Synthesize best KolVec v4 program per column (races Delta-1, Delta-2, Q12 AR(2)/Diff-AR(2),
+    # Cross-Channel FIR, and zero-FPU VSTEP_LATENT_F64 by L1 log-bit innovation proxy!)
+    from kol.cl_solvers import _fit_lpc_q12_py
+
     prog_hexes: list[str] = []
     latents_bytes: list[Optional[bytes]] = []
     for col_i, (arr, w) in enumerate(zip(col_arrays, widths)):
@@ -181,11 +184,55 @@ def kolvec_pack_table(
             else:
                 prog = build_kolvec_delta1_prog()
         else:
-            # Choose between Delta-1 and Delta-2 by L1 innovation MAD (O(N) fast check)
             af = arr[: min(n_rows, 8192)].astype(np.float64)
-            d1_mad = float(np.mean(np.log2(1.0 + np.abs(np.diff(af))))) if af.size >= 4 else 1e9
-            d2_mad = float(np.mean(np.log2(1.0 + np.abs(np.diff(af, n=2))))) if af.size >= 8 else 1e9
-            prog = build_kolvec_delta2_prog() if d2_mad < d1_mad - 0.15 else build_kolvec_delta1_prog()
+            best_score = float(np.mean(np.log2(1.0 + np.abs(np.diff(af))))) if af.size >= 4 else 1e9
+            prog = build_kolvec_delta1_prog()
+            if af.size >= 8:
+                d2_score = float(np.mean(np.log2(1.0 + np.abs(np.diff(af, n=2)))))
+                if d2_score < best_score - 0.08:
+                    best_score = d2_score
+                    prog = build_kolvec_delta2_prog()
+            # Race Q12 AR(2) & DC-invariant Diff-AR(2) via `VFIR flags=3`
+            if af.size >= 64 and w in (2, 4, 8):
+                for diff_mode in (True, False):
+                    coeffs = _fit_lpc_q12_py(af, 2, diff_mode=diff_mode, robust=False)
+                    if coeffs and len(coeffs) == 2:
+                        q0, q1 = coeffs
+                        pred_ar = ((2048 + q0 * af[1:-1] + q1 * af[:-2]) / 4096.0)
+                        ar_score = float(np.mean(np.log2(1.0 + np.abs(af[2:] - np.rint(pred_ar)))))
+                        if ar_score < best_score - 0.05:
+                            best_score = ar_score
+                            prog = build_kolvec_ar_prog(coeffs)
+            # Race Cross-Channel Fixed-Point FIR (`VFIR flags=2`) against prior integer columns
+            if af.size >= 64 and col_i > 0 and w in (2, 4, 8):
+                y_sub = af
+                y_std = float(np.std(y_sub))
+                if y_std > 1e-6:
+                    for p_i in range(col_i):
+                        if col_arrays[p_i].dtype == np.float64:
+                            continue
+                        pw = widths[p_i]
+                        if pw not in (1, 2, 4, 8):
+                            continue
+                        x_sub = col_arrays[p_i][: af.size].astype(np.float64)
+                        x_std = float(np.std(x_sub))
+                        if x_std <= 1e-6:
+                            continue
+                        xm = float(np.mean(x_sub))
+                        ym = float(np.mean(y_sub))
+                        cov = float(np.mean((x_sub - xm) * (y_sub - ym)))
+                        corr = abs(cov / (x_std * y_std))
+                        if corr >= 0.80:
+                            slope = cov / (x_std * x_std)
+                            intercept = ym - slope * xm
+                            c_q12 = int(round(slope * 4096.0))
+                            b_q12 = int(round(intercept * 4096.0))
+                            if abs(c_q12) <= 1 << 24 and abs(b_q12) <= 1 << 40:
+                                pred_f = ((x_sub.astype(np.int64) * c_q12 + b_q12) >> 12).astype(np.float64)
+                                fir_score = float(np.mean(np.log2(1.0 + np.abs(y_sub - pred_f))))
+                                if fir_score < best_score - 0.10:
+                                    best_score = fir_score
+                                    prog = build_kolvec_cross_fir_prog(p_i, pw, c_q12, b_q12)
         prog_hexes.append(prog.hex())
         latents_bytes.append(lat_b)
 

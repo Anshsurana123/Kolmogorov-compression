@@ -816,13 +816,14 @@ fn cmd_progressive(in_path: &str, pct: u8, out_path: &str, limits: DecompressLim
         process::exit(1);
     });
     println!(
-        "{{\"ok\":true,\"residual_pct\":{},\"bytes_transmitted\":{},\"total_archive_bytes\":{},\"original_size\":{},\"output_bytes\":{},\"sha256_verified\":{},\"elapsed_ms\":{:.4}}}",
+        "{{\"ok\":true,\"residual_pct\":{},\"bytes_transmitted\":{},\"total_archive_bytes\":{},\"original_size\":{},\"output_bytes\":{},\"sha256_verified\":{},\"wire_progressive\":{},\"elapsed_ms\":{:.4}}}",
         st.residual_pct,
         st.bytes_transmitted,
         st.total_archive_bytes,
         st.original_size,
         st.output.len(),
         st.sha256_verified,
+        st.wire_progressive,
         elapsed_ms
     );
 }
@@ -2207,9 +2208,9 @@ fn cmd_fuzz(total_iters: usize, out_json: Option<&str>) {
     if let Some(path) = out_json {
         let mut json = String::new();
         json.push_str("{\n");
-        json.push_str("  \"experiment_id\": \"EXP-012\",\n");
+        json.push_str("  \"experiment_id\": \"EXP-025a\",\n");
         json.push_str("  \"seed\": \"0x20261209CAFEBABE\",\n");
-        json.push_str("  \"opcode_mask\": \"0x2A (all 41 v0.2 opcodes + invalid 0x29)\",\n");
+        json.push_str("  \"opcode_mask\": \"0x46 (all v1-v5 opcodes 0x00..=0x43 + invalid 0x44..0x45)\",\n");
         json.push_str(&format!("  \"canonical_checks_passed\": {},\n", canonical_checks_passed));
         json.push_str(&format!("  \"canonical_checks_total\": {},\n", canonical_checks_total));
         json.push_str(&format!("  \"total_adversarial_inputs\": {},\n", total_iters));

@@ -446,9 +446,11 @@
       const psnr = mse === 0 ? "∞ dB (EXACT)" : (20 * Math.log10(Math.max(1, peak) / rmse)).toFixed(2) + " dB";
       const bwGain = (lastMeta.original_size / Math.max(1, pm.bytes_tx)).toFixed(1) + "×";
 
-      badge.textContent = pm.sha256_verified ? "Stage 100% · SHA-256 EXACT" : `Stage ${pm.pct}% · ${bwGain} Preview Gain`;
+      badge.textContent = pm.sha256_verified
+        ? "Stage 100% · SHA-256 EXACT"
+        : (pm.wire_progressive ? `Stage ${pm.pct}% · ${bwGain} Wire Prefix` : `Stage ${pm.pct}% · Bit-Plane Preview`);
       badge.className = pm.sha256_verified ? "badge badge-ok" : "badge badge-warn";
-      document.getElementById("progTx").textContent = `${fmtBytes(pm.bytes_tx)} / ${fmtBytes(pm.total_bytes)}`;
+      document.getElementById("progTx").textContent = `${fmtBytes(pm.bytes_tx)} / ${fmtBytes(pm.total_bytes)}${pm.wire_progressive ? "" : " (full res)"}`;
       document.getElementById("progPsnr").textContent = mse === 0 ? psnr : `${psnr} (RMSE ${rmse.toFixed(1)})`;
       document.getElementById("progExact").textContent = `${(100 * exactCnt / Math.max(1, n)).toFixed(1)}%`;
       drawProgressiveCanvas(stageOut, lastDecodedBytes, ew);

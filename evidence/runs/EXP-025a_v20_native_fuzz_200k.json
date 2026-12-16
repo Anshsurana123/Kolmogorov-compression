@@ -1,14 +1,14 @@
 {
-  "experiment_id": "EXP-012",
+  "experiment_id": "EXP-025a",
   "seed": "0x20261209CAFEBABE",
-  "opcode_mask": "0x2A (all 41 v0.2 opcodes + invalid 0x29)",
+  "opcode_mask": "0x46 (all v1-v5 opcodes 0x00..=0x43 + invalid 0x44..0x45)",
   "canonical_checks_passed": 18,
   "canonical_checks_total": 18,
   "total_adversarial_inputs": 200000,
   "archive_mutation_inputs": 100000,
   "raw_vm_bytecode_inputs": 100000,
-  "elapsed_ms": 921.89,
-  "inputs_per_sec": 216945,
+  "elapsed_ms": 1211.09,
+  "inputs_per_sec": 165140,
   "panics": 0,
   "silent_checksum_bypasses": 0,
   "archive_trap_histogram": {

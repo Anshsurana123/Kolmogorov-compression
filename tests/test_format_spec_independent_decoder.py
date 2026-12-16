@@ -1588,6 +1588,12 @@ def decode_kol_independent(archive: bytes, base_x: bytes | None = None) -> bytes
                     prog, res, ch_len, w, channels, scratch_words
                 )
                 channels.append(ch_out)
+            elif codec in (11, 12):  # 0x0B VEC_RANS8 / 0x0C VEC_BITPACK (Archive v4+ KolVec)
+                assert ver >= 4
+                ch_out = _decode_kolvec_channel_independent(
+                    prog, codec == 12, res, ch_len, w, channels
+                )
+                channels.append(ch_out)
             elif codec in (8, 9, 10):
                 assert ver >= 3
                 if codec == 10:
@@ -1887,3 +1893,509 @@ def test_clean_room_spec_decoder_matches_rust_v5_archives(tmp_path: Path):
     tampered[0] ^= 0x01
     with pytest.raises(ValueError, match="BaseChecksumMismatch"):
         decode_kol_independent(arc_c, base_x=bytes(tampered))
+
+
+# ==================== CLEAN-ROOM ARCHIVE v4 KOLVEC DECODER (`0x0B`/`0x0C`, `0x30..=0x3B`) ====================
+
+def _i64(v: int) -> int:
+    v &= 0xFFFFFFFFFFFFFFFF
+    return v - 0x10000000000000000 if v >= 0x8000000000000000 else v
+
+
+def _kolvec_wrap_w(v: int, w: int) -> int:
+    if w == 1:
+        v &= 0xFF
+        return v - 0x100 if v >= 0x80 else v
+    if w == 2:
+        v &= 0xFFFF
+        return v - 0x10000 if v >= 0x8000 else v
+    if w == 4:
+        v &= 0xFFFFFFFF
+        return v - 0x100000000 if v >= 0x80000000 else v
+    return _i64(v)
+
+
+def _kolvec_zz_dec(u: int, w: int) -> int:
+    assert w in (1, 2, 4, 8)
+    if w < 8:
+        assert u <= (1 << (8 * w)) - 1
+    return (u >> 1) ^ -(u & 1)
+
+
+def _kolvec_rational_to_f64_bits(num: int, den: int) -> int:
+    """Clean-room pure-integer IEEE-754 binary64 round-to-nearest-even matching `kolvec.rs`."""
+    if num == 0 or den == 0:
+        return 0
+    sign = (1 << 63) if num < 0 else 0
+    a = abs(num)
+    d = den
+    e = a.bit_length() - d.bit_length()
+    if e >= 0:
+        if a < (d << e):
+            e -= 1
+    else:
+        if (a << (-e)) < d:
+            e -= 1
+    biased_exp = e + 1023
+    if biased_exp <= 0:
+        return sign
+    if biased_exp >= 2047:
+        return sign | (0x7FF << 52)
+    shift = 52 - e
+    if shift >= 0:
+        num_s = a << shift
+        q, rem = divmod(num_s, d)
+        d_eff = d
+    else:
+        d_eff = d << (-shift)
+        q, rem = divmod(a, d_eff)
+    twice_rem = rem << 1
+    if twice_rem > d_eff or (twice_rem == d_eff and (q & 1) == 1):
+        q += 1
+    exp_u = biased_exp
+    if q >= (1 << 53):
+        q >>= 1
+        exp_u += 1
+        if exp_u >= 2047:
+            return sign | (0x7FF << 52)
+    return sign | (exp_u << 52) | (q & 0x000F_FFFF_FFFF_FFFF)
+
+
+def _kolvec_apply_exceptions(exc_slice: bytes, out_chunk: bytearray, elem_count: int, w: int) -> None:
+    pos = 0
+    n_exc, pos = _dec_u64(exc_slice, pos)
+    assert n_exc <= elem_count
+    idx = 0
+    for _ in range(n_exc):
+        gap, pos = _dec_u64(exc_slice, pos)
+        idx += gap
+        assert idx < elem_count
+        raw_b = exc_slice[pos : pos + w]
+        assert len(raw_b) == w
+        pos += w
+        out_chunk[idx * w : idx * w + w] = raw_b
+        idx += 1
+    assert pos == len(exc_slice), "Trailing bytes in KolVec exception slice"
+
+
+class _KolVecRans8Dec:
+    def __init__(self, payload: bytes, n: int, w: int):
+        self.w = w
+        pos = 0
+        flags = payload[pos]
+        pos += 1
+        assert flags in (0, 1)
+        if n == 0:
+            assert pos == len(payload)
+            self.empty = True
+            return
+        self.empty = False
+        active = payload[pos] + 1
+        pos += 1
+        freqs = [0] * 256
+        prev_s = -1
+        for _ in range(active):
+            gap = payload[pos]
+            pos += 1
+            sym = prev_s + 1 + gap
+            fm1, pos = _dec_u64(payload, pos)
+            freqs[sym] = fm1 + 1
+            prev_s = sym
+        assert sum(freqs) == 4096
+        self.sym_freq = freqs
+        self.sym_start = [0] * 256
+        self.slot_to_sym = [0] * 4096
+        acc = 0
+        for s in range(256):
+            f = freqs[s]
+            self.sym_start[s] = acc
+            for sl in range(acc, acc + f):
+                self.slot_to_sym[sl] = s
+            acc += f
+        self.states = list(struct.unpack_from("<8I", payload, pos))
+        pos += 32
+        for st in self.states:
+            assert st >= (1 << 23)
+        s_len, pos = _dec_u64(payload, pos)
+        self.stream = payload[pos : pos + s_len]
+        assert len(self.stream) == s_len
+        pos += s_len
+        self.spos = 0
+        if w > 1:
+            e_len, pos = _dec_u64(payload, pos)
+            self.escapes = payload[pos : pos + e_len]
+            assert len(self.escapes) == e_len
+            pos += e_len
+        else:
+            self.escapes = b""
+        self.epos = 0
+        if flags & 1:
+            self.exc_slice = payload[pos:]
+        else:
+            assert pos == len(payload)
+            self.exc_slice = b""
+
+    def decode_block(self, cnt: int) -> list[int]:
+        out = [0] * 64
+        RANS_L = 1 << 23
+        for j in range(cnt):
+            lane = j & 7
+            s = self.states[lane]
+            slot = s & 0xFFF
+            sym = self.slot_to_sym[slot]
+            ns = self.sym_freq[sym] * (s >> 12) + (slot - self.sym_start[sym])
+            while ns < RANS_L:
+                ns = (ns << 8) | self.stream[self.spos]
+                self.spos += 1
+            self.states[lane] = ns
+            if self.w > 1 and sym == 255:
+                extra, self.epos = _dec_u64(self.escapes, self.epos)
+                u = extra + 255
+            else:
+                u = sym
+            out[j] = _kolvec_zz_dec(u, self.w)
+        return out
+
+    def finish(self, out_chunk: bytearray, elem_count: int) -> None:
+        if self.empty:
+            return
+        assert self.spos == len(self.stream) and self.epos == len(self.escapes)
+        for st in self.states:
+            assert st == (1 << 23)
+        if self.exc_slice:
+            _kolvec_apply_exceptions(self.exc_slice, out_chunk, elem_count, self.w)
+
+
+class _KolVecBitpackDec:
+    def __init__(self, payload: bytes, w: int):
+        self.w = w
+        self.data = payload
+        flags = payload[0]
+        assert flags in (0, 1)
+        self.has_exc = bool(flags & 1)
+        self.pos = 1
+
+    def decode_block(self, cnt: int) -> list[int]:
+        bw = self.data[self.pos]
+        self.pos += 1
+        assert bw <= self.w * 8
+        out = [0] * 64
+        if bw == 0:
+            return out
+        nbytes = (cnt * bw + 7) // 8
+        sl = self.data[self.pos : self.pos + nbytes]
+        assert len(sl) == nbytes
+        self.pos += nbytes
+        mask = (1 << bw) - 1
+        raw_int = int.from_bytes(sl, "little")
+        for j in range(cnt):
+            u = (raw_int >> (j * bw)) & mask
+            out[j] = _kolvec_zz_dec(u, self.w)
+        # Canonical check: trailing padding bits MUST be zero
+        assert (raw_int >> (cnt * bw)) == 0, "Non-zero trailing padding bits in VEC_BITPACK"
+        return out
+
+    def finish(self, out_chunk: bytearray, elem_count: int) -> None:
+        if self.has_exc:
+            _kolvec_apply_exceptions(self.data[self.pos :], out_chunk, elem_count, self.w)
+        else:
+            assert self.pos == len(self.data)
+
+
+def _decode_kolvec_channel_independent(
+    bytecode: bytes,
+    is_bitpack: bool,
+    res_bytes: bytes,
+    ch_len: int,
+    elem_width: int,
+    prior_channels: list[bytes],
+) -> bytes:
+    """Clean-room independent Archive v4 `KolVec` decoder matching `spec/FORMAT.md` §3 (`0x0B`/`0x0C`, `0x30..=0x3B`)."""
+    assert elem_width in (1, 2, 4, 8) and ch_len % elem_width == 0
+    total_elems = ch_len // elem_width
+    pos = 0
+    ckpt_block_elems, pos = _dec_u64(res_bytes, pos)
+    num_ckpts, pos = _dec_u64(res_bytes, pos)
+    if total_elems == 0:
+        assert num_ckpts == 0 and pos == len(res_bytes)
+        return b""
+    assert ckpt_block_elems > 0 and num_ckpts == (total_elems + ckpt_block_elems - 1) // ckpt_block_elems
+    meta = []
+    tot_payload = 0
+    for _ in range(num_ckpts):
+        clen, pos = _dec_u64(res_bytes, pos)
+        carry_len = res_bytes[pos]
+        pos += 1
+        assert carry_len <= 8
+        carry = [0] * 8
+        for k in range(carry_len):
+            carry[k], pos = _dec_i64(res_bytes, pos)
+        tot_payload += clen
+        meta.append((clen, carry, carry_len))
+    assert pos + tot_payload == len(res_bytes)
+
+    fmt_write = {1: "<b", 2: "<h", 4: "<i", 8: "<q"}[elem_width]
+    full_out = bytearray()
+    cur_off = pos
+    for ck_idx, (clen, carry, carry_len) in enumerate(meta):
+        elem_start = ck_idx * ckpt_block_elems
+        elem_count = min(ckpt_block_elems, total_elems - elem_start)
+        chunk_stream = res_bytes[cur_off : cur_off + clen]
+        cur_off += clen
+
+        dec = _KolVecBitpackDec(chunk_stream, elem_width) if is_bitpack else _KolVecRans8Dec(chunk_stream, elem_count, elem_width)
+        vregs = [[0] * 64 for _ in range(8)]
+        sregs = [0] * 16
+        for k in range(carry_len):
+            sregs[8 + k] = carry[k]
+        out_chunk = bytearray(elem_count * elem_width)
+
+        pc = 0
+        block_off = 0
+        while pc < len(bytecode):
+            op = bytecode[pc]
+            pc += 1
+            if op == 0x00:
+                break
+            elif op == 0x01:
+                rd = bytecode[pc]; pc += 1
+                imm, pc = _dec_i64(bytecode, pc)
+                sregs[rd] = imm
+            elif op == 0x30:  # VLOAD_IOTA
+                vd, rb, rs = bytecode[pc], bytecode[pc + 1], bytecode[pc + 2]; pc += 3
+                step = sregs[rs]
+                base = _i64(sregs[rb] + _i64((elem_start + block_off) * step))
+                vregs[vd] = [_i64(base + j * step) for j in range(64)]
+            elif op == 0x31:  # VBROADCAST
+                vd, rv = bytecode[pc], bytecode[pc + 1]; pc += 2
+                vregs[vd] = [sregs[rv]] * 64
+            elif 0x32 <= op <= 0x36:
+                vd, va = bytecode[pc], bytecode[pc + 1]; pc += 2
+                if op == 0x35:
+                    ma = bytecode[pc]; pc += 1
+                    mode, amt = ma >> 6, ma & 63
+                    vb = 0
+                elif op == 0x36:
+                    vb, mode = bytecode[pc], bytecode[pc + 1]; pc += 2
+                    amt = 0
+                else:
+                    vb = bytecode[pc]; pc += 1
+                    mode, amt = 0, 0
+                a, b = vregs[va], vregs[vb]
+                dst = [0] * 64
+                for j in range(64):
+                    if op == 0x32:
+                        dst[j] = _i64(a[j] + b[j])
+                    elif op == 0x33:
+                        dst[j] = _i64(a[j] - b[j])
+                    elif op == 0x34:
+                        dst[j] = _i64(a[j] * b[j])
+                    elif op == 0x35:
+                        if mode == 0:
+                            dst[j] = _i64(a[j] << amt)
+                        elif mode == 1:
+                            dst[j] = a[j] >> amt
+                        else:
+                            dst[j] = _i64((a[j] & 0xFFFFFFFFFFFFFFFF) >> amt)
+                    else:
+                        if mode == 0:
+                            dst[j] = _i64(a[j] ^ b[j])
+                        elif mode == 1:
+                            dst[j] = _i64(a[j] & b[j])
+                        else:
+                            dst[j] = _i64(a[j] | b[j])
+                vregs[vd] = dst
+            elif op == 0x37:  # VFIR
+                vd, flags = bytecode[pc], bytecode[pc + 1]; pc += 2
+                cnt = min(64, elem_count - block_off)
+                assert cnt > 0
+                if flags == 0:
+                    res_b = dec.decode_block(cnt)
+                    prev = sregs[8]
+                    for j in range(cnt):
+                        prev = _kolvec_wrap_w(prev + res_b[j], elem_width)
+                        vregs[vd][j] = prev
+                        struct.pack_into(fmt_write, out_chunk, (block_off + j) * elem_width, prev)
+                    sregs[8] = prev
+                elif flags == 1:
+                    res_b = dec.decode_block(cnt)
+                    x1, x2 = sregs[8], sregs[9]
+                    for j in range(cnt):
+                        pred = _i64(2 * x1 - x2)
+                        cur = _kolvec_wrap_w(pred + res_b[j], elem_width)
+                        vregs[vd][j] = cur
+                        struct.pack_into(fmt_write, out_chunk, (block_off + j) * elem_width, cur)
+                        x2, x1 = x1, cur
+                    sregs[8], sregs[9] = x1, x2
+                elif flags == 2:
+                    order, shift = bytecode[pc], bytecode[pc + 1]; pc += 2
+                    bias, pc = _dec_i64(bytecode, pc)
+                    acc = [bias] * 64
+                    for _ in range(order):
+                        ch_i, ch_w = bytecode[pc], bytecode[pc + 1]; pc += 2
+                        coeff, pc = _dec_i64(bytecode, pc)
+                        pch = prior_channels[ch_i]
+                        p_fmt = {1: "<B", 2: "<h", 4: "<i", 8: "<q"}[ch_w]
+                        for j in range(cnt):
+                            pv = struct.unpack_from(p_fmt, pch, (elem_start + block_off + j) * ch_w)[0]
+                            acc[j] = _i64(acc[j] + _i64(pv * coeff))
+                    vregs[vd] = [acc[j] >> shift for j in range(64)]
+                elif flags == 3:
+                    order, shift = bytecode[pc], bytecode[pc + 1]; pc += 2
+                    taps = [struct.unpack_from("<h", bytecode, pc + 2 * k)[0] for k in range(order)]
+                    pc += 2 * order
+                    res_b = dec.decode_block(cnt)
+                    half = (1 << (shift - 1)) if shift > 0 else 0
+                    for j in range(cnt):
+                        s = half
+                        for k in range(order):
+                            s += taps[k] * sregs[8 + k]
+                        pred = _i64(s >> shift)
+                        cur = _kolvec_wrap_w(pred + res_b[j], elem_width)
+                        vregs[vd][j] = cur
+                        struct.pack_into(fmt_write, out_chunk, (block_off + j) * elem_width, cur)
+                        for k in range(order - 1, 0, -1):
+                            sregs[8 + k] = sregs[8 + k - 1]
+                        sregs[8] = cur
+                else:
+                    raise AssertionError(f"Invalid VFIR flags {flags}")
+            elif op == 0x38:  # VREAD_CH
+                vd, ch_i, ch_w = bytecode[pc], bytecode[pc + 1], bytecode[pc + 2]; pc += 3
+                cnt = min(64, elem_count - block_off)
+                pch = prior_channels[ch_i]
+                p_fmt = {1: "<B", 2: "<h", 4: "<i", 8: "<q"}[ch_w]
+                for j in range(cnt):
+                    vregs[vd][j] = struct.unpack_from(p_fmt, pch, (elem_start + block_off + j) * ch_w)[0]
+                for j in range(cnt, 64):
+                    vregs[vd][j] = 0
+            elif op == 0x39:  # VSTEP_PRED
+                vd, vp = bytecode[pc], bytecode[pc + 1]; pc += 2
+                cnt = min(64, elem_count - block_off)
+                res_b = dec.decode_block(cnt)
+                for j in range(cnt):
+                    cur = _kolvec_wrap_w(vregs[vp][j] + res_b[j], elem_width)
+                    vregs[vd][j] = cur
+                    struct.pack_into(fmt_write, out_chunk, (block_off + j) * elem_width, cur)
+            elif op == 0x3A:  # VSTEP_LATENT_F64
+                assert elem_width == 8
+                vd, vp_raw, rm, rdiv, ro = bytecode[pc : pc + 5]; pc += 5
+                mul_c, div_c, off_c = sregs[rm], sregs[rdiv], sregs[ro]
+                assert div_c > 0
+                cnt = min(64, elem_count - block_off)
+                res_b = dec.decode_block(cnt)
+                if vp_raw == 0xFF:
+                    prev = sregs[8]
+                    for j in range(cnt):
+                        prev = _i64(prev + res_b[j])
+                        vregs[vd][j] = prev
+                        bits = _kolvec_rational_to_f64_bits(mul_c * prev + off_c, div_c)
+                        struct.pack_into("<Q", out_chunk, (block_off + j) * 8, bits)
+                    sregs[8] = prev
+                else:
+                    for j in range(cnt):
+                        z = _i64(vregs[vp_raw][j] + res_b[j])
+                        vregs[vd][j] = z
+                        bits = _kolvec_rational_to_f64_bits(mul_c * z + off_c, div_c)
+                        struct.pack_into("<Q", out_chunk, (block_off + j) * 8, bits)
+            elif op == 0x3B:  # VLOOP_END
+                rel, pc = _dec_i32(bytecode, pc)
+                block_off += min(64, elem_count - block_off)
+                if block_off < elem_count:
+                    pc = pc + rel
+            else:
+                raise AssertionError(f"Unknown KolVec opcode 0x{op:02x}")
+
+        assert block_off == elem_count
+        dec.finish(out_chunk, elem_count)
+        full_out.extend(out_chunk)
+    return bytes(full_out)
+
+
+def test_clean_room_spec_decoder_matches_rust_v4_kolvec_archives(tmp_path: Path):
+    """Verify clean-room independent Python decoder reconstructs ALL Archive v4 `KolVec` features:
+    64K multi-checkpoint tables, `0x0B VEC_RANS8`, `0x0C VEC_BITPACK`, `VFIR` (Delta-1/Delta-2/AR(p)/Cross-FIR),
+    `VLOAD_IOTA`+`VBITOP`, and zero-FPU `VSTEP_LATENT_F64` with sparse exceptions!
+    """
+    import math
+    from kol.arrow_duckdb import (
+        build_kolvec_ar_prog,
+        build_kolvec_cross_fir_prog,
+        build_kolvec_delta1_prog,
+        build_kolvec_delta2_prog,
+        kolvec_pack_table,
+    )
+    from kol.asm import encode_i32, encode_i64
+
+    rng = np.random.default_rng(20260410)
+
+    # 1. Multi-checkpoint (> 65,536 elems = 2 checkpoints!) mixed i32 + f64 (with exception!) FramedBinary table
+    n = 70_000
+    c_i32 = np.cumsum(rng.integers(-8, 9, size=n)).astype("<i4")
+    c_f64 = np.round(20.0 + 5.0 * np.sin(np.arange(n) * 0.002), 2).astype("<f8")
+    c_f64[1234] = math.pi  # Force non-lattice exception patch!
+    c_f64[66000] = math.e  # Force exception in checkpoint #1!
+    kol_tbl = tmp_path / "v4_multi_ckpt_tbl.kol"
+    kolvec_pack_table([c_i32, c_f64], kol_tbl)
+    arc_tbl = kol_tbl.read_bytes()
+    assert arc_tbl[4] == 4
+    expected_tbl = np.empty((n, 12), dtype=np.uint8)
+    expected_tbl[:, 0:4] = np.frombuffer(c_i32.tobytes(), dtype=np.uint8).reshape(n, 4)
+    expected_tbl[:, 4:12] = np.frombuffer(c_f64.tobytes(), dtype=np.uint8).reshape(n, 8)
+    assert decode_kol_independent(arc_tbl) == expected_tbl.tobytes()
+
+    # 2. Vector ALU (`VLOAD_IOTA` + `VSHIFT` + `VBITOP XOR` + `VSTEP_PRED`) + Q12 AR(2) + Cross-Channel FIR!
+    n2 = 4096
+    idx = np.arange(n2, dtype=np.int64)
+    y_xor = (((idx * 13) ^ (idx >> 2)) + rng.integers(-2, 3, size=n2)).astype("<i4")
+    b = bytearray()
+    b.extend((0x01, 0)); b.extend(encode_i64(0))
+    b.extend((0x01, 1)); b.extend(encode_i64(13))
+    b.extend((0x01, 2)); b.extend(encode_i64(1))
+    lp = len(b)
+    b.extend((0x30, 0, 0, 1))        # VLOAD_IOTA v0 = 13*i
+    b.extend((0x30, 1, 0, 2))        # VLOAD_IOTA v1 = i
+    b.extend((0x35, 1, 1, (1 << 6) | 2))  # VSHIFT v1 = v1 >> 2 (arith)
+    b.extend((0x36, 2, 0, 1, 0))     # VBITOP XOR v2 = v0 ^ v1
+    b.extend((0x39, 3, 2))           # VSTEP_PRED v3, v2
+    b.append(0x3B); b.extend(encode_i32(lp - (len(b) + 1)))
+    b.append(0x00)
+    in_xor = tmp_path / "v4_xor.bin"
+    kol_xor = tmp_path / "v4_xor.kol"
+    in_xor.write_bytes(y_xor.tobytes())
+    pack_file(in_xor, kol_xor, "none", [(4, bytes(b))], version=4, allow_zstd=False)
+    assert decode_kol_independent(kol_xor.read_bytes()) == y_xor.tobytes()
+
+    # 3. 2-channel FixedStride: ch0 = Q12 AR(2) (`VFIR flags=3`), ch1 = Cross-Channel FIR (`VFIR flags=2`)!
+    y0 = np.zeros(n2, dtype=np.int64)
+    for i in range(2, n2):
+        y0[i] = ((6144 * y0[i - 1] - 2048 * y0[i - 2] + 2048) >> 12) + int(rng.integers(-5, 6))
+    y0_i32 = y0.astype("<i4")
+    y1_i32 = ((y0 * 3) + 100 + rng.integers(-3, 4, size=n2)).astype("<i4")
+    raw_2ch = np.column_stack([y0_i32, y1_i32]).tobytes()
+    in_2ch = tmp_path / "v4_2ch_ar_fir.bin"
+    kol_2ch = tmp_path / "v4_2ch_ar_fir.kol"
+    in_2ch.write_bytes(raw_2ch)
+    pack_file(
+        in_2ch,
+        kol_2ch,
+        "stride",
+        [
+            (4, build_kolvec_ar_prog([6144, -2048])),
+            (4, build_kolvec_cross_fir_prog(0, 4, 3 * 4096, 100 * 4096)),
+        ],
+        version=4,
+        allow_zstd=False,
+    )
+    assert decode_kol_independent(kol_2ch.read_bytes()) == raw_2ch
+
+    # 4. Delta-2 (`VFIR flags=1`) triggering `0x0C VEC_BITPACK` (tiny uniform residuals)
+    y_d2 = (np.arange(n2, dtype=np.int64) ** 2 // 100 + rng.integers(-1, 2, size=n2)).astype("<i4")
+    in_d2 = tmp_path / "v4_d2.bin"
+    kol_d2 = tmp_path / "v4_d2.kol"
+    in_d2.write_bytes(y_d2.tobytes())
+    pack_file(in_d2, kol_d2, "none", [(4, build_kolvec_delta2_prog())], version=4, allow_zstd=False)
+    assert decode_kol_independent(kol_d2.read_bytes()) == y_d2.tobytes()
+    # Also test Delta-1 explicitly
+    kol_d1 = tmp_path / "v4_d1.kol"
+    pack_file(in_d2, kol_d1, "none", [(4, build_kolvec_delta1_prog())], version=4, allow_zstd=False)
+    assert decode_kol_independent(kol_d1.read_bytes()) == y_d2.tobytes()

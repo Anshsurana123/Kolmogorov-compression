@@ -220,11 +220,12 @@ def run_part2_progressive_streaming() -> dict[str, Any]:
 
     with tempfile.TemporaryDirectory(prefix="kol_exp024_p_") as d:
         tp = Path(d)
-        # Workload 1: Sparse-patch signal (linear trajectory + 400 localized bursts)
+        # Workload 1: True wire-progressive SparseRlePatch telemetry (linear trajectory + 60 localized faults)
+        # Uses SPARSE_RLE_PATCH so BOTH Stage 0 and Stages 10..75 decode strictly from truncated wire prefixes!
         n = 16_384
         y_sp = (5000 + 2 * np.arange(n, dtype=np.int64)).astype(np.int32)
-        burst_pos = rng.choice(n, size=400, replace=False)
-        y_sp[burst_pos] += rng.integers(-800, 800, size=400).astype(np.int32)
+        burst_pos = rng.choice(n, size=60, replace=False)
+        y_sp[burst_pos] += rng.integers(-800, 800, size=60).astype(np.int32)
         in_sp = tp / "prog_sparse.bin"
         kol_sp = tp / "prog_sparse.v5.kol"
         in_sp.write_bytes(y_sp.astype("<i4").tobytes())
@@ -235,7 +236,8 @@ def run_part2_progressive_streaming() -> dict[str, Any]:
         pb.label("done").halt()
         st_sp = pack_file(in_sp, kol_sp, "none", [(4, pb.build())], version=5, allow_zstd=False)
 
-        # Workload 2: Noisy harmonic oscillator (closed-loop / bit-plane progressive)
+        # Workload 2: Noisy harmonic oscillator (Stage 0 = true wire-progressive program preview;
+        # Stages 10..75 on monolithic rANS = honest post-decode bit-plane preview requiring full residual)
         t = np.arange(n, dtype=np.float64)
         y_osc = np.round(4000.0 * np.sin(2.0 * math.pi * t / 128.0) + rng.normal(0, 45.0, n)).astype(np.int32)
         in_osc = tp / "prog_osc.bin"
@@ -249,6 +251,7 @@ def run_part2_progressive_streaming() -> dict[str, Any]:
         ]:
             raw_bytes = ref_arr.astype("<i4").tobytes()
             ref_sha = hashlib.sha256(raw_bytes).hexdigest()
+            full_arc_bytes = kol_path.read_bytes()
             stages = []
             for pct in [0, 10, 25, 50, 75, 100]:
                 dec_f = tp / f"{label}_{pct}.bin"
@@ -259,19 +262,35 @@ def run_part2_progressive_streaming() -> dict[str, Any]:
                 got_arr = np.frombuffer(got_bytes, dtype="<i4")
                 exact_pct = round(100.0 * float(np.mean(got_arr == ref_arr)), 2)
                 sha_exact = hashlib.sha256(got_bytes).hexdigest() == ref_sha
-                if pct == 100:
+                bytes_tx = int(meta["bytes_transmitted"])
+                wire_prog = bool(meta["wire_progressive"])
+                # Prove genuine wire truncation: if `wire_progressive` is True (and pct < 100),
+                # decoding ONLY `&archive[..bytes_tx]` MUST produce identical bytes without reading the rest!
+                wire_trunc_verified = False
+                if wire_prog and pct < 100:
+                    trunc_kol = tp / f"{label}_{pct}_trunc.kol"
+                    trunc_out = tp / f"{label}_{pct}_trunc.bin"
+                    trunc_kol.write_bytes(full_arc_bytes[:bytes_tx])
+                    decode_progressive(trunc_kol, pct, trunc_out)
+                    assert trunc_out.read_bytes() == got_bytes, (
+                        f"Wire-truncation mismatch on {label} pct={pct} bytes_tx={bytes_tx}!"
+                    )
+                    wire_trunc_verified = True
+                elif pct == 100:
                     assert sha_exact, f"Stage 100 must be 100% SHA-256 bit-exact for {label}!"
+                    wire_trunc_verified = True
                 stages.append({
                     "residual_pct": pct,
-                    "bytes_needed": int(meta.get("bytes_needed", int(st["header_bytes"]) + int(st["prog_bytes"]))),
+                    "bytes_transmitted": bytes_tx,
+                    "wire_progressive": wire_prog,
+                    "wire_truncation_verified": wire_trunc_verified,
                     "rmse": _rmse(ref_arr, got_arr),
                     "psnr_db": _psnr_db(ref_arr, got_arr),
                     "exact_elems_pct": exact_pct,
                     "sha256_exact": sha_exact,
                     "decode_ms": round(ms, 3),
                 })
-            # Stage 0 preview bytes = header + program (0 residual bytes!)
-            stage0_bytes = int(st["header_bytes"]) + int(st["prog_bytes"])
+            stage0_bytes = int(stages[0]["bytes_transmitted"])
             out[label] = {
                 "raw_bytes": len(raw_bytes),
                 "archive_bytes": int(st["archive_bytes"]),
@@ -280,12 +299,14 @@ def run_part2_progressive_streaming() -> dict[str, Any]:
                 "codecs": st["codecs"],
                 "stage0_preview_bytes": stage0_bytes,
                 "stage0_bandwidth_gain_vs_raw": round(len(raw_bytes) / max(1, stage0_bytes), 1),
+                "all_stages_wire_progressive": all(s["wire_progressive"] for s in stages),
                 "stages": stages,
             }
             print(
-                f"  [{label}] Stage0={stage0_bytes} B ({len(raw_bytes)/stage0_bytes:.0f}x preview gain, "
-                f"PSNR={stages[0]['psnr_db']} dB, {stages[0]['exact_elems_pct']}% exact) -> "
-                f"Stage50(PSNR={stages[3]['psnr_db']} dB) -> Stage100(RMSE={stages[-1]['rmse']}, SHA256={stages[-1]['sha256_exact']})"
+                f"  [{label}] codec={st['codecs']} Stage0={stage0_bytes} B ({len(raw_bytes)/stage0_bytes:.0f}x preview gain, "
+                f"wire_trunc_ok={stages[0]['wire_truncation_verified']}, PSNR={stages[0]['psnr_db']} dB) -> "
+                f"Stage50(tx={stages[3]['bytes_transmitted']} B, wire={stages[3]['wire_progressive']}, PSNR={stages[3]['psnr_db']} dB) -> "
+                f"Stage100(tx={stages[-1]['bytes_transmitted']} B, RMSE={stages[-1]['rmse']}, SHA256={stages[-1]['sha256_exact']})"
             )
     return out
 

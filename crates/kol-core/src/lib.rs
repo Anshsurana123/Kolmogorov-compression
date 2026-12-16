@@ -1869,8 +1869,12 @@ mod tests {
         // 3. Progressive decoding: Stage 0 (program-only, 0 residual bytes!) -> Stage 50 -> Stage 100 (SHA-256!)
         let st0 = decode_progressive(&arc, 0, DecompressLimits::default()).unwrap();
         assert!(!st0.sha256_verified);
+        assert!(st0.wire_progressive);
         assert_eq!(st0.output.len(), raw.len());
         assert!(st0.bytes_transmitted < arc.len());
+        // Verify genuine wire truncation: Stage 0 succeeds using ONLY `&arc[..st0.bytes_transmitted]`!
+        let st0_trunc = decode_progressive(&arc[..st0.bytes_transmitted], 0, DecompressLimits::default()).unwrap();
+        assert_eq!(st0_trunc.output, st0.output);
         // Stage 0 matches 3,997 / 4,000 elements (99.925% exact!) from ~90 bytes!
         let mut exact0 = 0usize;
         for i in 0..n {
@@ -1881,6 +1885,9 @@ mod tests {
         assert_eq!(exact0, n - 3);
 
         let st50 = decode_progressive(&arc, 50, DecompressLimits::default()).unwrap();
+        assert!(st50.wire_progressive);
+        let st50_trunc = decode_progressive(&arc[..st50.bytes_transmitted], 50, DecompressLimits::default()).unwrap();
+        assert_eq!(st50_trunc.output, st50.output);
         let mut exact50 = 0usize;
         for i in 0..n {
             if st50.output[i * 4..(i + 1) * 4] == raw[i * 4..(i + 1) * 4] {
@@ -1891,6 +1898,7 @@ mod tests {
 
         let st100 = decode_progressive(&arc, 100, DecompressLimits::default()).unwrap();
         assert!(st100.sha256_verified);
+        assert!(st100.wire_progressive);
         assert_eq!(st100.output, raw);
     }
 }

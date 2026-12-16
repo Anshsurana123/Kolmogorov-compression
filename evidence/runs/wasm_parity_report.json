@@ -1,8 +1,8 @@
 {
   "wasm_minimal_bytes": 99369,
   "wasm_minimal_kib": 97.04,
-  "wasm_full_bytes": 176349,
-  "wasm_full_kib": 172.22,
+  "wasm_full_bytes": 177115,
+  "wasm_full_kib": 172.96,
   "wasm_binary_bytes": 99369,
   "wasm_binary_kb": 97.04,
   "node_version": "v24.13.0",
@@ -18,8 +18,8 @@
       "wasm32_sha256": "4cc07036dc4a87894917dfb3b043f9b210beb0f1ec439222d4e73b5c6b74965c",
       "bit_exact_match": true,
       "disasm_channels": 1,
-      "wasm_ms": 15.545,
-      "wasm_mb_s": 7.58,
+      "wasm_ms": 22.002,
+      "wasm_mb_s": 5.35,
       "total_fuel": 220392
     },
     {
@@ -32,8 +32,8 @@
       "wasm32_sha256": "85e10eb9ff24d1e79c0cb67220828cac4f5e9cdb02b2aa358c09e2cebd94d968",
       "bit_exact_match": true,
       "disasm_channels": 1,
-      "wasm_ms": 92.544,
-      "wasm_mb_s": 0.17,
+      "wasm_ms": 104.476,
+      "wasm_mb_s": 0.15,
       "total_fuel": 6707140
     },
     {
@@ -46,8 +46,8 @@
       "wasm32_sha256": "b6fcfeb98acb50e5681a702e8369b798847c33c255ef3dbd519f86f468ff8721",
       "bit_exact_match": true,
       "disasm_channels": 1,
-      "wasm_ms": 4.179,
-      "wasm_mb_s": 45.64,
+      "wasm_ms": 5.842,
+      "wasm_mb_s": 32.65,
       "total_fuel": 250006
     },
     {
@@ -60,8 +60,8 @@
       "wasm32_sha256": "5c45a0a0d475ca9dcaceb9ab8a22e5a452a4d44dd64a47b230e476ba92aceffb",
       "bit_exact_match": true,
       "disasm_channels": 1,
-      "wasm_ms": 7989.913,
-      "wasm_mb_s": 0.01,
+      "wasm_ms": 9586.462,
+      "wasm_mb_s": 0,
       "total_fuel": 589295751
     },
     {
@@ -74,8 +74,8 @@
       "wasm32_sha256": "7ddabcdab4ea348dfe6308d2320d70507b3b776f9e8f7bf157317db91aee1fea",
       "bit_exact_match": true,
       "disasm_channels": 7,
-      "wasm_ms": 77.004,
-      "wasm_mb_s": 5,
+      "wasm_ms": 67.977,
+      "wasm_mb_s": 5.66,
       "total_fuel": 2581157
     },
     {
@@ -88,8 +88,8 @@
       "wasm32_sha256": "7ddabcdab4ea348dfe6308d2320d70507b3b776f9e8f7bf157317db91aee1fea",
       "bit_exact_match": true,
       "disasm_channels": 7,
-      "wasm_ms": 27.716,
-      "wasm_mb_s": 13.88,
+      "wasm_ms": 28.203,
+      "wasm_mb_s": 13.64,
       "total_fuel": 35054
     },
     {
@@ -102,8 +102,8 @@
       "wasm32_sha256": "a82b08dd979eb4c8d0627625504e305afd15126717f11afa4580f0da8c16626e",
       "bit_exact_match": true,
       "disasm_channels": 2,
-      "wasm_ms": 91.588,
-      "wasm_mb_s": 0.94,
+      "wasm_ms": 66.804,
+      "wasm_mb_s": 1.28,
       "total_fuel": 3869885
     },
     {
@@ -116,8 +116,8 @@
       "wasm32_sha256": "48837d49f4f3859ea8e5fb7d73422281e806f3ddb010452367bb826064fa1c1a",
       "bit_exact_match": true,
       "disasm_channels": 4,
-      "wasm_ms": 16.687,
-      "wasm_mb_s": 11.43,
+      "wasm_ms": 18.747,
+      "wasm_mb_s": 10.17,
       "total_fuel": 400042
     },
     {
@@ -130,8 +130,8 @@
       "wasm32_sha256": "f49f1feb5a459fde89057bb31f95875b8fc8420c6a400631468a3cdb40111027",
       "bit_exact_match": true,
       "disasm_channels": 5,
-      "wasm_ms": 7.333,
-      "wasm_mb_s": 12.82,
+      "wasm_ms": 15.184,
+      "wasm_mb_s": 6.19,
       "total_fuel": 211271
     },
     {
@@ -144,8 +144,8 @@
       "wasm32_sha256": "dd8b1d1ab2f7ebf6ede1b86e293906f86703b100509993e329c640404e580ea1",
       "bit_exact_match": true,
       "disasm_channels": 5,
-      "wasm_ms": 25.347,
-      "wasm_mb_s": 7.52,
+      "wasm_ms": 34.653,
+      "wasm_mb_s": 5.5,
       "total_fuel": 970069
     },
     {
@@ -158,8 +158,8 @@
       "wasm32_sha256": "c5fb7355eb81e60cf3b5741c35e42b468f585c5130e259e4e9e9545f06bc84ad",
       "bit_exact_match": true,
       "disasm_channels": 1,
-      "wasm_ms": 3.558,
-      "wasm_mb_s": 26.81,
+      "wasm_ms": 3.804,
+      "wasm_mb_s": 25.07,
       "total_fuel": 175011
     },
     {
@@ -172,8 +172,8 @@
       "wasm32_sha256": "1ae5b75ddc83878e2658e1189320f9d28ae547ca471905894ac4b1d2191f72e0",
       "bit_exact_match": true,
       "disasm_channels": 1,
-      "wasm_ms": 17.583,
-      "wasm_mb_s": 5.42,
+      "wasm_ms": 26.682,
+      "wasm_mb_s": 3.57,
       "total_fuel": 575024
     },
     {
@@ -186,8 +186,8 @@
       "wasm32_sha256": "b50ac47f5cc7761e43aa889663b4430b978bb1acb02ccc3f45e62e3712c6cc44",
       "bit_exact_match": true,
       "disasm_channels": 0,
-      "wasm_ms": 0.646,
-      "wasm_mb_s": 147.67,
+      "wasm_ms": 0.95,
+      "wasm_mb_s": 100.41,
       "total_fuel": 0
     },
     {
@@ -195,35 +195,35 @@
       "type": "adversarial_trap",
       "trapped": true,
       "error": "Vm(OutOfFuel)",
-      "wasm_ms": 1.186
+      "wasm_ms": 2.07
     },
     {
       "file": "attack_100gb_header_bomb.kol",
       "type": "adversarial_trap",
       "trapped": true,
       "error": "OutputLimitExceeded { declared: 107374182400, limit: 268435456 }",
-      "wasm_ms": 0.003
+      "wasm_ms": 0.006
     },
     {
       "file": "attack_overflow_64.kol",
       "type": "adversarial_trap",
       "trapped": true,
       "error": "TruncatedPayload",
-      "wasm_ms": 0.003
+      "wasm_ms": 0.022
     },
     {
       "file": "attack_overflow_wasm32.kol",
       "type": "adversarial_trap",
       "trapped": true,
       "error": "TruncatedPayload",
-      "wasm_ms": 0.003
+      "wasm_ms": 0.004
     },
     {
       "file": "attack_readch_wasm32.kol",
       "type": "adversarial_trap",
       "trapped": true,
       "error": "Vm(InvalidChannelAccess)",
-      "wasm_ms": 0.014
+      "wasm_ms": 0.019
     }
   ]
 }

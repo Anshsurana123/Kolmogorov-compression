@@ -436,9 +436,14 @@ pub extern "C" fn kol_progressive(residual_pct: u8, max_output_bytes: usize) -> 
                 push_kv_u64(&mut json, ",\"total_bytes\":", stage.total_archive_bytes as u64);
                 push_kv_u64(&mut json, ",\"original_size\":", stage.original_size as u64);
                 json.push_str(if stage.sha256_verified {
-                    ",\"sha256_verified\":true}"
+                    ",\"sha256_verified\":true"
                 } else {
-                    ",\"sha256_verified\":false}"
+                    ",\"sha256_verified\":false"
+                });
+                json.push_str(if stage.wire_progressive {
+                    ",\"wire_progressive\":true}"
+                } else {
+                    ",\"wire_progressive\":false}"
                 });
                 st.out_buf = stage.output;
                 st.meta_buf = json.into_bytes();

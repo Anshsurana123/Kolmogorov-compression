@@ -72,6 +72,36 @@ def polish_kollang_theta(
     for pos in int_positions:
         active_cur[pos] = float(int(round(active_cur[pos])))
 
+    def make_objective(horizon_elems: int):
+        sub_len = horizon_elems * elem_width
+        target_sub = np.frombuffer(ch_bytes[:sub_len], dtype=dtype).astype(np.int64)
+        # BUG-NEW-CODE-15: slice each prior channel by its OWN width (`prior_widths[k]`),
+        # inferring width from `len(p) // n_elems` when caller omits `prior_widths`!
+        prior_sub: list[bytes] = []
+        for k, p in enumerate(prior_bytes):
+            if prior_widths is not None and k < len(prior_widths):
+                pw = int(prior_widths[k])
+                prior_sub.append(p[: min(len(p), horizon_elems * pw)])
+            elif n_elems > 0 and len(p) % n_elems == 0 and (len(p) // n_elems) in (1, 2, 4, 8):
+                pw = len(p) // n_elems
+                prior_sub.append(p[: min(len(p), horizon_elems * pw)])
+            else:
+                prior_sub.append(p)
+
+        def l1_obj(active_params: np.ndarray) -> float:
+            cand_theta = theta_vec.copy()
+            for pos, k in enumerate(indices):
+                cand_theta[k] = float(active_params[pos])
+            try:
+                code = compile_kollang(source, elem_width=elem_width, theta=cand_theta.tolist())
+                pred_raw = predict_channel_bytes(sub_len, code, prior_sub, vm_version=vm_ver)
+                pred_arr = np.frombuffer(pred_raw, dtype=dtype).astype(np.int64)
+                return float(np.mean(np.abs(target_sub - pred_arr)))
+            except Exception:
+                return 1e18
+
+        return l1_obj, target_sub
+
     # Phase 3 Track 3A: Try differentiable Soft-KolVM relaxation FIRST (optimizes 2..500 continuous
     # & relaxed integer parameters in milliseconds with exact analytic MDL entropy gradients!).
     try:
@@ -102,36 +132,6 @@ def polish_kollang_theta(
                 active_cur = cand_active
     except Exception:
         pass
-
-    def make_objective(horizon_elems: int):
-        sub_len = horizon_elems * elem_width
-        target_sub = np.frombuffer(ch_bytes[:sub_len], dtype=dtype).astype(np.int64)
-        # BUG-NEW-CODE-15: slice each prior channel by its OWN width (`prior_widths[k]`),
-        # inferring width from `len(p) // n_elems` when caller omits `prior_widths`!
-        prior_sub: list[bytes] = []
-        for k, p in enumerate(prior_bytes):
-            if prior_widths is not None and k < len(prior_widths):
-                pw = int(prior_widths[k])
-                prior_sub.append(p[: min(len(p), horizon_elems * pw)])
-            elif n_elems > 0 and len(p) % n_elems == 0 and (len(p) // n_elems) in (1, 2, 4, 8):
-                pw = len(p) // n_elems
-                prior_sub.append(p[: min(len(p), horizon_elems * pw)])
-            else:
-                prior_sub.append(p)
-
-        def l1_obj(active_params: np.ndarray) -> float:
-            cand_theta = theta_vec.copy()
-            for pos, k in enumerate(indices):
-                cand_theta[k] = float(active_params[pos])
-            try:
-                code = compile_kollang(source, elem_width=elem_width, theta=cand_theta.tolist())
-                pred_raw = predict_channel_bytes(sub_len, code, prior_sub, vm_version=vm_ver)
-                pred_arr = np.frombuffer(pred_raw, dtype=dtype).astype(np.int64)
-                return float(np.mean(np.abs(target_sub - pred_arr)))
-            except Exception:
-                return 1e18
-
-        return l1_obj, target_sub
 
     budget_left = max(max_evals, 20)
 

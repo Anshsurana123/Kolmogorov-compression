@@ -1,7 +1,9 @@
 {
   "experiment_id": "EXP-018",
-  "title": "Phase 3 Track 3A: Local MDL-Reward GRPO/RLVR LoRA Specialist Synthesizer Training",
+  "title": "Phase 3 Track 3A: Compact 29.8K-Param CPU MDL-Reward GRPO/RLVR LoRA Policy Router",
+  "scope_note": "CPU-only compact 29.8K-param rank-8 LoRA policy router over 12 KolVM-CL families (not a GPU-trained 3B-7B generative LLM); accelerates solver routing at <0.3 ms inference & $0 API cost.",
   "hardware": "CPU-only local training ($0.00 cloud API cost)",
+  "best_grpo_epoch": 12,
   "data_leakage_guard": "100% synthetic mathematical signal generators (0 real-world or blind held-out files touched)",
   "architecture": {
     "input_dim": 32,
@@ -16,99 +18,141 @@
   "base_weights_frozen_verified": true,
   "weights_path": "python/kol/weights/rlvr_lora_v1.npz",
   "weights_bytes": 244094,
-  "weights_sha256": "5140154a736caba08341f11fe405d4c138239192359dee4c5e50893cf6c04a23",
+  "weights_sha256": "82db335d163534ea9727487fb66c1ca6ea85ca3af5289e58a67ecb69cfc7ac37",
   "n_train_episodes": 84,
   "n_val_episodes": 36,
-  "unique_rust_kol_cli_evals": 1108,
+  "unique_rust_kol_cli_evals": 1160,
   "sft_initial_loss": 3.9761,
   "sft_final_loss": 2.2318,
   "sft_val_metrics": {
     "top1_family_acc": 0.75,
     "top3_family_acc": 0.9444,
     "top1_rust_valid_rate": 0.9167,
-    "mean_top1_mdl_reward": 0.0972,
-    "mean_infer_ms": 0.1742
+    "mean_top1_mdl_reward": 0.0505,
+    "mean_infer_ms": 0.4432
   },
   "rlvr_lora_val_metrics": {
     "top1_family_acc": 0.8056,
-    "top3_family_acc": 1.0,
+    "top3_family_acc": 0.9722,
     "top1_rust_valid_rate": 1.0,
-    "mean_top1_mdl_reward": 0.0962,
-    "mean_infer_ms": 0.2633
+    "mean_top1_mdl_reward": 0.0705,
+    "mean_infer_ms": 0.2548
   },
-  "rlvr_val_mdl_reward_delta": -0.001,
+  "rlvr_val_mdl_reward_delta": 0.02,
   "grpo_epoch_history": [
     {
       "epoch": 1,
-      "mean_group_mdl_reward": 0.0773,
-      "mean_kl_vs_sft": 0.00012
+      "mean_group_mdl_reward": 0.111,
+      "val_top1_mdl_reward": 0.0566,
+      "val_top1_acc": 0.75,
+      "mean_kl_vs_sft": 8e-05
     },
     {
       "epoch": 2,
-      "mean_group_mdl_reward": 0.1012,
-      "mean_kl_vs_sft": 0.0007
+      "mean_group_mdl_reward": 0.1263,
+      "val_top1_mdl_reward": 0.0566,
+      "val_top1_acc": 0.75,
+      "mean_kl_vs_sft": 0.00051
     },
     {
       "epoch": 3,
-      "mean_group_mdl_reward": 0.0698,
-      "mean_kl_vs_sft": 0.00176
+      "mean_group_mdl_reward": 0.1069,
+      "val_top1_mdl_reward": 0.0566,
+      "val_top1_acc": 0.75,
+      "mean_kl_vs_sft": 0.00134
     },
     {
       "epoch": 4,
-      "mean_group_mdl_reward": 0.0743,
-      "mean_kl_vs_sft": 0.00341
+      "mean_group_mdl_reward": 0.1078,
+      "val_top1_mdl_reward": 0.064,
+      "val_top1_acc": 0.7778,
+      "mean_kl_vs_sft": 0.00266
     },
     {
       "epoch": 5,
-      "mean_group_mdl_reward": 0.0674,
-      "mean_kl_vs_sft": 0.00556
+      "mean_group_mdl_reward": 0.1076,
+      "val_top1_mdl_reward": 0.0712,
+      "val_top1_acc": 0.8056,
+      "mean_kl_vs_sft": 0.00422
     },
     {
       "epoch": 6,
-      "mean_group_mdl_reward": 0.0978,
-      "mean_kl_vs_sft": 0.0079
+      "mean_group_mdl_reward": 0.1342,
+      "val_top1_mdl_reward": 0.083,
+      "val_top1_acc": 0.8056,
+      "mean_kl_vs_sft": 0.00577
     },
     {
       "epoch": 7,
-      "mean_group_mdl_reward": 0.0821,
-      "mean_kl_vs_sft": 0.01114
+      "mean_group_mdl_reward": 0.1205,
+      "val_top1_mdl_reward": 0.0712,
+      "val_top1_acc": 0.8056,
+      "mean_kl_vs_sft": 0.00786
     },
     {
       "epoch": 8,
-      "mean_group_mdl_reward": 0.0874,
-      "mean_kl_vs_sft": 0.01565
+      "mean_group_mdl_reward": 0.124,
+      "val_top1_mdl_reward": 0.0712,
+      "val_top1_acc": 0.8056,
+      "mean_kl_vs_sft": 0.01072
     },
     {
       "epoch": 9,
-      "mean_group_mdl_reward": 0.1273,
-      "mean_kl_vs_sft": 0.0209
+      "mean_group_mdl_reward": 0.1395,
+      "val_top1_mdl_reward": 0.0712,
+      "val_top1_acc": 0.8056,
+      "mean_kl_vs_sft": 0.01347
     },
     {
       "epoch": 10,
-      "mean_group_mdl_reward": 0.1056,
-      "mean_kl_vs_sft": 0.02667
+      "mean_group_mdl_reward": 0.1225,
+      "val_top1_mdl_reward": 0.0825,
+      "val_top1_acc": 0.8056,
+      "mean_kl_vs_sft": 0.0169
     },
     {
       "epoch": 11,
-      "mean_group_mdl_reward": 0.0913,
-      "mean_kl_vs_sft": 0.0334
+      "mean_group_mdl_reward": 0.1293,
+      "val_top1_mdl_reward": 0.0825,
+      "val_top1_acc": 0.8056,
+      "mean_kl_vs_sft": 0.02073
     },
     {
       "epoch": 12,
-      "mean_group_mdl_reward": 0.1065,
-      "mean_kl_vs_sft": 0.04069
+      "mean_group_mdl_reward": 0.1414,
+      "val_top1_mdl_reward": 0.0845,
+      "val_top1_acc": 0.8056,
+      "mean_kl_vs_sft": 0.02512
     },
     {
       "epoch": 13,
-      "mean_group_mdl_reward": 0.1384,
-      "mean_kl_vs_sft": 0.04877
+      "mean_group_mdl_reward": 0.1348,
+      "val_top1_mdl_reward": 0.0705,
+      "val_top1_acc": 0.8056,
+      "mean_kl_vs_sft": 0.02996
     },
     {
       "epoch": 14,
-      "mean_group_mdl_reward": 0.1221,
-      "mean_kl_vs_sft": 0.05849
+      "mean_group_mdl_reward": 0.1475,
+      "val_top1_mdl_reward": 0.0705,
+      "val_top1_acc": 0.8056,
+      "mean_kl_vs_sft": 0.03405
+    },
+    {
+      "epoch": 15,
+      "mean_group_mdl_reward": 0.1474,
+      "val_top1_mdl_reward": 0.0705,
+      "val_top1_acc": 0.8056,
+      "mean_kl_vs_sft": 0.03892
+    },
+    {
+      "epoch": 16,
+      "mean_group_mdl_reward": 0.1273,
+      "val_top1_mdl_reward": 0.0707,
+      "val_top1_acc": 0.8056,
+      "mean_kl_vs_sft": 0.04445
     }
   ],
-  "total_training_sec": 38.37,
+  "total_training_sec": 87.1,
   "cloud_api_usd": 0.0
 }

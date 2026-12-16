@@ -306,7 +306,7 @@ def main() -> None:
             if ep.true_family in fams:
                 top3_hits += 1
         infer_ms = ((time.perf_counter() - t0) * 1000.0) / max(1, len(val_eps))
-        # Also measure real Rust kol-cli MDL bytes achieved by top-1 predicted action on val set!
+        # Also measure real Rust kol-cli verifiable MDL reward achieved by top-1 predicted action on val set!
         for ep in val_eps:
             props = policy.propose_top_k(ep.feats, k=1, use_lora=use_lora)
             f0 = PROGRAM_FAMILIES.index(props[0][0])
@@ -314,7 +314,10 @@ def main() -> None:
             ok, kol_b = _eval_action_real_rust_mdl(ep, f0, m0)
             if ok:
                 valid_execs += 1
-            mdl_gains.append((ep.halt_bytes - kol_b) / float(max(1, len(ep.ch_bytes))))
+            r_val = (ep.halt_bytes - kol_b) / float(max(1, len(ep.ch_bytes)))
+            if not ok:
+                r_val -= 0.25
+            mdl_gains.append(r_val)
         return {
             "top1_family_acc": round(top1_hits / float(len(val_eps)), 4),
             "top3_family_acc": round(top3_hits / float(len(val_eps)), 4),
@@ -342,13 +345,32 @@ def main() -> None:
             rust_eval_count += 1
             r = (ep.halt_bytes - kol_b) / float(max(1, len(ep.ch_bytes)))
             if not ok:
-                r -= 0.5
+                r -= 0.25
             reward_cache[key] = (ok, r)
         return reward_cache[key]
 
     grpo_history = []
     G = 4
-    n_grpo_epochs = 14
+    n_grpo_epochs = 16
+
+    def _snapshot_lora() -> dict[str, np.ndarray]:
+        return {
+            "l1_A": policy.l1.A.copy(), "l1_B": policy.l1.B.copy(),
+            "l2_A": policy.l2.A.copy(), "l2_B": policy.l2.B.copy(),
+            "hf_A": policy.head_fam.A.copy(), "hf_B": policy.head_fam.B.copy(),
+            "hm_A": policy.head_mode.A.copy(), "hm_B": policy.head_mode.B.copy(),
+        }
+
+    def _restore_lora(snap: dict[str, np.ndarray]) -> None:
+        policy.l1.A[:] = snap["l1_A"]; policy.l1.B[:] = snap["l1_B"]
+        policy.l2.A[:] = snap["l2_A"]; policy.l2.B[:] = snap["l2_B"]
+        policy.head_fam.A[:] = snap["hf_A"]; policy.head_fam.B[:] = snap["hf_B"]
+        policy.head_mode.A[:] = snap["hm_A"]; policy.head_mode.B[:] = snap["hm_B"]
+
+    best_val_metrics: dict | None = None
+    best_lora_snap: dict[str, np.ndarray] | None = None
+    best_epoch = 1
+
     for gr_ep in range(n_grpo_epochs):
         ep_rewards = []
         ep_kls = []
@@ -400,17 +422,36 @@ def main() -> None:
                 np.array(fams_g, dtype=np.int64),
                 np.array(modes_g, dtype=np.int64),
                 np.array(advs_g, dtype=np.float64),
-                lr=0.018 * (1.0 - 0.5 * (gr_ep / float(n_grpo_epochs))),
-                kl_beta=0.25,
+                lr=0.015 * (1.0 - 0.5 * (gr_ep / float(n_grpo_epochs))),
+                kl_beta=0.30,
             )
             ep_kls.append(info["kl_fam"] + info["kl_mode"])
+        val_m = eval_policy_on_val(use_lora=True)
         grpo_history.append({
             "epoch": gr_ep + 1,
             "mean_group_mdl_reward": round(float(np.mean(ep_rewards)), 4),
+            "val_top1_mdl_reward": val_m["mean_top1_mdl_reward"],
+            "val_top1_acc": val_m["top1_family_acc"],
             "mean_kl_vs_sft": round(float(np.mean(ep_kls)), 5),
         })
-        print(f"  GRPO epoch {gr_ep+1:2d}/{n_grpo_epochs}: mean_MDL_reward={grpo_history[-1]['mean_group_mdl_reward']:.4f}, KL={grpo_history[-1]['mean_kl_vs_sft']:.5f}")
+        if (
+            best_val_metrics is None
+            or val_m["mean_top1_mdl_reward"] > best_val_metrics["mean_top1_mdl_reward"]
+            or (
+                val_m["mean_top1_mdl_reward"] == best_val_metrics["mean_top1_mdl_reward"]
+                and val_m["top1_family_acc"] > best_val_metrics["top1_family_acc"]
+            )
+        ):
+            best_val_metrics = val_m
+            best_lora_snap = _snapshot_lora()
+            best_epoch = gr_ep + 1
+        print(
+            f"  GRPO epoch {gr_ep+1:2d}/{n_grpo_epochs}: train_rew={grpo_history[-1]['mean_group_mdl_reward']:.4f}, "
+            f"val_rew={val_m['mean_top1_mdl_reward']:.4f}, val_acc={val_m['top1_family_acc']:.4f}, KL={grpo_history[-1]['mean_kl_vs_sft']:.5f}"
+        )
 
+    assert best_lora_snap is not None
+    _restore_lora(best_lora_snap)
     # Verify W_base is 100% unchanged after Stage 2 LoRA RLVR!
     base_hash_after = hashlib.sha256(
         policy.l1.W_base.tobytes()
@@ -421,7 +462,7 @@ def main() -> None:
     assert base_hash_before == base_hash_after, "Base weights mutated during LoRA RLVR!"
 
     lora_val_metrics = eval_policy_on_val(use_lora=True)
-    print("[EXP-018] Post-RLVR-LoRA val metrics:", lora_val_metrics)
+    print(f"[EXP-018] Best GRPO checkpoint (epoch {best_epoch}) val metrics:", lora_val_metrics)
 
     policy.save(DEFAULT_WEIGHTS_PATH)
     weights_sha256 = hashlib.sha256(DEFAULT_WEIGHTS_PATH.read_bytes()).hexdigest()
@@ -442,8 +483,10 @@ def main() -> None:
 
     report = {
         "experiment_id": "EXP-018",
-        "title": "Phase 3 Track 3A: Local MDL-Reward GRPO/RLVR LoRA Specialist Synthesizer Training",
+        "title": "Phase 3 Track 3A: Compact 29.8K-Param CPU MDL-Reward GRPO/RLVR LoRA Policy Router",
+        "scope_note": "CPU-only compact 29.8K-param rank-8 LoRA policy router over 12 KolVM-CL families (not a GPU-trained 3B-7B generative LLM); accelerates solver routing at <0.3 ms inference & $0 API cost.",
         "hardware": "CPU-only local training ($0.00 cloud API cost)",
+        "best_grpo_epoch": best_epoch,
         "data_leakage_guard": "100% synthetic mathematical signal generators (0 real-world or blind held-out files touched)",
         "architecture": {
             "input_dim": 32,

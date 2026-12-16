@@ -136,3 +136,24 @@ def test_kolvec_v4_arrow_duckdb_o1_slice_and_projection(tmp_path: Path):
     assert abs(float(sql_res["avg_t"][0].as_py()) - float(np.mean(c1[mask]))) < 1e-9
     assert int(sql_res["max_r"][0].as_py()) == int(np.max(c2[mask]))
     assert q_meta["duckdb_sql_ms"] < 500.0
+
+
+def test_polisher_soft_kolvm_warmstart_active():
+    """Regression test: `polish_kollang_theta` MUST invoke `make_objective` after defining it
+    so the Soft-KolVM warm-start is actually verified and accepted (not silently swallowed by UnboundLocalError!)."""
+    from kol.polisher import polish_kollang_theta
+
+    t = np.arange(512, dtype=np.float64)
+    y = np.rint(500.0 + 300.0 * np.sin(0.03 * t + 0.7)).astype("<i4")
+    src = (
+        "# theta_init = [450.0, 250.0, 0.031, 0.5]\n"
+        "for i in range(N):\n"
+        "    emit(theta[0] + (fx_mul(FX(theta[1]), fx_sin(fx_mul(FX(theta[2]), FX(i)) + FX(theta[3]))) >> 32))\n"
+    )
+    # With max_evals=1 (so post-warmstart Nelder-Mead cannot rescue a broken warm-start!),
+    # Soft-KolVM warm-start alone must recover parameters near [500, 300, 0.03, 0.7].
+    res = polish_kollang_theta(src, y.tobytes(), elem_width=4, max_evals=1, allow_zstd=False)
+    assert abs(res.theta_opt[0] - 500.0) <= 5.0, f"Soft-KolVM warm-start not applied: {res.theta_opt}"
+    assert abs(res.theta_opt[1] - 300.0) <= 10.0, f"Soft-KolVM warm-start not applied: {res.theta_opt}"
+    assert abs(res.theta_opt[2] - 0.03) <= 0.002, f"Soft-KolVM warm-start not applied: {res.theta_opt}"
+    assert abs(res.theta_opt[3] - 0.7) <= 0.08, f"Soft-KolVM warm-start not applied: {res.theta_opt}"

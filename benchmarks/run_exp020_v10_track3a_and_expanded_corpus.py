@@ -82,7 +82,8 @@ def _build_modern_workloads(work_dir: Path) -> list[dict]:
     p_bf16.write_bytes(bf16_u16.tobytes())
     items.append({
         "name": "ai_llm_weights_bf16_256k",
-        "category": "AI / BF16 LLM Weights",
+        "category": "AI / BF16 LLM Weights (Synthetic Gaussian + Outliers)",
+        "data_provenance": "synthetic_fixture",
         "path": p_bf16,
         "bf16_arr": bf16_u16,
     })
@@ -134,6 +135,7 @@ def _build_modern_workloads(work_dir: Path) -> list[dict]:
     items.append({
         "name": "sci_grid_4ch_f64",
         "category": f"Scientific Grid ({grid_source})",
+        "data_provenance": "real_third_party" if grid_source.startswith("live_") else "synthetic_fixture",
         "path": p_grid,
     })
 
@@ -155,7 +157,8 @@ def _build_modern_workloads(work_dir: Path) -> list[dict]:
     p_fq.write_text("".join(fq_lines), encoding="ascii")
     items.append({
         "name": "genomics_reads_600.fastq",
-        "category": "Genomics (FASTQ Reads + Phred Qual)",
+        "category": "Genomics (Synthetic Illumina-Style FASTQ + Phred Qual)",
+        "data_provenance": "synthetic_fixture",
         "path": p_fq,
     })
 
@@ -182,7 +185,8 @@ def _build_modern_workloads(work_dir: Path) -> list[dict]:
     p_nd.write_text("".join(nd_lines), encoding="utf-8")
     items.append({
         "name": "openstack_telemetry_1k.ndjson",
-        "category": "Structured Cloud Logs (NDJSON)",
+        "category": "Structured Cloud Logs (Synthetic OpenStack-Style NDJSON)",
+        "data_provenance": "synthetic_fixture",
         "path": p_nd,
     })
 
@@ -192,6 +196,7 @@ def _build_modern_workloads(work_dir: Path) -> list[dict]:
         items.append({
             "name": "alice29.txt",
             "category": "Canterbury General Prose",
+            "data_provenance": "real_third_party",
             "path": p_alice,
         })
 
@@ -367,6 +372,7 @@ def main() -> None:
             row = {
                 "name": it["name"],
                 "category": it["category"],
+                "data_provenance": it.get("data_provenance", "unknown"),
                 "raw_bytes": len(raw),
                 "kol_c_min_bytes": k_min,
                 "kol_c_full_bytes": k_full,
