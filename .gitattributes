@@ -1,0 +1,9 @@
+# Exclude generated evidence logs, benchmark harnesses, and compiled/binary assets
+# from GitHub Linguist language statistics so the primary language reflects the Rust core.
+evidence/** linguist-generated
+benchmarks/** linguist-vendored
+web/*.wasm linguist-generated
+web/samples/** linguist-generated
+*.kol linguist-generated
+*.npz linguist-generated
+paper/*.pdf binary

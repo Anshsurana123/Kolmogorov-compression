@@ -36,9 +36,11 @@ def _audit_tcb() -> dict:
 
     fpu_re = re.compile(r"\b(f32|f64)\b")
     fpu_hits: list[str] = []
-    for rs in sorted((REPO_ROOT / "crates" / "kol-core" / "src").glob("*.rs")):
+    for rs in sorted((REPO_ROOT / "crates" / "kol-core" / "src").rglob("*.rs")):
+        if rs.name == "tests.rs":
+            continue
         non_test = rs.read_text(encoding="utf-8").split("#[cfg(test)]")[0]
-        if rs.name == "residual.rs":
+        if rs.name in ("residual.rs", "lpc_zstd.rs"):
             non_test = re.sub(
                 r'#\[cfg\(feature = "zstd-codec"\)\]\s*fn fit_(?:diff_)?lpc_q12[\s\S]*?\n\}',
                 "",
@@ -46,7 +48,7 @@ def _audit_tcb() -> dict:
             )
         non_test = re.sub(r"//.*", "", non_test)
         if fpu_re.search(non_test):
-            fpu_hits.append(rs.name)
+            fpu_hits.append(str(rs.relative_to(REPO_ROOT)))
 
     wasm_lib = (REPO_ROOT / "crates" / "kol-wasm" / "src" / "lib.rs").read_text(encoding="utf-8")
     wasm_no_unsafe = ("#![deny(unsafe_code)]" in wasm_lib) and ("unsafe {" not in wasm_lib) and ("unsafe fn" not in wasm_lib)

@@ -53,7 +53,7 @@ def test_zero_domain_template_law_static_audit():
 
     forbidden_branch_tokens = ("ecg", "mitbih", "weather", "boston", "prose", "alice", "pi_ascii", "3.14159", "chudnovsky", "magnus_tetens")
     kol_dir = ROOT / "python/kol"
-    for py_file in sorted(kol_dir.glob("*.py")):
+    for py_file in sorted(kol_dir.rglob("*.py")):
         src = py_file.read_text(encoding="utf-8")
         tree = ast.parse(src, filename=py_file.name)
         for node in ast.walk(tree):

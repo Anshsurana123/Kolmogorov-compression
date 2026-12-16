@@ -1,6 +1,6 @@
 {
   "experiment_id": "EXP-026_executive_verdict_closure",
-  "elapsed_ms": 469.56,
+  "elapsed_ms": 714.97,
   "all_gates_passed": true,
   "tcb_and_zero_domain_audit": {
     "passed": true,

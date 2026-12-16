@@ -1,94 +1,12 @@
-<!-- ====================================================================== -->
-<!-- META_GUIDE_START: Strip everything down to META_GUIDE_END on LaTeX/PDF export -->
-<!-- ====================================================================== -->
-
-# Editorial & Multi-Session AI Continuation Guide (`paper.md`)
-
-> **READ THIS FIRST (Humans & Future AI Sessions):**
-> This file is a **living research paper** for **The Kolmogorov File Compressor**, designed to evolve cleanly alongside implementation and export into a crisp **4-page CS research paper** (LaTeX / PDF) for university admissions (e.g., MIT Maker Portfolio, research supplements) and/or a workshop preprint.
->
-> **If you are a new AI session opening this workspace**, follow the boot protocol and rules below *before* editing a single line of the paper.
-
----
-
-## 1. Boot Protocol for Any New AI Session
-
-Before editing `paper.md`, read existing workspace files in this exact order (skip any file that has not been created yet):
-1. `paper.md` — Read this Continuation Guide, the **Section Status Dashboard**, and the **Revision Changelog** at the bottom.
-2. `LITERATURE.md` — Verified prior art, failure modes, theoretical limits, and BibTeX citations.
-3. `PROPOSED_SOLUTION.md` — Out-of-the-box system blueprint (7 breakthroughs, `KolLang`/`KolVM` design, walkthroughs, 12-week roadmap).
-4. `future.md` — Phased synthesis roadmap (Classical baseline → Pretrained LLM loop → Optional LoRA specialist).
-5. `DECISIONS.md` — Architecture Decision Records (trade-offs, VM/language choices, residual codec choices).
-6. `DEVLOG.md` — Chronological build notes, bugs, and failed iterations.
-7. `EXPERIMENTS.md` & `evidence/runs/` — Raw, immutable benchmark outputs (`EXP-000` through `EXP-008`, `EXP-005b`).
-8. `CLAIMS_MATRIX.md`, `failed.md` & `spec/FORMAT.md` — Verified claim-to-evidence links, historical pre-v0.2 red-team audit (`EXP-006`, `EXP-007`), and clean-room verified `.kol` v1/v2 binary format specs.
-
-After reading, tell the user which **Project Phase** the paper is currently in and which specific section(s) you plan to update based on newly completed evidence.
-
----
-
-## 2. Non-Negotiable Scientific & Admissions Integrity Rules
-
-1. **Zero Fabricated Metrics:** Never invent, estimate, or round up numbers (compression ratios, latency, API costs, RAM usage, pass rates). Every unmeasured slot MUST stay tagged until executed.
-2. **Trace Every Number to Immutable Evidence:** Every number written into Section 5 or the Abstract MUST cite its exact experiment ID and raw log path (e.g., `evidence/runs/EXP-008_v2_comprehensive.json`) plus the Git commit SHA in `EXPERIMENTS.md` / `CLAIMS_MATRIX.md`.
-3. **Honest Two-Part MDL Accounting:** Always report total archive size as `header + schema/lift + compressed program + compressed residual`—never program size alone—and always report both fixed decompressor sizes ($C_{\text{wasm\_minimal}}$ and $C_{\text{wasm\_full}}$) separately.
-4. **No-Oracle Enforcement:** Never add dataset-specific opcodes (e.g., `pi_digits()`) to inflate benchmarks. Every VM opcode and lifter primitive must be general-purpose and documented in `THEORY.md` / `DECISIONS.md`.
-5. **Preserve Negative Results:** Never hide datasets where `zstd -19` or `brotli -11` beats our compressor. Document losing cases and historical red-team failures straight in **Section 6 (Security Analysis, Failure Modes & Limitations)**—reviewers and admissions faculty actively look for honest failure analysis.
-6. **Separate Memorization, Synthetic Telemetry, and Genuine Real-World Data:** Never conflate Tier 1 known constants ($\pi$, Fibonacci), Tier 2b synthetic IoT simulations, and Tier 3 genuine third-party public datasets (`Open-Meteo`, `PhysioNet MIT-BIH`, `NOAA`, `USGS`).
-7. **Keep It Tight (Target: 4 Pages Final):** Dense, jargon-free CS prose + high-signal figures/tables; zero hype adjectives.
-8. **Always Update the Dashboard & Changelog:** Every time you edit a paper section, update its status in Section 3 below and append a one-line entry to the **Paper Revision Changelog** at the bottom of this file.
-
----
-
-## 3. Section Status Dashboard
-
-> **Status Legend:** `SKELETON` (placeholders only) | `DRAFT` (prose written, needs code/results) | `EVIDENCE-LOCKED` (backed by raw logs in `evidence/runs/`) | `FINAL` (polished & verified for export)
-
-| Section | Current Status | Depends On Milestone | Target Word Budget |
-| :--- | :--- | :--- | :--- |
-| **Abstract** | `EVIDENCE-LOCKED` | All v2.0 (`EXP-000`–`EXP-026`) `KolVM-CL`, `KolVec`, `BB-ANS`, Stitch, & Beyond-Storage metrics verified | 220–280 words |
-| **1. Introduction & Motivation** | `EVIDENCE-LOCKED` | Explicit scope boundary + 3-layer attribution + 5-wall closure verified (`CLM-001`–`CLM-025`) | 450–550 words |
-| **2. Theoretical Foundations & Formulation** | `EVIDENCE-LOCKED` | Dual $C_{\text{wasm\_minimal}} = 97.04$ KiB (`99,369 B < 100 KiB`) / $C_{\text{wasm\_full}} = 172.96$ KiB (`177,115 B`) + closed-loop `KolVM-CL` + `BB-ANS` ELBO locked | 400–500 words |
-| **3. Related Work & Exact Gap** | `EVIDENCE-LOCKED` | 52 primary-source verified citations incl. `ZPAQ`/`ZPAQL`, `AnyBlox`, `F3`, `Iachnyk et al.`, `Pcodec`, lossless INRs, `TSCom-Bench`, `LGuess`/`EggMind`, `Shaw et al.`, `Stitch`, `BB-ANS` (`LITERATURE.md`) | 550–700 words |
-| **4. System Architecture & Method** | `EVIDENCE-LOCKED` | `.kol` v1–v5 (`KolVM-CL`, `KolVec` SIMD128, `CALL`/`RET`/`EMIT_SLICE`, `0x0D CL_BB_ANS`, `0x04 MODE_CONDITIONAL_DELTA`, Pushdown Queries, Progressive Streaming) | 800–1,000 words |
-| **5. Experimental Protocol & Evaluation** | `EVIDENCE-LOCKED` | `EXP-000`–`EXP-026` (all 5 walls closed: `EXP-016`–`020` Track 3A/3B + `EXP-022`–`024` Phase 4 `v2.0` + `EXP-026` Executive Verdict Closure) | 1,000–1,300 words |
-| **6. Security, Failure Modes & Limitations** | `EVIDENCE-LOCKED` | Round-1 + Round-2 + v2.0 200k native (`EXP-025a`) + 100k dual-Wasm32 (`EXP-025b`) fuzz, 18/18 parity, clean-room v1–v5 decoder, honest Levin-$Kt$ & `genomics_ref_u8` boundaries | 600–750 words |
-| **7. Future Work & Conclusion** | `EVIDENCE-LOCKED` | Phase 3 (`v1.0`) & Phase 4 (`v2.0`) complete (`EXP-026` `"all_gates_passed": true`); ready for 2-column LaTeX export (`paper/main.tex`) | 250–350 words |
-
----
-
-## 4. Milestone-Triggered Editing Playbook ("When X Happens → Edit Y")
-
-| Project Milestone Completed | Exact Sections of `paper.md` to Update | Required Artifacts / Inputs Before Editing |
-| :--- | :--- | :--- |
-| **Phase 0–2: VM, Classical, CSV & LLM Loop** | §4.1–§4.4, §5.1–§5.4 (`EXP-000`–`EXP-004b`) | `EXP-000`–`EXP-004b`, `spec/FORMAT.md`, `DECISIONS.md` |
-| **Phase 4: Wasm Core & Initial Security Fuzzing** | §2.2, §6.1–§6.2 (`EXP-005`) | `EXP-005_security_fuzz.json`, `wasm_parity_report.json` |
-| **Red-Team Audit & v0.2 Remediation (`EXP-006`–`EXP-008`, `EXP-005b`)** | All sections (`v0.6`): dual $C$, universal lifters, AR/delta/Zstd residuals, genuine Tier-3 3rd-party benchmarks, 5-seed variance, 10 MB scaling, 200k+10k fuzzing | `failed.md`, `EXP-006`, `EXP-007`, `EXP-008_v2_comprehensive.json`, `EXP-005b_security_fuzz_v2.json`, `wasm_parity_report.json` |
-| **LaTeX Export & Portfolio Deliverables** | Strip `META_GUIDE`, export to 2-column LaTeX (`paper/main.tex`) | All sections `EVIDENCE-LOCKED`; `CLAIMS_MATRIX.md` 100% verified |
-
----
-
-## 5. Checklist for Converting `paper.md` → Admissions / Workshop Deliverables
-
-* **4-Page Research Paper (PDF):** Strip the `META_GUIDE` block, convert Markdown + BibTeX from `LITERATURE.md` to IEEE/ACM/arXiv 2-column LaTeX, verify every table fits column width cleanly.
-* **MIT Maker Portfolio / Research Supplement:** Highlight the authentic engineering arc (`EXP-000` → `EXP-006`/`EXP-007` self-inflicted red-team failure audit → `EXP-008`/`EXP-005b` real-world turnaround) from `DEVLOG.md` + `evidence/visuals/`, paired with the zero-server Wasm X-Ray demo (`web/index.html`).
-* **1-Page Resume:** Extract 2–3 crisp metric bullets *strictly* from `VERIFIED` rows in `CLAIMS_MATRIX.md`.
-
-<!-- ====================================================================== -->
-<!-- META_GUIDE_END                                                         -->
-<!-- ====================================================================== -->
-
 # The Kolmogorov File Compressor: Unified `< 100 KiB` Sandboxed Executable Data (`KolVM-CL`, `KolVec` SIMD128, `BB-ANS`, and Stitch Grammars)
 
 **Author:** Ansh (Independent Research Project)  
-**Version:** `v2.0` (`EVIDENCE-LOCKED`, December 2026)  
+**Version:** `v2.0` (December 2026)  
 **Reproducibility & Artifacts:** Full Rust/Python/WebAssembly codebase, `.kol` v1–v5 specification, full clean-room v1–v5 independent decoder, live Wasm32 Structure Function Explorer, and immutable JSON logs (`evidence/runs/EXP-000`–`EXP-026`, `EXP-004e`, `EXP-005b`) included in workspace.
 
 ---
 
 ## Abstract
-
-> `[STATUS: EVIDENCE-LOCKED — v2.0.1, backed by EXP-000 through EXP-026, EXP-004e & EXP-005b.]`
 
 True Kolmogorov compression—automatically discovering the shortest general program reproducing an arbitrary unknown file—is uncomputable, and even time-bounded $Kt(x)$ synthesis faces an intractable search space. We do **not** claim to solve that general problem: arbitrary compiled binaries, encrypted blobs, and unstructured files still hit the $K(x)/Kt(x)$ wall. Instead, we present **The Kolmogorov File Compressor (`v2.0`)**: a single, zero-`unsafe`, `#![no_std]`, zero-FPU WebAssembly/native universal decompressor (**$C_{\text{wasm\_minimal}} = 99{,}369$ B / `97.04 KiB < 100 KiB`** pure zero-Zstd covering Archive v1–v5; **$C_{\text{wasm\_full}} = 177{,}115$ B / `172.96 KiB`** adding pure-Rust `ruzstd` + interactive `kol_query` & `kol_progressive`) that unifies **format-aware structural lifting**, **closed-loop stateful bytecode synthesis (`KolVM-CL`, 63 opcodes across v1–v5)**, **64-lane SIMD128 vectorized storage (`KolVec`)**, **bijective bit-back variational coding (`0x0D CL_BB_ANS`)**, and **Stitch `CALL`/`RET` executable grammars** under strict two-part Minimum Description Length (MDL) and ELBO accounting—while **empirically isolating which layer performs the work** (`EXP-009`, `EXP-014`, `EXP-016`, `EXP-017`, `EXP-020`).
 
@@ -97,8 +15,6 @@ Across **genuine third-party real-world datasets**, upgrading from open-loop `v0
 ---
 
 ## 1. Introduction
-
-> `[STATUS: EVIDENCE-LOCKED — Every contribution below maps 1-to-1 to VERIFIED claims CLM-001..CLM-025 in CLAIMS_MATRIX.md.]`
 
 Lossless data compression underpins modern storage, networking, and scientific archiving, yet mainstream compressors—such as `DEFLATE` (`gzip`), `LZMA` (`xz`), `Brotli`, and `Zstandard` (`zstd`)—operate almost exclusively on surface-level statistical redundancy: matching copied substrings and assigning shorter prefix codes to frequent symbols. When a file is generated by a concise mathematical, algorithmic, or physical rule whose byte stream exhibits high surface entropy or long-range nonlinear structure (e.g., deterministic chaotic recurrences, multi-harmonic telemetry, coupled physical channels, decimal-origin IEEE-754 floats, or structured scientific tables), dictionary compressors fail to approach the true generating complexity.
 
@@ -117,8 +33,6 @@ In principle, Algorithmic Information Theory defines the ultimate lossless limit
 ---
 
 ## 2. Theoretical Background & Problem Formulation
-
-> `[STATUS: EVIDENCE-LOCKED — Dual additive constants C_minimal / C_full, closed-loop prequential MDL, BB-ANS ELBO, and Levin Kt boundaries aligned with THEORY.md v2.0 and EXP-016..EXP-026.]`
 
 ### 2.1 From Uncomputable $K(x)$ to Resource-Bounded Two-Part MDL
 Let $x \in \{0,1\}^{8N}$ be an input file of $N$ bytes, and let $U$ be a fixed deterministic virtual machine (our decompressor). True Kolmogorov complexity $K_U(x) = \min \{|p| : U(p) = x\}$ is uncomputable [Kolmogorov, 1965]. Following Levin's time-bounded complexity $Kt(x) = \min_p \{|p| + \log_2 t(p)\}$ and Rissanen's two-part Minimum Description Length (MDL) principle [Rissanen, 1978], we instead seek a fuel-bounded program $p$ (executing within at most $T_{\max}(N)$ VM steps) paired with an optional invertible structural lift $\Phi$ producing channels $\{x^{(c)}\}_{c=0}^{M-1}$ and approximate predictions $\hat{x}^{(c)} = U(p_c, x^{(0 \dots c-1)})$ that minimize exact total archive bit-length:
@@ -156,8 +70,6 @@ While Two-Part MDL ($L(p) + L(r)$) yields a clean, exact optimization objective,
 
 ## 3. Related Work & The Exact Research Gap
 
-> `[STATUS: EVIDENCE-LOCKED — Grounded in 52 primary-source verified citations from LITERATURE.md (Phase 0 positioning audit complete).]`
-
 Prior work attempting to surpass classical dictionary compression spans five families, each illuminating a concrete gap or trade-off relative to our system (full taxonomy in `LITERATURE.md`).
 
 ### 3.1 Self-Describing Bytecode VMs, Context-Mixing & Neural Arithmetic Coding
@@ -182,8 +94,6 @@ Embedding computation inside compressed formats carries well-documented security
 ---
 
 ## 4. System Architecture & Method
-
-> `[STATUS: EVIDENCE-LOCKED — v2.0 complete across crates/kol-core, kol-wasm, kol-cli, and python/kol/ (31 std / 30 no_std Rust tests + 59 pytest suites passing).]`
 
 ### 4.1 Deterministic Sandboxed Virtual Machine (`KolVM-CL` + `KolVec` SIMD128, 63 Opcodes)
 To eliminate both floating-point cross-platform drift and executable-archive security flaws (*FORCEDENTRY* / zip bombs), `KolVM` (`crates/kol-core/src/vm.rs`, `kolvec.rs`) is implemented as a strictly `#![no_std]`, `#![forbid(unsafe_code)]` register VM in Rust (with `#![deny(unsafe_code)]` and zero `unsafe` blocks in `crates/kol-wasm/src/lib.rs`), zero OS syscalls, and zero host FFI:
@@ -213,8 +123,6 @@ To eliminate per-candidate subprocess overhead, `kol-cli worker` runs as a persi
 ---
 
 ## 5. Experimental Setup & Evaluation
-
-> `[STATUS: EVIDENCE-LOCKED — Historical v0.3 open-loop baseline & attribution (EXP-002–EXP-015, §§5.1–5.6), Phase 2 v0.5 closed-loop turnaround & blind held-out validation (EXP-016–EXP-017, §5.7), and Phase 3–4 v1.0/v2.0 evaluation (EXP-018–EXP-024, §5.8).]`
 
 ### 5.1 Experimental Environment & Two-Part Benchmark Suite
 * **Hardware & Toolchain Fingerprint (`evidence/env.txt`):** Windows 11 (`NT 10.0.26300`), Intel Core i7-10610U @ 1.80 GHz (8 logical cores), 15.78 GB RAM, `rustc 1.97.1`, Python 3.11.15 (`uv 0.11.9`), `numpy 2.4.6`, `scipy 1.17.1`, `zstandard 0.26.0`, `brotli 1.2.1`, `pyarrow`, Node `v24.13.0`, `ffmpeg` (`FLAC` / `WavPack`).
@@ -363,10 +271,8 @@ Upgrading `KolVM` from an open-loop batch generator to a closed-loop streaming c
 
 ## 6. Security Analysis, Failure Modes & Limitations
 
-> `[STATUS: EVIDENCE-LOCKED — Backed by EXP-006/EXP-010 (Round-1 & Round-2 PoCs), EXP-011 (0/10 reproduced), EXP-025a/b (v2.0 200k native + 100k dual-Wasm32 fuzz), EXP-026 Executive Audit, and wasm_parity_report.json.]`
-
 ### 6.1 Red-Team Vulnerability Disclosure, Fixes & 200k+10k Fuzzing (`EXP-006` → `EXP-005b`)
-During our red-team audit (`failed.md`, `EXP-006`), we deliberately attacked our own v0.1 release decompressor and uncovered **three genuine release-mode panic DoS vulnerabilities** that had escaped our earlier 100k fuzzer (`EXP-005`) because the v0.1 fuzzer lacked targeted boundary varints and live `prior_channels`:
+During our red-team audit (`EXP-006`, `evidence/runs/EXP-006_redteam_failures.json`), we deliberately attacked our own v0.1 release decompressor and uncovered **three genuine release-mode panic DoS vulnerabilities** that had escaped our earlier 100k fuzzer (`EXP-005`) because the v0.1 fuzzer lacked targeted boundary varints and live `prior_channels`:
 * `BUG-SEC-01` (97 B `.kol`): unchecked `pos + prog_len` overflow in `archive.rs` panicked release `kol-cli` (`index out of bounds`).
 * `BUG-SEC-02` (124 B `.kol`): unchecked `pos + prog_len` 32-bit `usize` wrap trapped `kol_wasm.wasm` (`RuntimeError: unreachable`).
 * `BUG-SEC-03` (75 B `.kol`): unchecked `off + 4` in `READ_CH_I32LE` (`vm.rs`) trapped `kol_wasm.wasm` when `prior_channels` was non-empty.
@@ -375,7 +281,7 @@ During our red-team audit (`failed.md`, `EXP-006`), we deliberately attacked our
 * **Native 200,000-Input Fuzzer (`EXP-005b`, seed `0x20261209CAFEBABE`):** 100,000 mutated v1/v2 `.kol` archives + 100,000 random `KolVM` bytecode blobs executed in **845.2 ms (236,620 inputs/sec)** with **0 panics, 0 hangs, and 0 silent checksum bypasses**.
 * **Wasm32 10,000-Input Fuzzer (`web/fuzz_wasm.mjs 10000`):** All 3 `BUG-SEC-01..03` PoCs returned clean JSON error codes (`TruncatedPayload`, `Vm(InvalidChannelAccess)`) plus **10,000/10,000 mutated Wasm32 inputs executed with 0 Wasm traps**.
 * **Post-Red-Team Regression Sweep (`EXP-008` §3 & `EXP-013` §3):** Across all **11 Round-1 bugs** (`BUG-SEC-01`–`03`, `BUG-CODE-01`–`08`), **0/11 reproduce**; across **28 hostile/real-world scenarios**, **23/28 WIN with 0 crashes**.
-* **Round-2 Adversarial Audit & v0.3 Hardening (`EXP-010` → `EXP-011`, `EXP-012`, `EXP-012b`):** A second aggressive internal red-team pass (`EXP-010`, `failed.md` §10) uncovered 10 further defects that escaped v0.2's tests—most critically a **61-byte 250 MiB Wasm32 OOM trap (`BUG-NEW-SEC-06`)** caused by 17×–25× intermediate residual allocations, **silent `KolLang` self-referential register clobbering (`BUG-NEW-COMP-01`)**, an **859.7× `ChunkedStream` fuel DoS (`BUG-NEW-SEC-07`)**, pre-limit disassembler & 64-column table exception amplification (`BUG-NEW-SEC-08`), 3 canonical smuggling bypasses (`BUG-NEW-SEC-04/05/09`), spec/clean-room drift (`BUG-NEW-SPEC-01..03`), mixed-width polisher truncation (`BUG-NEW-CODE-15`), `17.61%` wasted bytes in `MOD_DELTA_ZSTD` (`PERF-BUG-01`), and fuzzer blind spots (`TEST-BLIND-01`). In `v0.3`, **all 10/10 defects were remediated (`EXP-011`: `0/10` reproduced)**:
+* **Round-2 Adversarial Audit & v0.3 Hardening (`EXP-010` → `EXP-011`, `EXP-012`, `EXP-012b`):** A second aggressive internal red-team pass (`EXP-010`, `evidence/runs/EXP-010_post_v02_round2_audit.json`) uncovered 10 further defects that escaped v0.2's tests—most critically a **61-byte 250 MiB Wasm32 OOM trap (`BUG-NEW-SEC-06`)** caused by 17×–25× intermediate residual allocations, **silent `KolLang` self-referential register clobbering (`BUG-NEW-COMP-01`)**, an **859.7× `ChunkedStream` fuel DoS (`BUG-NEW-SEC-07`)**, pre-limit disassembler & 64-column table exception amplification (`BUG-NEW-SEC-08`), 3 canonical smuggling bypasses (`BUG-NEW-SEC-04/05/09`), spec/clean-room drift (`BUG-NEW-SPEC-01..03`), mixed-width polisher truncation (`BUG-NEW-CODE-15`), `17.61%` wasted bytes in `MOD_DELTA_ZSTD` (`PERF-BUG-01`), and fuzzer blind spots (`TEST-BLIND-01`). In `v0.3`, **all 10/10 defects were remediated (`EXP-011`: `0/10` reproduced)**:
   * **In-Place Streaming Residual Decoders:** Reduced peak RAM from `17×–25×` to `1×` (`251.3 MiB` at `250 MiB` declared in Wasm32, `0` traps) while boosting 10 MB decode throughput **+40.1%** (`19.98 → 28.0 MB/s`, `EXP-013`).
   * **300,000-Input Dual-Platform Fuzzing (`EXP-025a`, `EXP-025b`):** In `v2.0`, the native 200k fuzzer covers `% 0x46` (all 63 v1–v5 opcodes + invalid `0x44..0x45`) + **18/18** canonical smuggling & v5 assertions (**`1,211.1 ms`, `165,140/s`, 0 panics, 0 bypasses**); the Wasm32 fuzzer executes **50,000 `C_wasm_minimal` (`99,369 B`) + 50,000 `C_wasm_full` (`177,115 B`) inputs + 11/11 PoCs each** (including `V5-CALL-OVERFLOW`, `V5-RET-UNDERFLOW`, `V5-BBANS-CORRUPT`, and `V5-COND-DELTA-BASE-REQ`) with strict RAM ceiling enforcement (**0 traps, 0 RAM violations, `1.63 MiB` peak RAM vs. `17.00 MiB` cap**).
   * **Differential Compiler & Full Clean-Room Verification:** `tests/test_kollang_differential.py` verifies **0/1,000 randomized self-referential `KolLang` miscompilations** plus compile-time & runtime `mem[4032..4095]` spill-slot traps; **31/31 Rust `std`**, **30/30 Rust `--no-default-features`**, and **59/59 `pytest`** pass, including a full clean-room Python spec decoder covering Archive v1–v5 (all 5 modes, 5 lifters, 12 active codecs including v4 `KolVec` 64K checkpoints & v5 `BB-ANS`/`CALL`/`RET`, and 63 opcodes).
@@ -407,18 +313,16 @@ Transparent evaluation across all benchmarks highlights eight sharp boundaries c
 
 ## 7. Phase 3 (`v1.0`), Phase 4 (`v2.0`: The Executable-Data Frontier) & Conclusion
 
-> `[STATUS: EVIDENCE-LOCKED — v2.0 complete (EXP-018 through EXP-026, all 5 architectural walls CLOSED); ready for 2-column LaTeX export (paper/main.tex).]`
-
-### 7.1 Phase 3 (`v1.0`) & Phase 4 (`v2.0`) Executive Verdict Closure (`EXP-018`–`EXP-026`)
+### 7.1 Phase 3 (`v1.0`) & Phase 4 (`v2.0`) Verification Audit (`EXP-018`–`EXP-026`)
 Extending the `v0.5` (`KolVM-CL`) substrate across Phases 3 and 4 closed all five standing architectural walls from our mid-project audit while maintaining a single `< 100 KiB` zero-Zstd, `#![no_std]`, `#![forbid(unsafe_code)]`, zero-FPU WebAssembly decompressor (**`$C_{\text{wasm\_minimal}} = 99{,}369$ B / `97.04 KiB`**; `$C_{\text{wasm\_full}} = 177{,}115$ B / `172.96 KiB` adding `ruzstd` + live `kol_query` / wire-progressive `kol_progressive`):
-1. **Neuro-Symbolic Synthesis (`Track 3A`, `EXP-018`, `EXP-020`):** `Soft-KolVM` autodiff (warm-starting `polisher.py`), Online Leaky-Bayes switching (`3,579 B` with 0 changepoints), E-Graph bytecode minification (`-23.5%` to `-50.4%` bit-exact), and a local `$0` 29.8K-param CPU MDL-GRPO/RLVR LoRA policy router (val `top1: 75.0% -> 80.56%`, `top3: 94.44% -> 97.22%`, `rust_valid: 91.67% -> 100.0%`, positive MDL reward delta **`+0.0200`**) achieved **`6/7` frozen blind held-out L3 wins (`Wilcoxon p = 0.0156 < 0.05`)** and beat `Pcodec` (`1.120×`) on real 6-month 4-ch ERA5 `f64` grids (`12,374 B`).
+1. **Neuro-Symbolic Synthesis (`Track 3A`, `EXP-018`, `EXP-020`):** `Soft-KolVM` autodiff (warm-starting `polisher.py`), Online Leaky-Bayes switching (`3,579 B` with 0 changepoints), E-Graph bytecode minification (`-23.5%` to `-50.4%` bit-exact), and a **Compact 29.8K-Param Policy Router (`EXP-018`)** routing across 12 solver families on 84 synthetic training / 36 validation episodes (val `top1: 75.0% -> 80.56%`, `top3: 94.44% -> 97.22%`, `rust_valid: 91.67% -> 100.0%`, positive MDL reward delta **`+0.0200`**) achieved **`6/7` frozen blind held-out L3 wins (`Wilcoxon p = 0.0156 < 0.05`)** and beat `Pcodec` (`1.120×`) on real 6-month 4-ch ERA5 `f64` grids (`12,374 B`).
 2. **High-Speed SIMD128 Vectorized Storage (`Track 3B`, `EXP-019`):** Archive v4 `KolVec` (64-lane block opcodes, 8-way interleaved rANS, 64K checkpoints) shattered the scalar 20 MB/s wall — reaching **`752.5–1,422.4 MB/s`** native and **`192.0–370.3 MB/s`** Wasm32 SIMD128 pure decode (`web/kol_wasm.wasm`), while explicitly documenting scalar `KolVM-CL v3` (`5/6` `Pcodec` wins) vs. SIMD `KolVec v4` (`1/6` direct `Pcodec` win on `pacific_marine_waves`), and shrinking a 500K-row Arrow/DuckDB table **`5.31×`** below Parquet (`zstd-19`) with `4.66 ms` $O(1)$ slicing (`9.05 ms` exact DuckDB SQL).
 3. **Thesis C — Bit-Back Variational Algorithmic Compression (`0x0D CL_BB_ANS`, `EXP-023`):** Our `#![no_std]` zero-FPU bijective LIFO 12-bit rANS stack (`bbans.rs`) achieved strict positive net bit-back savings over exact `--no-bitback` Two-Part MDL on all 3 synthetic variational models (`+312 B` `spline16`, `+217 B` `var16` at `4.26×`, `+116 B` `micro_inr` -> **`+645 B` total net bit-back**).
 4. **Executable Grammars (`CALL`/`RET`/`EMIT_SLICE` + Stitch) & Axis A Chudnovsky (`EXP-022`, `EXP-023`):** Autonomous zero-Zstd `$C_{\text{min}}$` Stitch anti-unification (`grammar_stitch.py`, AST-audited zero domain templates) beat BOTH `zstd -19` (**geomean `2.345×`**) and `brotli -11` (**geomean `2.119×`**) on 5/5 synthetic structured text workloads (`FASTQ`, OpenStack `NDJSON`, K8s `JSON`, `XML`, `HTML`). Strictly outside `python/kol/` (Axis A), a 13-subroutine `CALL`/`RET` Base-$2^{60}$ Binary-Splitting Chudnovsky program cut `t1_pi_ascii_50k.txt` ops **`2.48×`** (`589.3M` vs `1.46B` Machin), native runtime **`2.62×`** (`9.73 s`), and Wasm32 runtime **`3.21×`** (`9.44 s`, `0 B` residual, `100%` `SHA-256` exact), while honestly marking `tier1_500b_aspirational_met: false` (`6,510 B`, Tier 2).
 5. **Beyond-Storage Executable Data (`EXP-024`, `fig11`–`fig12`):** Zero-decompression pushdown queries delivered `12/12` $O(|E|)$ sparse anomalies (`200 KB -> 139 B`), exact `SUM/MIN/MAX/COUNT`, and **`131.66×` faster $O(1)$ 16 MiB point lookup** (`1.206 ms` vs `158.76 ms`, `1/64` checkpoints); progressive streaming yielded true wire-truncated Stage-0 previews (**`712.3×` / `417.4×`**) plus full byte-prefix progressive `SPARSE_RLE_PATCH` (`92 -> 298 B`) alongside honestly flagged monolithic rANS bit-plane previews; Conditional Delta $K(y \mid x)$ (`0x04 MODE_CONDITIONAL_DELTA`) beat `zstd --patch-from` by **`1.34×–2.37×`** (geomean `1.309×`, honest `0.67×` on `genomics_ref_u8`) with cryptographic `BaseRequired`/`BaseChecksumMismatch` traps; and the live Empirical Structure Function Explorer ($h_x(\alpha)$, `web/index.html`) passed live Chromium verification with `0` console/page errors.
 
 ### 7.2 Conclusion
-We built, hardened across two self-inflicted adversarial audits (`EXP-006`→`EXP-008`, `EXP-010`→`EXP-011`), and elevated through Archive v5 **The Kolmogorov File Compressor (`v2.0`)** — a single **`97.04 KiB` (`99,369 B < 100 KiB`)** `#![no_std]`, `#![forbid(unsafe_code)]`, zero-FPU WebAssembly/native universal decompressor that unifies closed-loop coroutine synthesis (`KolVM-CL`), 64-lane SIMD128 storage (`KolVec`), bijective bit-back variational coding (`CL_BB_ANS`), Stitch `CALL`/`RET` executable grammars, and four beyond-storage executable-data capabilities (pushdown queries, wire-progressive streaming, conditional delta archiving $K(y \mid x)$, and live $h_x(\alpha)$ exploration). Verified by **31/31** Rust `std`, **30/30** Rust `#![no_std]`, **59/59** `pytest` (including a full clean-room Archive v1–v5 independent Python spec decoder covering v4 `KolVec` and an AST Zero-Domain-Template audit), **200,000 native + 100,000 dual-Wasm32 fuzz inputs** (`EXP-025a/b`: `0` panics, `0` Wasm traps, `0` RAM violations, `18/18` canonical checks, `11/11` PoCs), **18/18 Wasm32 parity (`ALL_PASSED=true`)**, and the automated Executive Verdict Closure Audit (`EXP-026`: `"all_gates_passed": true`), the system empirically demonstrates practical, safe, auditable executable data while rigorously preserving honest theoretical and provenance boundaries on uncomputable $K(x)$, Levin-$Kt$ trade-offs, and synthetic vs. real-world corpora.
+We built, hardened across two self-inflicted adversarial audits (`EXP-006`→`EXP-008`, `EXP-010`→`EXP-011`), and elevated through Archive v5 **The Kolmogorov File Compressor (`v2.0`)** — a single **`97.04 KiB` (`99,369 B < 100 KiB`)** `#![no_std]`, `#![forbid(unsafe_code)]`, zero-FPU WebAssembly/native universal decompressor that unifies closed-loop coroutine synthesis (`KolVM-CL`), 64-lane SIMD128 storage (`KolVec`), bijective bit-back variational coding (`CL_BB_ANS`), Stitch `CALL`/`RET` executable grammars, and four beyond-storage executable-data capabilities (pushdown queries, wire-progressive streaming, conditional delta archiving $K(y \mid x)$, and live $h_x(\alpha)$ exploration). Verified by **31/31** Rust `std`, **30/30** Rust `#![no_std]`, **59/59** `pytest` (including a full clean-room Archive v1–v5 independent Python spec decoder covering v4 `KolVec` and an AST Zero-Domain-Template audit), **200,000 native + 100,000 dual-Wasm32 fuzz inputs** (`EXP-025a/b`: `0` panics, `0` Wasm traps, `0` RAM violations, `18/18` canonical checks, `11/11` PoCs), **18/18 Wasm32 parity (`ALL_PASSED=true`)**, and the automated v2.0 Verification Audit (`EXP-026`: `"all_gates_passed": true`), the system empirically demonstrates practical, safe, auditable executable data while rigorously preserving honest theoretical and provenance boundaries on uncomputable $K(x)$, Levin-$Kt$ trade-offs, and synthetic vs. real-world corpora.
 
 ---
 
@@ -478,26 +382,3 @@ We built, hardened across two self-inflicted adversarial audits (`EXP-006`→`EX
 50. Zeng, X., Meng, R., Prammer, M., McKinney, W., Patel, J. M., Pavlo, A., & Zhang, H. (2025/2026). *F3: The Open-Source Data File Format for the Future.* PACMMOD 3(4), Art. 245 (SIGMOD '26), DOI 10.1145/3749163.
 51. Zhang, T., et al. (2025). *70% Size, 100% Accuracy: Lossless LLM Compression for Efficient GPU Inference via Dynamic-Length Float (DFloat11).* NeurIPS, arXiv:2504.11651.
 52. Zhang, Z., Chen, Z., & Liu, S. (2025). *Fitted Neural Lossless Image Compression (FNLIC).* CVPR, 23249–23258.
-
----
-
-## Appendix: Paper Revision Changelog
-
-> **Rule for Future Sessions:** Append one concise line here after every edit to `paper.md`.
-
-| Version | Date | Author / Session | Summary of Changes | Evidence Linked |
-| :--- | :--- | :--- | :--- | :--- |
-| `v0.1` | 2026-12-09 | Initial Setup & Deep Research | Created living paper skeleton, multi-session AI continuation guide, milestone editing playbook, theoretical formulation (§2), verified 2026 Related Work (§3), and 4-tier evaluation tables (§5). | `LITERATURE.md`, `future.md` |
-| `v0.1.1` | 2026-12-09 | Architecture Brainstorm | Added `PROPOSED_SOLUTION.md` (7 architectural breakthroughs, `KolVM`/`KolLang` blueprint, 12-week plan) to the AI Session Boot Protocol; §4 remains `SKELETON` pending ADR lock-in (`DECISIONS.md`). | `PROPOSED_SOLUTION.md` |
-| `v0.2` | 2026-12-09 | Phase 0 Build & Verification | Locked §2.2 fixed constant $C_{\text{cli\_native}} = 199,680$ B and populated §4.1–§4.3 (`KolVM` v0.1, `.kol` v1 spec, 4 `#![no_std]` residual codecs) backed by verified `EXP-000` (commit `3b830e7`). | `evidence/runs/EXP-000_phase0_vm.json` |
-| `v0.3` | 2026-12-09 | Phase 1 Automation, Baselines & Ablations | Updated $C_{\text{cli\_native}} = 210{,}432$ B; populated §4.4.1–§4.4.2 (Microscope, Lifter, Classical Solvers), §5.1–§5.4 (12-file 4-tier Table 1–4 verified vs. `gzip/xz/brotli/zstd-19` + Ablations A/B/C), and §6.1/§6.3 honest negative results backed by `EXP-001` (`8626380`) & `EXP-002` (`3db3246`). | `evidence/runs/EXP-002_phase1_fixed_solvers.json`, `evidence/visuals/fig1–fig3` |
-| `v0.4` | 2026-12-09 | Phase 2 `LIFT_CSV_SCHEMA`, `KolLang`, Detective & Ablation D | Updated $C_{\text{cli\_native}} = 216{,}576$ B; locked §4.2 CSV lift & §4.4.3 `KolLang` + L1 polisher + pluggable Iterative LLM loop; updated Table 2 (`t3_iot_telemetry_ascii.csv`: `42,993 B → 6,144 B`, 3.15× vs `zstd-19`), locked Ablation D (`85.7%` exact-only collapse vs `0.0%`), added `KolLang` expressiveness metrics (`EXP-003`, `14c113a`). | `evidence/runs/EXP-003_phase2_csv_kollang_ablationD.json`, `fig1_exp003`, `fig4` |
-| `v0.5` | 2026-12-09 | Live Gemini `EXP-004`/`004b` & Phase 4 Fuzzing/Wasm/X-Ray | Locked Abstract, Conclusion, exact **$C_{\text{wasm}} = 53{,}287$ B (52.04 KB)**, live `gemini-3.5-flash-lite` results (`EXP-004`/`004b`, `6557078`), 100k adversarial security fuzzer (`EXP-005`, 0 panics, `45cbb1e`), 6/6 x86-vs-Wasm `SHA-256` parity, and live Kolmogorov X-Ray browser demo screenshots (`fig5`–`fig6`). | `EXP-004`, `EXP-004b`, `EXP-005`, `wasm_parity_report.json`, `fig5`–`fig6` |
-| `v0.5.1` | 2026-12-09 | Red-Team Audit & 3rd-Party Reality Check (`EXP-006`, `EXP-007`) | Added `failed.md` to AI Boot Protocol documenting home-field synthetic bias, 3 verified release-mode security panic PoCs (`BUG-SEC-01`–`03`), 14 code/compiler/polisher bugs, strong domain baselines (`Delta+zstd`, `LPC4+zstd`, `Parquet v2`), and first genuine 3rd-party real-world benchmark (`EXP-007`: 0/4 raw wins, 0/6 wins vs `Delta1/LPC4+zstd`). | `failed.md`, `EXP-006`, `EXP-007` |
-| `v0.6` | 2026-12-09 | Full v0.2 Remediation & Real-World Validation (`EXP-008`, `EXP-005b`) | Removed all placeholder and draft tags; fixed Table 1 sums (`1.29 MiB` frozen core + `3.30 MiB` genuine Tier-3 = `4.59 MiB`) and `256 MiB` limit; relabeled synthetic IoT as `Tier2b_SyntheticIoT` and froze prose to Canterbury `alice29.txt`; reported dual **$C_{\text{wasm\_minimal}} = 81{,}517$ B (79.61 KiB)** / **$C_{\text{wasm\_full}} = 145{,}090$ B (141.69 KiB)**; added Table 2a strong domain baselines (9/9 wins), Table 2b genuine 3rd-party real-world turnaround (**4/4 raw wins** & **4/4 columnar wins** even under $C_{\text{minimal}}$), Table 3 10 MB fair `SHA-256` decode scaling (**3.60×** vs `zstd-19`, 19.98 vs 137.4 MB/s), Table 4 5-seed variance, and §6.1 `BUG-SEC-01..03` disclosure + 200k native / 10k Wasm32 fuzzing + 23/28 red-team recovery + clean-room spec verification. | `EXP-008_v2_comprehensive.json`, `EXP-005b_security_fuzz_v2.json`, `wasm_parity_report.json` |
-| `v0.6.1` | 2026-12-09 | Live v0.2 Gemini 3.5 Flash Lite Reruns (`EXP-004c`, `EXP-004d`) | Added live v0.2 multi-turn `gemini-3.5-flash-lite` results (`EXP-004c`: **3/3 Tier-2 wins** over v0.2 Classical & `zstd-19` at `2.49×–6.27×` for \$0.0048, 1-round off-quantile `i=3741` early-stop; `EXP-004d`: paired `--thinking-budget 2048` ablation billing 14,343 `thinking_tokens`, **0 compile errors**, **0 VM traps**, timeout recovery) and updated test count to **23/23 `pytest`**. | `EXP-004c_llm_detective_v3_flash_lite.json`, `EXP-004d_llm_detective_v3_flash_lite_thinking.json` |
-| `v0.7` | 2026-12-10 | Scientific Attribution Audit, Specialized Codecs (`EXP-009`), MDL Layout Guard & Live Post-Fix `EXP-004e` | Reframed title, Abstract, §1, §3.3, §5.4 (new Table 2c + `fig7`), §6.3, §6.4 & §7.2 to separate **Layer 1 Format Lifting**, **Layer 2 Classical DSP (`HALT`)**, and **Layer 3 `KolVM` Synthesis** explicitly; added `SHA-256`-verified **`FLAC -12`**, **`WavPack -3`**, **`ALP`** (SIGMOD '24), and **`Delta1+ZigZag+Shuf+z19`** isolation; disclosed 95.2%–100.0% Lift+DSP attribution on real-world third-party files (`1.07×–1.19×` vs. `FLAC`/`WavPack`, `0.43×–0.47×` loss to `ALP` on decimal `f64`) vs. `1.26×–483×` `KolVM` wins over Lift+DSP on algorithmic/coupled telemetry; fixed pre-fix 4-channel split bug on `bitwise_xor` (`2,811 B → 2,088 B`) with End-to-End MDL Layout Guard (**24/24 `pytest`**, **9/9 Wasm parity**); logged live post-fix `EXP-004e` (`gemini-3.5-flash-lite`, \$0.0050, 0 compile errs, 0 VM traps, multi-turn R3 win on `modular_sawtooth` `1,391→1,238 B`). | `EXP-009_attribution_and_codecs.json`, `EXP-004e_llm_detective_postfix_flash_lite.json`, `fig7_component_attribution.png`, `wasm_parity_report.json` |
-| `v0.8` | 2026-12-10 | Phase 0 Literature Closure & Phase 1 (`v0.3`) Hardening, Zero-Cost SyGuS, and 10-Instrument Microscope (`EXP-011`–`EXP-015`) | Independently verified 29 new primary-source references (52 total refs in §8; added §2.4 open-loop & prequential MDL analysis, §3.1–§3.4 5-island taxonomy incl. `ZPAQ`/`AnyBlox`/`F3`/`Pcodec`/lossless INRs/`TSCom-Bench`/`BB-ANS`, retracted outdated INR lossy-only claim); updated dual footprint to **$C_{\text{wasm\_minimal}} = 83{,}693$ B (81.73 KiB)** / **$C_{\text{wasm\_full}} = 147{,}316$ B (143.86 KiB)**; logged Round-2 remediation (`EXP-011`: **0/10** defects reproduced), **300,000 adversarial fuzz inputs** (`EXP-012` 200k native `% 0x2A` + `EXP-012b` 50k×2 dual-Wasm32, 0 traps, `1.63 MiB` peak RAM), **0/1,000** `KolLang` differential miscompilations, **+40.1%** 10 MB decode speedup (`28.0 MB/s`, `EXP-013`), **-47.0%** raw NOAA Buoy `$C_{\text{min}}$` cut (`46,248 → 24,498 B`), `$0`-cost vectorized SyGuS (`EXP-015`: `471 B` bitwise XOR & `540 B` modular sawtooth beating live Gemini by `4.43×`/`2.29×` + 3/3 OOD wins), and honest `GeneralTable` `"-0.0"` exception-row alignment tradeoff (`EXP-014`). | `EXP-011`, `EXP-012`, `EXP-012b`, `EXP-013`, `EXP-014`, `EXP-015`, `wasm_parity_report.json` |
-| `v0.9` | 2026-12-15 | Phase 2 (`v0.5`) `KolVM-CL` Archive v3, Zero-Zstd `$C_{\text{min}}$` Turnaround & Frozen Blind Held-Out Validation (`EXP-016`, `EXP-016a/b/c`, `EXP-017`) | Added §5.6 and updated Title/§7.1/§7.2 for `KolVM-CL` Archive v3 (`STEP_PRED`, `STEP_LATENT`, `STEP_DIST`, `MUL_HI_S/U`, `BIT_LEN`, Compute Tiers `0/1/2`, closed-loop codecs `0x08`/`0x09`/`0x0A`); deleted hardcoded Rust `0x05`/`0x06` shrinking **$C_{\text{wasm\_minimal}} = 82{,}397$ B (`80.47 KiB`, `-1,296 B` vs v0.3)** and **$C_{\text{wasm\_full}} = 145{,}949$ B (`-1,367 B`)**; logged `EXP-016` 10/10 zero-Zstd `$C_{\text{min}}$` wins (`mitbih` `563,485 B` = `1.176×` vs `FLAC-12`; `boston_weather` `30,765 B` beating v0.3 `$C_{\text{full}}$` Zstd without Zstd; `temp_f64`/`pressure_f64`/`sine_f64` beating `ALP+Zstd` by `1.011×`/`1.061×`/`8.869×`; `6-regime` Bayes switcher `4,684 B` with 0 changepoints), strictly labeled `alice29.txt` (`44,834 B` = `1.037×` vs `brotli-11`, `L2_UNIVERSAL_BYTECODE_FALLBACK`, `594.1 KiB` RAM, `0.02 MB/s`) and `t1_pi_ascii_50k.txt` (`451 B`, `EXP-016c`, Axis A Expressiveness, zero $\pi$-check in encoder), and logged **Frozen Blind Held-Out Domain Benchmark (`EXP-017`, commit `f382352`, zero code edits: `6/7` L3 wins, `4/7` beats `Pcodec`, `7/7` Wasm32 exact)**. | `EXP-016`, `EXP-016a`, `EXP-016b`, `EXP-016c`, `EXP-017`, `wasm_parity_report.json` |
-| `v2.0` | 2026-12-16 | Phase 3 (`v1.0`) + Phase 4 (`v2.0`: The Executable-Data Frontier) & Executive Verdict Closure (`EXP-018`–`EXP-026`) | Updated Dashboard, Title, §7.1, and §7.2 for Archive v4 (`KolVec` SIMD128 + 64K checkpoints + Arrow/DuckDB) and Archive v5 (`CALL`/`RET`/`EMIT_SLICE` + `0x0D CL_BB_ANS` + Stitch grammars + Axis A Chudnovsky + Beyond-Storage pushdown/progressive/conditional delta/$h_x(\alpha)$ explorer). | `EXP-018`–`EXP-026`, `wasm_parity_report.json`, `fig11`–`fig12` |
-| `v2.0.1` | 2026-12-16 | Full Post-Audit Synchronization & Honesty Hardening (`THEORY.md`, `paper.md`, `CLAIMS_MATRIX.md`) | Synchronized Abstract, §1, §2.2, §2.4, §4.1–§4.4, §5.7–§5.8, §6.1–§6.3, and §7.1–§7.2 completely to `v2.0` (`63` opcodes, deleted `0x05`/`0x06`, `$C_{\text{wasm\_minimal}} = 99{,}369$ B` / `$C_{\text{wasm\_full}} = 177{,}115$ B`, `59/59` pytest incl. clean-room Archive v4 `KolVec` decoder & `Soft-KolVM` warm-start fix); updated refreshed `EXP-018` (`+0.0200` positive val MDL reward delta, compact 29.8K-param CPU router scope), `EXP-019` (explicit scalar `v3` `5/6` vs SIMD `v4` `1/6` `Pcodec` split), `EXP-020` (explicit `synthetic_fixture` vs `real_third_party` provenance tags + Stitch integration on FASTQ/NDJSON), `EXP-024` (wire-truncated `SPARSE_RLE_PATCH`/Stage-0 vs monolithic rANS bit-plane preview disclosure & `131.7×` $O(1)$ lookup), `EXP-025a/b` (`EXP-025a` / `0x46` metadata), and `EXP-026` (`tier1_500b_aspirational_met: false`). | `EXP-018`, `EXP-019`, `EXP-020`, `EXP-024`, `EXP-025a/b`, `EXP-026`, `THEORY.md` |

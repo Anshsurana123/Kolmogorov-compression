@@ -293,13 +293,15 @@ def test_phase4_architectural_invariants_wasm_under_100kib_no_std_no_unsafe_zero
     assert "#![forbid(unsafe_code)]" in core_lib
 
     # Verify zero floating-point types/casts (`f32`/`f64`) across ALL decoder Rust modules in `kol-core/src`
-    # (only encoder-only `#[cfg(feature = "zstd-codec")]` Levinson-Durbin LPC fitting in `residual.rs` uses f64)
+    # (only encoder-only `#[cfg(feature = "zstd-codec")]` Levinson-Durbin LPC fitting in `residual/lpc_zstd.rs` uses f64)
     fpu_re = re.compile(r"\b(f32|f64)\b")
-    for rs in sorted((REPO_ROOT / "crates" / "kol-core" / "src").glob("*.rs")):
+    for rs in sorted((REPO_ROOT / "crates" / "kol-core" / "src").rglob("*.rs")):
+        if rs.name == "tests.rs":
+            continue
         txt = rs.read_text(encoding="utf-8")
         non_test = txt.split("#[cfg(test)]")[0]
         # Strip `#[cfg(feature = "zstd-codec")]` host-only encoder functions (never compiled into Wasm/minimal decoder)
-        if rs.name == "residual.rs":
+        if rs.name in ("residual.rs", "lpc_zstd.rs"):
             non_test = re.sub(
                 r'#\[cfg\(feature = "zstd-codec"\)\]\s*fn fit_(?:diff_)?lpc_q12[\s\S]*?\n\}',
                 "",
@@ -307,7 +309,7 @@ def test_phase4_architectural_invariants_wasm_under_100kib_no_std_no_unsafe_zero
             )
         non_test = re.sub(r"//.*", "", non_test)
         m = fpu_re.search(non_test)
-        assert m is None, f"FPU type `{m.group(0)}` found in decoder code of {rs.name}"
+        assert m is None, f"FPU type `{m.group(0)}` found in decoder code of {rs}"
 
     wasm_lib = (REPO_ROOT / "crates" / "kol-wasm" / "src" / "lib.rs").read_text(encoding="utf-8")
     assert "#![deny(unsafe_code)]" in wasm_lib
