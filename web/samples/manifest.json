@@ -1,5 +1,190 @@
 [
   {
+    "title": "v2.0 Stitch CALL/RET Grammar: OpenStack Telemetry NDJSON (123 KB)",
+    "kol_file": "v5_stitch_openstack_1k.kol",
+    "original_name": "openstack_telemetry_1k.ndjson",
+    "is_attack": false,
+    "requires_zstd": false,
+    "raw_bytes": 123481,
+    "zstd19_bytes": 3647,
+    "archive_bytes": 2094,
+    "halt_only_bytes": 74396,
+    "vm_program_savings_bytes": 72302,
+    "vm_program_share_pct": 97.19,
+    "specialized_baseline_label": "",
+    "specialized_baseline_bytes": 0,
+    "expected_sha256": "4cc07036dc4a87894917dfb3b043f9b210beb0f1ec439222d4e73b5c6b74965c",
+    "lift_mode": "none",
+    "solvers": [
+      {
+        "ch": 0,
+        "solver": "stitch_executable_grammar",
+        "layer": "L3_STITCH_GRAMMAR",
+        "desc": "Stitch CALL/RET grammar (1 templates, 5 subs, 6 typed slots, K=1)",
+        "prog_bytes": 506,
+        "residual_bytes": 1524,
+        "codec": "CL_MULTI_CTX_RANS",
+        "compute_tier": 1,
+        "scratch_words": 4096
+      }
+    ],
+    "structure_function": [
+      {
+        "label": "Raw (No Model)",
+        "prog_bytes": 0,
+        "residual_bytes": 123481,
+        "total_bytes": 123533
+      },
+      {
+        "label": "HALT (rANS)",
+        "prog_bytes": 1,
+        "residual_bytes": 74333,
+        "total_bytes": 74396
+      },
+      {
+        "label": "zstd -19 (Ref)",
+        "prog_bytes": 0,
+        "residual_bytes": 3647,
+        "total_bytes": 3647
+      },
+      {
+        "label": "v5 Stitch CALL/RET",
+        "prog_bytes": 506,
+        "residual_bytes": 1524,
+        "total_bytes": 2094
+      }
+    ]
+  },
+  {
+    "title": "v2.0 BB-ANS Bit-Back (0x0D): Stationary 16-Tap VAR Signal (16 KB)",
+    "kol_file": "v5_bbans_var16.kol",
+    "original_name": "var16_i32.bin",
+    "is_attack": false,
+    "requires_zstd": false,
+    "raw_bytes": 16384,
+    "zstd19_bytes": 4824,
+    "archive_bytes": 3840,
+    "halt_only_bytes": 4055,
+    "vm_program_savings_bytes": 215,
+    "vm_program_share_pct": 5.3,
+    "specialized_baseline_label": "Two-Part MDL (No Bit-Back)",
+    "specialized_baseline_bytes": 4055,
+    "expected_sha256": "85e10eb9ff24d1e79c0cb67220828cac4f5e9cdb02b2aa358c09e2cebd94d968",
+    "lift_mode": "none",
+    "solvers": [
+      {
+        "ch": 0,
+        "solver": "bbans_var16",
+        "layer": "L3_BB_ANS",
+        "desc": "BB-ANS 16-tap VAR (+215 B net bit-back vs Two-Part)"
+      }
+    ],
+    "structure_function": [
+      {
+        "label": "Raw (No Model)",
+        "prog_bytes": 0,
+        "residual_bytes": 16384,
+        "total_bytes": 16436
+      },
+      {
+        "label": "Two-Part MDL",
+        "prog_bytes": 306,
+        "residual_bytes": 3892,
+        "total_bytes": 4055
+      },
+      {
+        "label": "v5 BB-ANS (0x0D)",
+        "prog_bytes": 111,
+        "residual_bytes": 3677,
+        "total_bytes": 3840
+      }
+    ]
+  },
+  {
+    "title": "v2.0 Pushdown Anomalies + Progressive: 50K Telemetry + 12 Faults (200 KB -> 139 B!)",
+    "kol_file": "v5_sparse_anomalies_50k.kol",
+    "original_name": "sparse_faults_50k_i32.bin",
+    "is_attack": false,
+    "requires_zstd": false,
+    "raw_bytes": 200000,
+    "zstd19_bytes": 39989,
+    "archive_bytes": 139,
+    "halt_only_bytes": 39989,
+    "vm_program_savings_bytes": 39850,
+    "vm_program_share_pct": 99.65,
+    "specialized_baseline_label": "",
+    "specialized_baseline_bytes": 0,
+    "expected_sha256": "b6fcfeb98acb50e5681a702e8369b798847c33c255ef3dbd519f86f468ff8721",
+    "lift_mode": "none",
+    "solvers": [
+      {
+        "ch": 0,
+        "solver": "linear_ramp_sparse_patch",
+        "layer": "L3_KOLVM_SPARSE",
+        "desc": "Linear law + 12 O(|E|) sparse anomaly patches (790x Stage-0 preview!)"
+      }
+    ],
+    "structure_function": [
+      {
+        "label": "Raw (No Model)",
+        "prog_bytes": 0,
+        "residual_bytes": 200000,
+        "total_bytes": 200052
+      },
+      {
+        "label": "zstd -19 (Ref)",
+        "prog_bytes": 0,
+        "residual_bytes": 39989,
+        "total_bytes": 39989
+      },
+      {
+        "label": "v5 Linear+Sparse",
+        "prog_bytes": 31,
+        "residual_bytes": 48,
+        "total_bytes": 139
+      }
+    ]
+  },
+  {
+    "title": "v2.0 Axis A CALL/RET: Binary-Splitting Chudnovsky \u03c0 (50 KB, 0 Residual B)",
+    "kol_file": "chudnovsky_pi_50k_v5.kol",
+    "original_name": "t1_pi_ascii_50k.txt",
+    "is_attack": false,
+    "requires_zstd": false,
+    "raw_bytes": 50000,
+    "zstd19_bytes": 21963,
+    "archive_bytes": 6510,
+    "halt_only_bytes": 21963,
+    "vm_program_savings_bytes": 15453,
+    "vm_program_share_pct": 70.36,
+    "specialized_baseline_label": "Phase 2 O(N^2) Machin (25.5s)",
+    "specialized_baseline_bytes": 321,
+    "expected_sha256": "5c45a0a0d475ca9dcaceb9ab8a22e5a452a4d44dd64a47b230e476ba92aceffb",
+    "lift_mode": "none",
+    "solvers": [
+      {
+        "ch": 0,
+        "solver": "axis_a_chudnovsky_bs_v5",
+        "layer": "AXIS_A_CALL_RET",
+        "desc": "Axis A 13-subroutine CALL/RET Binary-Splitting Chudnovsky (Base-2^60 Karatsuba, 0 res B)"
+      }
+    ],
+    "structure_function": [
+      {
+        "label": "Raw / zstd-19",
+        "prog_bytes": 0,
+        "residual_bytes": 21963,
+        "total_bytes": 21963
+      },
+      {
+        "label": "Axis A BS Chudnovsky",
+        "prog_bytes": 6446,
+        "residual_bytes": 0,
+        "total_bytes": 6510
+      }
+    ]
+  },
+  {
     "title": "Tier 3 (Real 3rd-Party): Open-Meteo Boston 2025 CSV (C_minimal, 403 KB)",
     "kol_file": "openmeteo_boston_2025_cmin.kol",
     "original_name": "openmeteo_boston_2025.csv",
@@ -7,9 +192,9 @@
     "requires_zstd": false,
     "raw_bytes": 403464,
     "zstd19_bytes": 95678,
-    "archive_bytes": 35773,
+    "archive_bytes": 35769,
     "halt_only_bytes": 88437,
-    "vm_program_savings_bytes": 52664,
+    "vm_program_savings_bytes": 52668,
     "vm_program_share_pct": 59.55,
     "specialized_baseline_label": "WavPack -3 (6ch PCM)",
     "specialized_baseline_bytes": 39056,
@@ -80,7 +265,7 @@
         "solver": "cl_seasonal_var_zgate",
         "layer": "L3_AUTONOMOUS_CL_SYNTHESIS",
         "desc": "CL Unsupervised Seasonal Diff-VAR(L=[24, 48], zgate=True)",
-        "prog_bytes": 652,
+        "prog_bytes": 648,
         "residual_bytes": 7256,
         "codec": "CL_ADAPTIVE_RICE_RANS",
         "compute_tier": 0,
@@ -113,6 +298,32 @@
         "codec": "CL_ADAPTIVE_RICE_RANS",
         "compute_tier": 0,
         "scratch_words": 4096
+      }
+    ],
+    "structure_function": [
+      {
+        "label": "Raw (No Model)",
+        "prog_bytes": 0,
+        "residual_bytes": 403464,
+        "total_bytes": 403516
+      },
+      {
+        "label": "L1+HALT (Entropy)",
+        "prog_bytes": 7,
+        "residual_bytes": 87860,
+        "total_bytes": 88437
+      },
+      {
+        "label": "L2 Classical DSP",
+        "prog_bytes": 822,
+        "residual_bytes": 35680,
+        "total_bytes": 37074
+      },
+      {
+        "label": "L3 KolVM Winner",
+        "prog_bytes": 1426,
+        "residual_bytes": 33770,
+        "total_bytes": 35769
       }
     ]
   },
@@ -231,6 +442,26 @@
         "compute_tier": 0,
         "scratch_words": 4096
       }
+    ],
+    "structure_function": [
+      {
+        "label": "Raw (No Model)",
+        "prog_bytes": 0,
+        "residual_bytes": 403464,
+        "total_bytes": 403516
+      },
+      {
+        "label": "L1+HALT (Entropy)",
+        "prog_bytes": 7,
+        "residual_bytes": 34301,
+        "total_bytes": 34876
+      },
+      {
+        "label": "L3 KolVM Winner",
+        "prog_bytes": 42,
+        "residual_bytes": 34255,
+        "total_bytes": 34865
+      }
     ]
   },
   {
@@ -241,10 +472,10 @@
     "requires_zstd": false,
     "raw_bytes": 90000,
     "zstd19_bytes": 49786,
-    "archive_bytes": 27082,
+    "archive_bytes": 27070,
     "halt_only_bytes": 60169,
-    "vm_program_savings_bytes": 33087,
-    "vm_program_share_pct": 54.99,
+    "vm_program_savings_bytes": 33099,
+    "vm_program_share_pct": 55.01,
     "specialized_baseline_label": "WavPack -3",
     "specialized_baseline_bytes": 31077,
     "expected_sha256": "a82b08dd979eb4c8d0627625504e305afd15126717f11afa4580f0da8c16626e",
@@ -272,11 +503,37 @@
         "solver": "cl_cross_var_rob_rice",
         "layer": "L3_AUTONOMOUS_CL_SYNTHESIS",
         "desc": "CL Cross-Channel Diff-VAR(ch0, rob, corr=0.28, rice)",
-        "prog_bytes": 436,
+        "prog_bytes": 424,
         "residual_bytes": 12998,
         "codec": "CL_ADAPTIVE_RICE_RANS",
         "compute_tier": 1,
         "scratch_words": 4096
+      }
+    ],
+    "structure_function": [
+      {
+        "label": "Raw (No Model)",
+        "prog_bytes": 0,
+        "residual_bytes": 90000,
+        "total_bytes": 90052
+      },
+      {
+        "label": "L1+HALT (Entropy)",
+        "prog_bytes": 1,
+        "residual_bytes": 60106,
+        "total_bytes": 60169
+      },
+      {
+        "label": "L2 Classical DSP",
+        "prog_bytes": 184,
+        "residual_bytes": 26868,
+        "total_bytes": 27133
+      },
+      {
+        "label": "L3 KolVM Winner",
+        "prog_bytes": 516,
+        "residual_bytes": 26470,
+        "total_bytes": 27070
       }
     ]
   },
@@ -352,6 +609,32 @@
         "codec": "SPARSE_RLE_PATCH",
         "compute_tier": 0,
         "scratch_words": 4096
+      }
+    ],
+    "structure_function": [
+      {
+        "label": "Raw (No Model)",
+        "prog_bytes": 0,
+        "residual_bytes": 200000,
+        "total_bytes": 200052
+      },
+      {
+        "label": "L1+HALT (Entropy)",
+        "prog_bytes": 4,
+        "residual_bytes": 101406,
+        "total_bytes": 101499
+      },
+      {
+        "label": "L2 Classical DSP",
+        "prog_bytes": 864,
+        "residual_bytes": 20624,
+        "total_bytes": 21576
+      },
+      {
+        "label": "L3 KolVM Winner",
+        "prog_bytes": 275,
+        "residual_bytes": 9753,
+        "total_bytes": 10113
       }
     ]
   },
@@ -442,6 +725,32 @@
         "compute_tier": 0,
         "scratch_words": 4096
       }
+    ],
+    "structure_function": [
+      {
+        "label": "Raw (No Model)",
+        "prog_bytes": 0,
+        "residual_bytes": 98559,
+        "total_bytes": 98611
+      },
+      {
+        "label": "L1+HALT (Entropy)",
+        "prog_bytes": 5,
+        "residual_bytes": 31542,
+        "total_bytes": 31713
+      },
+      {
+        "label": "L2 Classical DSP",
+        "prog_bytes": 240,
+        "residual_bytes": 8109,
+        "total_bytes": 8514
+      },
+      {
+        "label": "L3 KolVM Winner",
+        "prog_bytes": 517,
+        "residual_bytes": 5610,
+        "total_bytes": 6293
+      }
     ]
   },
   {
@@ -452,10 +761,10 @@
     "requires_zstd": false,
     "raw_bytes": 200000,
     "zstd19_bytes": 62203,
-    "archive_bytes": 17817,
+    "archive_bytes": 17808,
     "halt_only_bytes": 98770,
-    "vm_program_savings_bytes": 80953,
-    "vm_program_share_pct": 81.96,
+    "vm_program_savings_bytes": 80962,
+    "vm_program_share_pct": 81.97,
     "specialized_baseline_label": "WavPack -3",
     "specialized_baseline_bytes": 44217,
     "expected_sha256": "dd8b1d1ab2f7ebf6ede1b86e293906f86703b100509993e329c640404e580ea1",
@@ -511,7 +820,7 @@
         "solver": "cl_cross_nonlinear_omp",
         "layer": "L3_AUTONOMOUS_CL_SYNTHESIS",
         "desc": "CL Unsupervised Cross-Nonlinear OMP(x2 + x1, R2=1.0000, ar1=60/4096)",
-        "prog_bytes": 195,
+        "prog_bytes": 186,
         "residual_bytes": 3203,
         "codec": "CL_MULTI_CTX_RANS",
         "compute_tier": 0,
@@ -530,6 +839,32 @@
         "codec": "MOD_ZIGZAG_RANS",
         "compute_tier": 0,
         "scratch_words": 4096
+      }
+    ],
+    "structure_function": [
+      {
+        "label": "Raw (No Model)",
+        "prog_bytes": 0,
+        "residual_bytes": 200000,
+        "total_bytes": 200052
+      },
+      {
+        "label": "L1+HALT (Entropy)",
+        "prog_bytes": 5,
+        "residual_bytes": 98649,
+        "total_bytes": 98770
+      },
+      {
+        "label": "L2 Classical DSP",
+        "prog_bytes": 1019,
+        "residual_bytes": 23297,
+        "total_bytes": 24432
+      },
+      {
+        "label": "L3 KolVM Winner",
+        "prog_bytes": 608,
+        "residual_bytes": 17086,
+        "total_bytes": 17808
       }
     ]
   },
@@ -564,6 +899,26 @@
         "compute_tier": 0,
         "scratch_words": 4096
       }
+    ],
+    "structure_function": [
+      {
+        "label": "Raw (No Model)",
+        "prog_bytes": 0,
+        "residual_bytes": 100000,
+        "total_bytes": 100052
+      },
+      {
+        "label": "L1+HALT (Entropy)",
+        "prog_bytes": 0,
+        "residual_bytes": 100000,
+        "total_bytes": 100052
+      },
+      {
+        "label": "L3 KolVM Winner",
+        "prog_bytes": 69,
+        "residual_bytes": 0,
+        "total_bytes": 129
+      }
     ]
   },
   {
@@ -597,6 +952,32 @@
         "compute_tier": 0,
         "scratch_words": 4096
       }
+    ],
+    "structure_function": [
+      {
+        "label": "Raw (No Model)",
+        "prog_bytes": 0,
+        "residual_bytes": 100000,
+        "total_bytes": 100052
+      },
+      {
+        "label": "L1+HALT (Entropy)",
+        "prog_bytes": 1,
+        "residual_bytes": 45213,
+        "total_bytes": 45276
+      },
+      {
+        "label": "L2 Classical DSP",
+        "prog_bytes": 272,
+        "residual_bytes": 14411,
+        "total_bytes": 14745
+      },
+      {
+        "label": "L3 KolVM Winner",
+        "prog_bytes": 188,
+        "residual_bytes": 11355,
+        "total_bytes": 11605
+      }
     ]
   },
   {
@@ -621,6 +1002,26 @@
         "solver": "early_exit_fallback",
         "layer": "L0_EARLY_EXIT",
         "desc": "high_entropy_flat_spectrum(H0=7.9982,snr=3.6)"
+      }
+    ],
+    "structure_function": [
+      {
+        "label": "Raw (No Model)",
+        "prog_bytes": 0,
+        "residual_bytes": 100000,
+        "total_bytes": 100052
+      },
+      {
+        "label": "L1+HALT (Entropy)",
+        "prog_bytes": 0,
+        "residual_bytes": 100000,
+        "total_bytes": 100052
+      },
+      {
+        "label": "L3 KolVM Winner",
+        "prog_bytes": 0,
+        "residual_bytes": 100000,
+        "total_bytes": 100052
       }
     ]
   },

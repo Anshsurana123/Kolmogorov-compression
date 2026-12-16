@@ -61,6 +61,11 @@ class Op(IntEnum):
     STEP_LATENT = 0x2C
     STEP_DIST = 0x2D
     BIT_LEN = 0x2E
+    # KolVM v2.0 (Archive v5) executable-grammar & subroutine opcodes
+    CALL = 0x40
+    RET = 0x41
+    EMIT_SLICE = 0x42
+    EMIT_MEM_BYTES = 0x43
 
 
 EMIT_OP_FOR_WIDTH = {
@@ -219,6 +224,46 @@ class Asm:
                 self.code.extend(enc)
                 break
             rel = new_rel
+        return self
+
+    def jmp_back_to(self, target_pos: int) -> Asm:
+        self.code.append(Op.JMP)
+        base = len(self.code)
+        rel = target_pos - (base + 1)
+        while True:
+            enc = encode_i32(rel)
+            new_rel = target_pos - (base + len(enc))
+            if new_rel == rel:
+                self.code.extend(enc)
+                break
+            rel = new_rel
+        return self
+
+    def call_back_to(self, target_pos: int) -> Asm:
+        self.code.append(Op.CALL)
+        base = len(self.code)
+        rel = target_pos - (base + 1)
+        while True:
+            enc = encode_i32(rel)
+            new_rel = target_pos - (base + len(enc))
+            if new_rel == rel:
+                self.code.extend(enc)
+                break
+            rel = new_rel
+        return self
+
+    def ret(self) -> Asm:
+        self.code.append(Op.RET)
+        return self
+
+    def emit_slice(self, data: bytes) -> Asm:
+        self.code.append(Op.EMIT_SLICE)
+        self.code.extend(encode_u64(len(data)))
+        self.code.extend(data)
+        return self
+
+    def emit_mem_bytes(self, r_ptr: int, r_len: int) -> Asm:
+        self.code.extend((Op.EMIT_MEM_BYTES, r_ptr, r_len))
         return self
 
     def build_with_zero_guard(self, count_reg: int, body_builder) -> bytes:

@@ -10,12 +10,19 @@ use std::process;
 use std::time::Instant;
 
 use kol_core::archive::{
-    decompress, disassemble_archive_channels, encode_best_fallback, encode_channel_any,
-    encode_chunked_stream, encode_raw_fallback, encode_with_lift_config,
-    encode_with_lift_config_v3, encode_with_recipes, tier_fuel_cap, ArchiveError, ArchiveMode,
-    ChannelSpec, DecompressLimits, EncodeOptions, LiftConfig, LiftMode, FORMAT_VERSION,
-    FORMAT_VERSION_V2, FORMAT_VERSION_V3, HEADER_SIZE,
+    decompress, decompress_channels_slice, decompress_conditional_delta, decompress_no_sha256,
+    disassemble_archive_channels, encode_best_fallback, encode_channel_any, encode_chunked_stream,
+    encode_conditional_delta, encode_raw_fallback, encode_single_channel_bb_ans,
+    encode_with_lift_config, encode_with_lift_config_v3, encode_with_recipes, tier_fuel_cap,
+    ArchiveError, ArchiveMode, ChannelSpec, DecompressLimits, EncodeOptions, LiftConfig, LiftMode,
+    FORMAT_VERSION, FORMAT_VERSION_V2, FORMAT_VERSION_V3, FORMAT_VERSION_V4, FORMAT_VERSION_V5,
+    HEADER_SIZE,
 };
+use kol_core::bbans::BbAnsConfig;
+use kol_core::kolvec::{is_kolvec_program, VecOpcode};
+use kol_core::progressive::decode_progressive;
+use kol_core::query::{pushdown_channel_query, pushdown_point_lookup};
+use kol_core::varint::{encode_i32, encode_i64};
 use kol_core::framed::{
     decode_framed_schema, lift_framed_binary, BinaryPackMode, FramedBinarySchema, FramedFieldDesc,
     FLAG_BIG_ENDIAN, FLAG_FLOAT_SORTABLE,
@@ -62,6 +69,7 @@ fn mode_name(mode: ArchiveMode) -> &'static str {
         ArchiveMode::ProgramResidual => "PROGRAM_RESIDUAL",
         ArchiveMode::ZstdFallback => "ZSTD_FALLBACK",
         ArchiveMode::ChunkedStream => "CHUNKED_STREAM",
+        ArchiveMode::ConditionalDelta => "CONDITIONAL_DELTA",
     }
 }
 
@@ -579,7 +587,9 @@ fn cmd_inspect(path: &str, limits: DecompressLimits, show_disasm: bool) {
             println!("Format Version: v{}", summary.version);
             println!("Mode: {:?} | Lift: {:?} | Channels: {}", summary.mode, summary.lift, summary.num_channels);
             println!("Original: {} B -> Archive: {} B ({:.2}x)", summary.original_size, summary.archive_size, summary.original_size as f64 / summary.archive_size as f64);
+            let total_fuel: u64 = summary.channels.iter().map(|c| c.fuel_used).sum();
             println!("Breakdown: Header={} B, Program={} B, Residual={} B", HEADER_SIZE, summary.total_prog_bytes, summary.total_residual_bytes);
+            println!("Total Fuel: {} ops", total_fuel);
             println!("SHA-256 Verified: {} (BIT-EXACT OK)", hex_digest(&summary.sha256));
             if show_disasm {
                 if let Ok(asms) = disassemble_archive_channels(&bytes) {
@@ -596,12 +606,26 @@ fn cmd_inspect(path: &str, limits: DecompressLimits, show_disasm: bool) {
     }
 }
 
-fn cmd_decompress(in_path: &str, out_path: &str, limits: DecompressLimits) {
+fn cmd_decompress(
+    in_path: &str,
+    out_path: &str,
+    base_path: Option<&str>,
+    limits: DecompressLimits,
+) {
     let bytes = fs::read(in_path).unwrap_or_else(|e| {
         eprintln!("Failed to read {}: {}", in_path, e);
         process::exit(1);
     });
-    match decompress(&bytes, limits) {
+    let res = if let Some(bp) = base_path {
+        let base_bytes = fs::read(bp).unwrap_or_else(|e| {
+            eprintln!("Failed to read base file {}: {}", bp, e);
+            process::exit(1);
+        });
+        decompress_conditional_delta(&bytes, &base_bytes, limits)
+    } else {
+        decompress(&bytes, limits)
+    };
+    match res {
         Ok((decoded, summary)) => {
             fs::write(out_path, &decoded).unwrap_or_else(|e| {
                 eprintln!("Failed to write {}: {}", out_path, e);
@@ -620,6 +644,187 @@ fn cmd_decompress(in_path: &str, out_path: &str, limits: DecompressLimits) {
             process::exit(1);
         }
     }
+}
+
+fn cmd_pack_bbans(
+    in_path: &str,
+    out_path: &str,
+    elem_width: u8,
+    num_params: usize,
+    block_elems: usize,
+    prior_scale: u32,
+    post_scale: u32,
+    scale_shift: u8,
+    pred_arg: &str,
+    post_arg: &str,
+    tier: u8,
+    scratch_words: usize,
+    disable_bitback: bool,
+    limits: DecompressLimits,
+) {
+    let raw = fs::read(in_path).unwrap_or_else(|e| {
+        eprintln!("Failed to read {}: {}", in_path, e);
+        process::exit(1);
+    });
+    let pred_prog = load_bytecode_arg(pred_arg).unwrap_or_else(|e| {
+        eprintln!("Invalid pred_prog: {}", e);
+        process::exit(2);
+    });
+    let post_prog = load_bytecode_arg(post_arg).unwrap_or_else(|e| {
+        eprintln!("Invalid post_prog: {}", e);
+        process::exit(2);
+    });
+    let cfg = BbAnsConfig {
+        num_params,
+        block_elems,
+        prior_scale,
+        post_scale,
+        scale_shift,
+        direct_k: false,
+        disable_bitback,
+        post_prog: &post_prog,
+    };
+    let eff_lim = DecompressLimits {
+        max_output_bytes: limits.max_output_bytes.max(raw.len()),
+        max_total_memory_bytes: limits.max_total_memory_bytes.max(raw.len() * 6 + 8 * 1024 * 1024),
+        max_fuel_per_channel: limits.max_fuel_per_channel,
+        max_scratch_words: limits.max_scratch_words.max(scratch_words),
+        max_compute_tier: limits.max_compute_tier.max(tier),
+    };
+    let opts = EncodeOptions {
+        version: FORMAT_VERSION_V5,
+        allow_zstd: false,
+        compute_tier: tier,
+        scratch_words,
+    };
+    let (arc, sum) = encode_single_channel_bb_ans(&raw, elem_width, &pred_prog, &cfg, eff_lim, opts)
+        .unwrap_or_else(|e| {
+            eprintln!("BB-ANS encode failed: {:?}", e);
+            process::exit(1);
+        });
+    let (dec, _) = decompress(&arc, eff_lim).unwrap_or_else(|e| {
+        eprintln!("CRITICAL: BB-ANS self-verify failed: {:?}", e);
+        process::exit(1);
+    });
+    if dec != raw {
+        eprintln!("CRITICAL: BB-ANS decoded bytes mismatch!");
+        process::exit(1);
+    }
+    fs::write(out_path, &arc).unwrap_or_else(|e| {
+        eprintln!("Failed to write {}: {}", out_path, e);
+        process::exit(1);
+    });
+    println!(
+        "{{\"ok\":true,\"version\":{},\"mode\":\"PROGRAM_RESIDUAL\",\"codec\":\"CL_BB_ANS\",\"original_size\":{},\"archive_size\":{},\"prog_bytes\":{},\"residual_bytes\":{},\"fuel_used\":{},\"sha256\":\"{}\"}}",
+        sum.version,
+        sum.original_size,
+        sum.archive_size,
+        sum.total_prog_bytes,
+        sum.total_residual_bytes,
+        sum.channels[0].fuel_used,
+        hex_digest(&sum.sha256)
+    );
+}
+
+fn cmd_query(
+    in_path: &str,
+    channel: usize,
+    k_sigma_milli: u32,
+    max_anomalies: usize,
+    limits: DecompressLimits,
+) {
+    let bytes = fs::read(in_path).unwrap_or_else(|e| {
+        eprintln!("Failed to read {}: {}", in_path, e);
+        process::exit(1);
+    });
+    let t0 = Instant::now();
+    let res = pushdown_channel_query(&bytes, channel, k_sigma_milli, max_anomalies, limits)
+        .unwrap_or_else(|e| {
+            eprintln!("Pushdown query failed: {:?}", e);
+            process::exit(1);
+        });
+    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let avg = if res.stats.count > 0 {
+        (res.stats.sum as f64) / (res.stats.count as f64)
+    } else {
+        0.0
+    };
+    let anom_json: Vec<String> = res
+        .anomalies
+        .iter()
+        .map(|a| {
+            format!(
+                "{{\"index\":{},\"value\":{},\"predicted\":{},\"residual\":{},\"z_sigma\":{:.3}}}",
+                a.index,
+                a.value,
+                a.predicted,
+                a.residual,
+                (a.z_milli as f64) / 1000.0
+            )
+        })
+        .collect();
+    println!(
+        "{{\"ok\":true,\"channel\":{},\"elem_width\":{},\"codec\":\"{}\",\"fast_path\":{},\"elapsed_ms\":{:.3},\"count\":{},\"sum\":{},\"avg\":{:.6},\"min\":{},\"max\":{},\"res_nonzero\":{},\"res_max_abs\":{},\"res_sigma\":{:.4},\"anomalies\":[{}]}}",
+        res.channel,
+        res.elem_width,
+        res.codec.name(),
+        res.fast_path,
+        elapsed_ms,
+        res.stats.count,
+        res.stats.sum,
+        avg,
+        res.stats.min,
+        res.stats.max,
+        res.stats.res_nonzero,
+        res.stats.res_max_abs,
+        (res.stats.res_sigma_milli as f64) / 1000.0,
+        anom_json.join(",")
+    );
+}
+
+fn cmd_point(in_path: &str, channel: usize, index: usize, limits: DecompressLimits) {
+    let bytes = fs::read(in_path).unwrap_or_else(|e| {
+        eprintln!("Failed to read {}: {}", in_path, e);
+        process::exit(1);
+    });
+    let t0 = Instant::now();
+    let (val, ck_dec, ck_tot) =
+        pushdown_point_lookup(&bytes, channel, index, limits).unwrap_or_else(|e| {
+            eprintln!("Point lookup failed: {:?}", e);
+            process::exit(1);
+        });
+    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "{{\"ok\":true,\"channel\":{},\"index\":{},\"value\":{},\"ckpts_decoded\":{},\"total_ckpts\":{},\"elapsed_ms\":{:.4}}}",
+        channel, index, val, ck_dec, ck_tot, elapsed_ms
+    );
+}
+
+fn cmd_progressive(in_path: &str, pct: u8, out_path: &str, limits: DecompressLimits) {
+    let bytes = fs::read(in_path).unwrap_or_else(|e| {
+        eprintln!("Failed to read {}: {}", in_path, e);
+        process::exit(1);
+    });
+    let t0 = Instant::now();
+    let st = decode_progressive(&bytes, pct, limits).unwrap_or_else(|e| {
+        eprintln!("Progressive decode failed: {:?}", e);
+        process::exit(1);
+    });
+    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    fs::write(out_path, &st.output).unwrap_or_else(|e| {
+        eprintln!("Failed to write {}: {}", out_path, e);
+        process::exit(1);
+    });
+    println!(
+        "{{\"ok\":true,\"residual_pct\":{},\"bytes_transmitted\":{},\"total_archive_bytes\":{},\"original_size\":{},\"output_bytes\":{},\"sha256_verified\":{},\"elapsed_ms\":{:.4}}}",
+        st.residual_pct,
+        st.bytes_transmitted,
+        st.total_archive_bytes,
+        st.original_size,
+        st.output.len(),
+        st.sha256_verified,
+        elapsed_ms
+    );
 }
 
 fn cmd_predict(target_bytes: usize, hex_or_file: &str, out_path: &str, prior_paths: &[String]) {
@@ -1000,7 +1205,9 @@ fn cmd_worker() {
                     allow_v2_codecs: (flags & 1) != 0,
                     allow_zstd: (flags & 2) != 0,
                 };
-                let ver = if (flags & 4) != 0 || (flags & 1) != 0 {
+                let ver = if (flags & 8) != 0 || is_kolvec_program(&prog) {
+                    FORMAT_VERSION_V4
+                } else if (flags & 4) != 0 || (flags & 1) != 0 {
                     FORMAT_VERSION_V3
                 } else {
                     FORMAT_VERSION
@@ -1056,6 +1263,8 @@ fn cmd_pack(
     let mut allow_zstd = !no_zstd && !force_v1;
     let mut compute_tier: u8 = 0;
     let mut scratch_words: usize = 4096;
+    let mut base_file: Option<String> = None;
+    let mut base_widths: Option<Vec<u8>> = None;
     let mut specs = Vec::new();
     let mut latents: Vec<Option<Vec<i64>>> = Vec::new();
     for line in plan_text.lines() {
@@ -1072,9 +1281,27 @@ fn cmd_pack(
                 "2" => {
                     version = FORMAT_VERSION_V2;
                 }
+                "4" => {
+                    version = FORMAT_VERSION_V4;
+                }
+                "5" => {
+                    version = FORMAT_VERSION_V5;
+                }
                 _ => {
                     version = FORMAT_VERSION_V3;
                 }
+            }
+        } else if let Some(val) = line.strip_prefix("base_file=") {
+            base_file = Some(val.trim().to_string());
+        } else if let Some(val) = line.strip_prefix("base_widths=") {
+            let ws: Vec<u8> = val
+                .trim()
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .map(|s| s.trim().parse().unwrap_or(1))
+                .collect();
+            if !ws.is_empty() {
+                base_widths = Some(ws);
             }
         } else if let Some(val) = line.strip_prefix("tier=") {
             compute_tier = val.trim().parse().unwrap_or(0);
@@ -1196,15 +1423,43 @@ fn cmd_pack(
                 LiftConfig::FramedBinary(sc)
             }
         };
-        encode_with_lift_config_v3(&raw, &lift_cfg, &specs, &latents, eff_limits, enc_opts).unwrap_or_else(|e| {
-            eprintln!("Pack failed: {:?}", e);
-            process::exit(1);
-        })
+        if let Some(ref bf) = base_file {
+            let base_b = fs::read(bf).unwrap_or_else(|e| {
+                eprintln!("Failed to read base_file {}: {}", bf, e);
+                process::exit(1);
+            });
+            encode_conditional_delta(
+                &raw,
+                &base_b,
+                base_widths.as_deref(),
+                &lift_cfg,
+                &specs,
+                &latents,
+                eff_limits,
+                enc_opts,
+            )
+            .unwrap_or_else(|e| {
+                eprintln!("Conditional delta pack failed: {:?}", e);
+                process::exit(1);
+            })
+        } else {
+            encode_with_lift_config_v3(&raw, &lift_cfg, &specs, &latents, eff_limits, enc_opts)
+                .unwrap_or_else(|e| {
+                    eprintln!("Pack failed: {:?}", e);
+                    process::exit(1);
+                })
+        }
     };
 
+    let base_verify_opt: Option<Vec<u8>> = base_file.as_ref().map(|bf| fs::read(bf).unwrap());
     // Mandatory round-trip bit-exact verification + adaptive zero-AI decode timing!
     let t_first = Instant::now();
-    let (decoded, _) = decompress(&archive, eff_limits).unwrap_or_else(|e| {
+    let verify_res = if let Some(ref bb) = base_verify_opt {
+        decompress_conditional_delta(&archive, bb, eff_limits)
+    } else {
+        decompress(&archive, eff_limits)
+    };
+    let (decoded, _) = verify_res.unwrap_or_else(|e| {
         eprintln!("Round-trip verification failed: {:?}", e);
         process::exit(1);
     });
@@ -1220,7 +1475,11 @@ fn cmd_pack(
         let iters = if first_s >= 0.03 { 3u32 } else { 10u32 };
         let t0 = Instant::now();
         for _ in 0..iters {
-            let (d, _) = decompress(&archive, eff_limits).unwrap();
+            let (d, _) = if let Some(ref bb) = base_verify_opt {
+                decompress_conditional_delta(&archive, bb, eff_limits).unwrap()
+            } else {
+                decompress(&archive, eff_limits).unwrap()
+            };
             std::hint::black_box(d);
         }
         t0.elapsed().as_secs_f64() / (iters as f64)
@@ -1606,6 +1865,80 @@ fn cmd_fuzz(total_iters: usize, out_json: Option<&str>) {
         ) {
             seeds.push((raw13, arc13));
         }
+
+        // Seed 14: Archive v4 KolVec VFIR Delta-1 (64-lane SIMD + Checkpoints)
+        let raw14: Vec<u8> = (0..256i32).flat_map(|i| (i * 5 + (i & 3)).to_le_bytes()).collect();
+        let mut p14 = vec![VecOpcode::VFir as u8, 0, 0, VecOpcode::VLoopEnd as u8];
+        encode_i32(-5, &mut p14);
+        p14.push(VecOpcode::Halt as u8);
+        if let Ok((arc14, _)) = encode_with_lift_config_v3(
+            &raw14,
+            &LiftConfig::None,
+            &[ChannelSpec { elem_width: 4, bytecode: p14 }],
+            &[],
+            DecompressLimits::default(),
+            EncodeOptions::V4_MINIMAL,
+        ) {
+            seeds.push((raw14, arc14));
+        }
+
+        // Seed 15: Archive v4 KolVec VSTEP_LATENT_F64 (zero-FPU IEEE-754 f64 + exceptions)
+        let lat15: Vec<i64> = (0..128i64).map(|i| i * 2 - 50).collect();
+        let raw15: Vec<u8> = lat15
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &z)| (if i == 11 { 123.456789f64 } else { (z as f64) / 10.0 }).to_bits().to_le_bytes())
+            .collect();
+        let mut p15 = Vec::new();
+        p15.push(0x01); p15.push(0); encode_i64(1, &mut p15);
+        p15.push(0x01); p15.push(1); encode_i64(10, &mut p15);
+        p15.push(0x01); p15.push(2); encode_i64(0, &mut p15);
+        let lp15 = p15.len();
+        p15.extend_from_slice(&[VecOpcode::VStepLatentF64 as u8, 0, 0xFF, 0, 1, 2, VecOpcode::VLoopEnd as u8]);
+        encode_i32((lp15 as isize - (p15.len() + 1) as isize) as i32, &mut p15);
+        p15.push(VecOpcode::Halt as u8);
+        if let Ok((arc15, _)) = encode_with_lift_config_v3(
+            &raw15,
+            &LiftConfig::None,
+            &[ChannelSpec { elem_width: 8, bytecode: p15 }],
+            &[Some(lat15)],
+            DecompressLimits::default(),
+            EncodeOptions::V4_MINIMAL,
+        ) {
+            seeds.push((raw15, arc15));
+        }
+
+        // Seed 16: Archive v5 CALL/RET + EMIT_SLICE executable grammar
+        let mut p16 = Vec::new();
+        let mut sub16 = Vec::new();
+        sub16.push(Opcode::EmitSlice as u8);
+        kol_core::varint::encode_u64(8, &mut sub16);
+        sub16.extend_from_slice(b"{\"id\":1}");
+        sub16.push(Opcode::Ret as u8);
+        p16.push(Opcode::Jmp as u8);
+        encode_i32(sub16.len() as i32, &mut p16);
+        let sub16_off = p16.len();
+        p16.extend_from_slice(&sub16);
+        for _ in 0..16 {
+            p16.push(Opcode::Call as u8);
+            let rel = (sub16_off as isize) - ((p16.len() + 1) as isize);
+            encode_i32(rel as i32, &mut p16);
+        }
+        p16.push(Opcode::Halt as u8);
+        let mut raw16 = Vec::new();
+        for _ in 0..16 {
+            raw16.extend_from_slice(b"{\"id\":1}");
+        }
+        if let Ok((arc16, _)) = encode_with_lift_config_v3(
+            &raw16,
+            &LiftConfig::None,
+            &[ChannelSpec { elem_width: 1, bytecode: p16 }],
+            &[],
+            DecompressLimits::default(),
+            EncodeOptions::V5_MINIMAL,
+        ) {
+            seeds.push((raw16, arc16));
+        }
     }
 
     // Boundary LEB128 varint payloads specifically targeting usize/u32/u64 wrap-around edges!
@@ -1781,6 +2114,8 @@ fn cmd_fuzz(total_iters: usize, out_json: Option<&str>) {
                     ArchiveError::Vm(_) => "VmTrap",
                     ArchiveError::Residual(_) => "ResidualError",
                     ArchiveError::ChecksumMismatch => "ChecksumMismatch",
+                    ArchiveError::BaseRequired => "BaseRequired",
+                    ArchiveError::BaseChecksumMismatch => "BaseChecksumMismatch",
                 };
                 *archive_errors.entry(tag.to_string()).or_insert(0) += 1;
             }
@@ -1821,10 +2156,10 @@ fn cmd_fuzz(total_iters: usize, out_json: Option<&str>) {
             let biased = mode_pick != 3;
             for _ in 0..len {
                 let b = (rng.next_u64() & 0xFF) as u8;
-                code.push(if biased { b % 0x30 } else { b });
+                code.push(if biased { b % 0x46 } else { b });
             }
         }
-        let res = panic::catch_unwind(|| execute_vm_versioned(&code, 256, &synthetic_prior, vm_lim, FORMAT_VERSION_V3));
+        let res = panic::catch_unwind(|| execute_vm_versioned(&code, 256, &synthetic_prior, vm_lim, kol_core::archive::FORMAT_VERSION_V5));
         match res {
             Err(_) => panics += 1,
             Ok(Ok(_)) => *vm_outcomes.entry("OkHalted".to_string()).or_insert(0) += 1,
@@ -1840,6 +2175,8 @@ fn cmd_fuzz(total_iters: usize, out_json: Option<&str>) {
                     VmError::DomainError => "DomainError",
                     VmError::MemoryOutOfBounds => "MemoryOutOfBounds",
                     VmError::InvalidChannelAccess => "InvalidChannelAccess",
+                    VmError::CallStackOverflow => "CallStackOverflow",
+                    VmError::CallStackUnderflow => "CallStackUnderflow",
                 };
                 *vm_outcomes.entry(tag.to_string()).or_insert(0) += 1;
             }
@@ -1905,16 +2242,237 @@ fn cmd_fuzz(total_iters: usize, out_json: Option<&str>) {
     }
 }
 
+/// $O(1)$ Checkpointed Random-Access Row-Slice + Column-Projection CLI (Track 3B Arrow/DuckDB bridge).
+fn cmd_slice(
+    archive_path: &str,
+    start_row: usize,
+    row_count: usize,
+    cols_arg: &str,
+    out_bin_path: &str,
+    limits: DecompressLimits,
+) {
+    let data = fs::read(archive_path).unwrap_or_else(|e| {
+        eprintln!("Failed to read {}: {}", archive_path, e);
+        process::exit(1);
+    });
+    let col_vec: Option<Vec<usize>> = if cols_arg == "all" || cols_arg.is_empty() {
+        None
+    } else {
+        Some(
+            cols_arg
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .map(|s| s.parse::<usize>().unwrap_or(0))
+                .collect(),
+        )
+    };
+    let t0 = Instant::now();
+    let res = decompress_channels_slice(&data, start_row, row_count, col_vec.as_deref(), limits)
+        .unwrap_or_else(|e| {
+            println!("{{\"ok\":false,\"error\":\"{:?}\"}}", e);
+            process::exit(1);
+        });
+    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    let mut raw_concat = Vec::new();
+    let mut lens = Vec::with_capacity(res.sliced_channels.len());
+    for ch in &res.sliced_channels {
+        lens.push(ch.len());
+        raw_concat.extend_from_slice(ch);
+    }
+    fs::write(out_bin_path, &raw_concat).unwrap_or_else(|e| {
+        eprintln!("Failed to write {}: {}", out_bin_path, e);
+        process::exit(1);
+    });
+    println!(
+        "{{\"ok\":true,\"num_channels\":{},\"total_rows\":{},\"start_row\":{},\"row_count\":{},\"widths\":{:?},\"col_order\":{:?},\"is_float\":{:?},\"col_byte_lens\":{:?},\"ckpts_decoded\":{},\"total_ckpts\":{},\"elapsed_ms\":{:.4}}}",
+        res.num_channels,
+        res.total_rows,
+        res.start_row,
+        res.row_count,
+        res.widths,
+        res.col_order,
+        res.is_float,
+        lens,
+        res.ckpts_decoded,
+        res.total_ckpts,
+        elapsed_ms
+    );
+}
+
+/// Phase 3 Track 3B High-Speed Vectorized `KolVec` Throughput Benchmark (native parallel/SIMD + saves v4 `.kol` files for Wasm32 SIMD128 parity!).
+fn cmd_bench_kolvec(save_dir: Option<&str>) {
+    let mut results = Vec::new();
+    if let Some(dir) = save_dir {
+        let _ = fs::create_dir_all(dir);
+    }
+
+    // Workload 1: 16 MiB smooth i32 telemetry (4,194,304 i32 elems = 64 x 64K checkpoints) with VFIR Delta-1
+    let n1 = 4_194_304usize;
+    let mut raw1 = Vec::with_capacity(n1 * 4);
+    let mut acc: i32 = 10_000;
+    for i in 0..n1 {
+        let step = ((i as i32 * 5 + 3) & 15) - 7;
+        acc = acc.wrapping_add(step);
+        raw1.extend_from_slice(&acc.to_le_bytes());
+    }
+    let mut p1 = Vec::new();
+    let lp1 = p1.len();
+    p1.extend_from_slice(&[VecOpcode::VFir as u8, 0, 0, VecOpcode::VLoopEnd as u8]);
+    encode_i32((lp1 as isize - (p1.len() + 1) as isize) as i32, &mut p1);
+    p1.push(VecOpcode::Halt as u8);
+
+    // Workload 2: 16 MiB IEEE-754 f64 decimal sensor stream (2,097,152 f64 elems = 32 x 64K checkpoints) with VSTEP_LATENT_F64
+    let n2 = 2_097_152usize;
+    let mut raw2 = Vec::with_capacity(n2 * 8);
+    let mut lat2 = Vec::with_capacity(n2);
+    let mut z2: i64 = 200;
+    for i in 0..n2 {
+        z2 += ((i as i64 * 3) & 7) - 3;
+        lat2.push(z2);
+        let fv = (z2 as f64) / 10.0;
+        raw2.extend_from_slice(&fv.to_bits().to_le_bytes());
+    }
+    let mut p2 = Vec::new();
+    p2.push(0x01); p2.push(0); encode_i64(1, &mut p2);
+    p2.push(0x01); p2.push(1); encode_i64(10, &mut p2);
+    p2.push(0x01); p2.push(2); encode_i64(0, &mut p2);
+    let lp2 = p2.len();
+    p2.extend_from_slice(&[VecOpcode::VStepLatentF64 as u8, 0, 0xFF, 0, 1, 2, VecOpcode::VLoopEnd as u8]);
+    encode_i32((lp2 as isize - (p2.len() + 1) as isize) as i32, &mut p2);
+    p2.push(VecOpcode::Halt as u8);
+
+    // Workload 3: 16 MiB i32 bitwise-XOR algebraic formula + sparse noise (VLOAD_IOTA + VMUL + VSHIFT + VBITOP XOR + VADD + VSTEP_PRED)
+    let n3 = 4_194_304usize;
+    let mut raw3 = Vec::with_capacity(n3 * 4);
+    for i in 0..n3 {
+        let ii = i as i32;
+        let v = ((ii.wrapping_mul(13)) ^ (ii >> 2)).wrapping_add(500) + if (i & 255) == 0 { 7 } else { 0 };
+        raw3.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut p3 = Vec::new();
+    p3.push(0x01); p3.push(0); encode_i64(0, &mut p3);
+    p3.push(0x01); p3.push(1); encode_i64(1, &mut p3);
+    p3.push(0x01); p3.push(2); encode_i64(13, &mut p3);
+    p3.push(0x01); p3.push(3); encode_i64(500, &mut p3);
+    let lp3 = p3.len();
+    p3.extend_from_slice(&[0x30, 0, 0, 1]);
+    p3.extend_from_slice(&[0x31, 1, 2]);
+    p3.extend_from_slice(&[0x34, 2, 0, 1]);
+    p3.extend_from_slice(&[0x35, 3, 0, (1 << 6) | 2]);
+    p3.extend_from_slice(&[0x36, 2, 2, 3, 0]);
+    p3.extend_from_slice(&[0x31, 4, 3]);
+    p3.extend_from_slice(&[0x32, 2, 2, 4]);
+    p3.extend_from_slice(&[0x39, 5, 2]);
+    p3.push(0x3B);
+    encode_i32((lp3 as isize - (p3.len() + 1) as isize) as i32, &mut p3);
+    p3.push(0x00);
+
+    let cases: [(&str, &[u8], u8, &[u8], Option<&[i64]>); 3] = [
+        ("kolvec_16mb_i32_delta1", &raw1, 4, &p1, None),
+        ("kolvec_16mb_f64_lattice", &raw2, 8, &p2, Some(&lat2)),
+        ("kolvec_16mb_i32_xor_formula", &raw3, 4, &p3, None),
+    ];
+
+    for (name, raw, w, prog, lat_opt) in cases {
+        let lim = DecompressLimits::with_max_output(raw.len() * 2);
+        let lat_vec = vec![lat_opt.map(|s| s.to_vec())];
+        let (arc, sum) = encode_with_lift_config_v3(
+            raw,
+            &LiftConfig::None,
+            &[ChannelSpec { elem_width: w, bytecode: prog.to_vec() }],
+            &lat_vec,
+            lim,
+            EncodeOptions::V4_MINIMAL,
+        )
+        .expect("kolvec encode failed");
+
+        if let Some(dir) = save_dir {
+            let p = Path::new(dir).join(format!("{}.kol", name));
+            let _ = fs::write(p, &arc);
+        }
+
+        // Warmup + 5 timed runs of full decompress (including SHA-256 verification!)
+        let (check_dec, _) = decompress(&arc, lim).expect("kolvec decompress failed");
+        assert_eq!(check_dec.len(), raw.len());
+        assert_eq!(check_dec, raw);
+
+        let mut best_e2e_ms = f64::MAX;
+        let mut best_decode_ms = f64::MAX;
+        for _ in 0..5 {
+            let t0 = Instant::now();
+            let (d, _) = decompress(&arc, lim).unwrap();
+            let ms = t0.elapsed().as_secs_f64() * 1000.0;
+            std::hint::black_box(&d);
+            if ms < best_e2e_ms {
+                best_e2e_ms = ms;
+            }
+            let t1 = Instant::now();
+            let (d2, _) = decompress_no_sha256(&arc, lim).unwrap();
+            let ms2 = t1.elapsed().as_secs_f64() * 1000.0;
+            std::hint::black_box(&d2);
+            if ms2 < best_decode_ms {
+                best_decode_ms = ms2;
+            }
+        }
+        let e2e_mb_s = (raw.len() as f64 / (1024.0 * 1024.0)) / (best_e2e_ms / 1000.0);
+        let decode_mb_s = (raw.len() as f64 / (1024.0 * 1024.0)) / (best_decode_ms / 1000.0);
+
+        // Also time O(1) random-access 1000-row slice near the end of the 16 MiB file!
+        let mid_row = (raw.len() / (w as usize)) * 3 / 4;
+        let ts0 = Instant::now();
+        let sl = decompress_channels_slice(&arc, mid_row, 1000, Some(&[0]), lim).unwrap();
+        let slice_ms = ts0.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(sl.sliced_channels[0], raw[mid_row * (w as usize)..(mid_row + 1000) * (w as usize)]);
+
+        results.push(format!(
+            "  {{\"name\":\"{}\",\"raw_bytes\":{},\"kol_bytes\":{},\"ratio\":{:.2},\"codec\":\"{}\",\"prog_bytes\":{},\"decode_only_ms\":{:.3},\"native_decode_mb_s\":{:.2},\"e2e_sha256_ms\":{:.3},\"native_e2e_mb_s\":{:.2},\"o1_slice_1k_ms\":{:.4},\"ckpts_decoded\":{},\"total_ckpts\":{},\"sha256\":\"{}\"}}",
+            name,
+            raw.len(),
+            arc.len(),
+            (raw.len() as f64) / (arc.len() as f64),
+            sum.channels[0].residual_codec.name(),
+            prog.len(),
+            best_decode_ms,
+            decode_mb_s,
+            best_e2e_ms,
+            e2e_mb_s,
+            slice_ms,
+            sl.ckpts_decoded,
+            sl.total_ckpts,
+            hex_digest(&sum.sha256),
+        ));
+    }
+    println!("{{\n  \"benchmarks\": [\n{}\n  ]\n}}", results.join(",\n"));
+}
+
 fn main() {
     let raw_args: Vec<String> = env::args().collect();
     let mut limits = DecompressLimits::default();
     let mut force_v1 = false;
     let mut no_zstd = false;
     let mut show_disasm = false;
+    let mut base_path: Option<String> = None;
+    let mut tier_arg: u8 = 0;
+    let mut scratch_arg: usize = 4096;
+    let mut no_bitback = false;
     let mut args: Vec<String> = Vec::with_capacity(raw_args.len());
     let mut i = 0usize;
     while i < raw_args.len() {
         match raw_args[i].as_str() {
+            "--no-bitback" => no_bitback = true,
+            "--base" => {
+                i += 1;
+                base_path = raw_args.get(i).cloned();
+            }
+            "--tier" => {
+                i += 1;
+                tier_arg = raw_args.get(i).and_then(|s| s.parse().ok()).unwrap_or(0);
+            }
+            "--scratch" => {
+                i += 1;
+                scratch_arg = raw_args.get(i).and_then(|s| s.parse().ok()).unwrap_or(4096);
+            }
             "--max-output" => {
                 i += 1;
                 let v = raw_args.get(i).unwrap_or_else(|| {
@@ -1979,7 +2537,36 @@ fn main() {
         }
         Some("worker") => cmd_worker(),
         Some("inspect") if args.len() == 3 => cmd_inspect(&args[2], limits, show_disasm),
-        Some("decompress") if args.len() == 4 => cmd_decompress(&args[2], &args[3], limits),
+        Some("decompress") if args.len() == 4 => {
+            cmd_decompress(&args[2], &args[3], base_path.as_deref(), limits)
+        }
+        Some("pack-bbans") if args.len() == 12 => {
+            let ew: u8 = args[4].parse().unwrap_or(4);
+            let np: usize = args[5].parse().unwrap_or(16);
+            let be: usize = args[6].parse().unwrap_or(128);
+            let prs: u32 = args[7].parse().unwrap_or(256);
+            let pos: u32 = args[8].parse().unwrap_or(8);
+            let ssh: u8 = args[9].parse().unwrap_or(0);
+            cmd_pack_bbans(
+                &args[2], &args[3], ew, np, be, prs, pos, ssh, &args[10], &args[11], tier_arg,
+                scratch_arg, no_bitback, limits,
+            );
+        }
+        Some("query") if args.len() >= 5 => {
+            let ch: usize = args[3].parse().unwrap_or(0);
+            let ks: u32 = args[4].parse().unwrap_or(5000);
+            let ma: usize = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(64);
+            cmd_query(&args[2], ch, ks, ma, limits);
+        }
+        Some("point") if args.len() == 5 => {
+            let ch: usize = args[3].parse().unwrap_or(0);
+            let idx: usize = args[4].parse().unwrap_or(0);
+            cmd_point(&args[2], ch, idx, limits);
+        }
+        Some("progressive") if args.len() == 5 => {
+            let pct: u8 = args[3].parse().unwrap_or(0);
+            cmd_progressive(&args[2], pct, &args[4], limits);
+        }
         Some("pack") if args.len() == 5 => {
             cmd_pack(&args[2], &args[3], &args[4], limits, force_v1, no_zstd)
         }
@@ -2007,6 +2594,19 @@ fn main() {
                 None
             };
             cmd_fuzz(iters, out);
+        }
+        Some("slice") if args.len() == 7 => {
+            let sr: usize = args[3].parse().unwrap_or(0);
+            let rc: usize = args[4].parse().unwrap_or(0);
+            cmd_slice(&args[2], sr, rc, &args[5], &args[6], limits);
+        }
+        Some("bench-kolvec") => {
+            let save_dir = if args.get(2).map(|s| s.as_str()) == Some("--save-dir") {
+                args.get(3).map(|s| s.as_str())
+            } else {
+                None
+            };
+            cmd_bench_kolvec(save_dir);
         }
         _ => {
             eprintln!("Usage:");

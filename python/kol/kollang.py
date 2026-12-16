@@ -1071,6 +1071,31 @@ def compile_kollang(
     elem_width: int = 4,
     theta: Optional[Sequence[float]] = None,
     scratch_words: int = 4096,
+    minify: bool = True,
 ) -> bytes:
-    """Compile a `KolLang` program string directly into compact `KolVM` v0.2/v0.5 bytecode."""
-    return _KolCompiler(elem_width=elem_width, theta=theta, scratch_words=scratch_words).compile(source)
+    """Compile a `KolLang` program string directly into compact `KolVM` v0.2/v0.5/v1.0 bytecode.
+
+    When `minify=True` (default), applies Track 3A Equality Saturation E-Graph algebraic
+    minification + bytecode-level peephole/constant-reuse compaction, always keeping the
+    strictly shorter bit-exact bytecode.
+    """
+    raw_bc = _KolCompiler(elem_width=elem_width, theta=theta, scratch_words=scratch_words).compile(source)
+    if not minify:
+        return raw_bc
+    try:
+        from kol.egraph import egraph_minify_kollang, minify_kolvm_bytecode
+
+        best_bc = minify_kolvm_bytecode(raw_bc)
+        # Apply AST-level E-Graph saturation when no `theta[...]` subscripts could be altered
+        if "theta[" not in source:
+            min_src = egraph_minify_kollang(source)
+            if min_src != source:
+                alt_bc = _KolCompiler(
+                    elem_width=elem_width, theta=theta, scratch_words=scratch_words
+                ).compile(min_src)
+                alt_bc = minify_kolvm_bytecode(alt_bc)
+                if len(alt_bc) < len(best_bc):
+                    best_bc = alt_bc
+        return best_bc
+    except Exception:
+        return raw_bc

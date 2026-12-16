@@ -1,0 +1,252 @@
+{
+  "experiment": "EXP-023",
+  "title": "Phase 4.1 BB-ANS Bit-Back Coding & Phase 4.2 Stitch Executable Grammars",
+  "timestamp_utc": "2026-12-16T10:52:47Z",
+  "bbans_results": [
+    {
+      "dataset": "bbans_spline16_i32",
+      "model": "spline16",
+      "num_params": 16,
+      "num_blocks": 32,
+      "post_scale": 32,
+      "raw_bytes": 16384,
+      "bbans_bytes": 6198,
+      "two_part_bytes": 6510,
+      "net_bitback_saved_bytes": 312,
+      "net_bitback_saved_pct": 4.79,
+      "theoretical_hq_saved_bytes": 434.0,
+      "prog_bytes": 82,
+      "post_prog_bytes": 110,
+      "ratio": 2.643,
+      "vs_best_ext": 0.862,
+      "decompress_ms": 13.874,
+      "codecs": "CL_BB_ANS",
+      "sha256": "70574b1809db0989f0c4c651229fb3533003de2d570db0d013491dbd52a4e724",
+      "sha256_verified": true,
+      "baselines": {
+        "zstd_19": 5529,
+        "brotli_11": 5447,
+        "xz_9": 5340,
+        "best_ext": 5340
+      }
+    },
+    {
+      "dataset": "bbans_var16_i32",
+      "model": "var16",
+      "num_params": 16,
+      "num_blocks": 32,
+      "post_scale": 32,
+      "raw_bytes": 16384,
+      "bbans_bytes": 3844,
+      "two_part_bytes": 4061,
+      "net_bitback_saved_bytes": 217,
+      "net_bitback_saved_pct": 5.34,
+      "theoretical_hq_saved_bytes": 434.0,
+      "prog_bytes": 111,
+      "post_prog_bytes": 195,
+      "ratio": 4.262,
+      "vs_best_ext": 1.151,
+      "decompress_ms": 105.075,
+      "codecs": "CL_BB_ANS",
+      "sha256": "50651e89d101707beeb649fd4a47074d70fa2d429ccd7b67f3a76ca4edc444a9",
+      "sha256_verified": true,
+      "baselines": {
+        "zstd_19": 4831,
+        "brotli_11": 4423,
+        "xz_9": 4476,
+        "best_ext": 4423
+      }
+    },
+    {
+      "dataset": "bbans_micro_inr_i32",
+      "model": "micro_inr",
+      "num_params": 25,
+      "num_blocks": 32,
+      "post_scale": 16,
+      "raw_bytes": 16384,
+      "bbans_bytes": 7445,
+      "two_part_bytes": 7561,
+      "net_bitback_saved_bytes": 116,
+      "net_bitback_saved_pct": 1.53,
+      "theoretical_hq_saved_bytes": 581.25,
+      "prog_bytes": 131,
+      "post_prog_bytes": 290,
+      "ratio": 2.201,
+      "vs_best_ext": 0.459,
+      "decompress_ms": 69.616,
+      "codecs": "CL_BB_ANS",
+      "sha256": "42bcc9c934ae5356f8fae1439975bf7e4ae624a8d5d178bb64ea982fbcf36792",
+      "sha256_verified": true,
+      "baselines": {
+        "zstd_19": 4261,
+        "brotli_11": 4399,
+        "xz_9": 3420,
+        "best_ext": 3420
+      }
+    }
+  ],
+  "grammar_results": [
+    {
+      "dataset": "genomics_reads_600.fastq",
+      "raw_bytes": 138000,
+      "kol_v5_bytes": 23422,
+      "prog_bytes": 1976,
+      "residual_bytes": 21381,
+      "version": 5,
+      "mode": "PROGRAM_RESIDUAL",
+      "codecs": "CL_MULTI_CTX_RANS",
+      "family": "stitch_executable_grammar",
+      "ratio": 5.89,
+      "vs_zstd19": 1.377,
+      "vs_brotli11": 1.262,
+      "vs_xz9": 1.317,
+      "vs_best_ext": 1.262,
+      "decompress_ms": 26.689,
+      "stitch_meta": {
+        "num_subroutines": 8,
+        "num_typed_slots": 8,
+        "num_records": 600,
+        "record_group_lines": 4
+      },
+      "sha256": "0d1b955a8b8ee51853e62540ceba48bdff9b8bc4dd5c4663a047ee64ef2a6a70",
+      "sha256_verified": true,
+      "baselines": {
+        "zstd_19": 32260,
+        "brotli_11": 29558,
+        "xz_9": 30844,
+        "best_ext": 29558
+      }
+    },
+    {
+      "dataset": "openstack_telemetry_1k.ndjson",
+      "raw_bytes": 123483,
+      "kol_v5_bytes": 2090,
+      "prog_bytes": 506,
+      "residual_bytes": 1520,
+      "version": 5,
+      "mode": "PROGRAM_RESIDUAL",
+      "codecs": "CL_MULTI_CTX_RANS",
+      "family": "stitch_executable_grammar",
+      "ratio": 59.08,
+      "vs_zstd19": 1.703,
+      "vs_brotli11": 1.719,
+      "vs_xz9": 2.04,
+      "vs_best_ext": 1.703,
+      "decompress_ms": 21.357,
+      "stitch_meta": {
+        "num_subroutines": 5,
+        "num_typed_slots": 6,
+        "num_records": 1000,
+        "record_group_lines": 1
+      },
+      "sha256": "52fe1d3bdff40150b1daceae2277a700919ab19275cc64541eca32b493544068",
+      "sha256_verified": true,
+      "baselines": {
+        "zstd_19": 3560,
+        "brotli_11": 3593,
+        "xz_9": 4264,
+        "best_ext": 3560
+      }
+    },
+    {
+      "dataset": "k8s_nested_json_400.ndjson",
+      "raw_bytes": 107333,
+      "kol_v5_bytes": 1190,
+      "prog_bytes": 687,
+      "residual_bytes": 439,
+      "version": 5,
+      "mode": "PROGRAM_RESIDUAL",
+      "codecs": "CL_MULTI_CTX_RANS",
+      "family": "stitch_executable_grammar",
+      "ratio": 90.2,
+      "vs_zstd19": 3.903,
+      "vs_brotli11": 3.713,
+      "vs_xz9": 3.257,
+      "vs_best_ext": 3.257,
+      "decompress_ms": 19.19,
+      "stitch_meta": {
+        "num_subroutines": 5,
+        "num_typed_slots": 9,
+        "num_records": 400,
+        "record_group_lines": 1
+      },
+      "sha256": "f2be9bd3ae8a30f988e33686abf20388a81114cee1e9fa1185d298a999fc5f5e",
+      "sha256_verified": true,
+      "baselines": {
+        "zstd_19": 4645,
+        "brotli_11": 4418,
+        "xz_9": 3876,
+        "best_ext": 3876
+      }
+    },
+    {
+      "dataset": "xml_telemetry_350.xml",
+      "raw_bytes": 38966,
+      "kol_v5_bytes": 551,
+      "prog_bytes": 315,
+      "residual_bytes": 172,
+      "version": 5,
+      "mode": "PROGRAM_RESIDUAL",
+      "codecs": "CL_MULTI_CTX_RANS",
+      "family": "stitch_executable_grammar",
+      "ratio": 70.72,
+      "vs_zstd19": 2.116,
+      "vs_brotli11": 1.991,
+      "vs_xz9": 1.8,
+      "vs_best_ext": 1.8,
+      "decompress_ms": 16.76,
+      "stitch_meta": {
+        "num_subroutines": 3,
+        "num_typed_slots": 4,
+        "num_records": 350,
+        "record_group_lines": 1
+      },
+      "sha256": "85d527c16b28c56a28d1338a3649cdc0b450963c617d232a2d08b02755df2712",
+      "sha256_verified": true,
+      "baselines": {
+        "zstd_19": 1166,
+        "brotli_11": 1097,
+        "xz_9": 992,
+        "best_ext": 992
+      }
+    },
+    {
+      "dataset": "html_table_400.html",
+      "raw_bytes": 44880,
+      "kol_v5_bytes": 626,
+      "prog_bytes": 376,
+      "residual_bytes": 186,
+      "version": 5,
+      "mode": "PROGRAM_RESIDUAL",
+      "codecs": "CL_MULTI_CTX_RANS",
+      "family": "stitch_executable_grammar",
+      "ratio": 71.69,
+      "vs_zstd19": 3.658,
+      "vs_brotli11": 2.665,
+      "vs_xz9": 3.463,
+      "vs_best_ext": 2.665,
+      "decompress_ms": 18.266,
+      "stitch_meta": {
+        "num_subroutines": 4,
+        "num_typed_slots": 4,
+        "num_records": 400,
+        "record_group_lines": 1
+      },
+      "sha256": "ee622ac507812e5b0918f7aa599abfee15d5982b9693e0f535bb953eceef3e80",
+      "sha256_verified": true,
+      "baselines": {
+        "zstd_19": 2290,
+        "brotli_11": 1668,
+        "xz_9": 2168,
+        "best_ext": 1668
+      }
+    }
+  ],
+  "summary": {
+    "all_bbans_positive_net_savings": true,
+    "total_bbans_net_saved_bytes": 645,
+    "all_grammar_beat_zstd19_and_brotli11": true,
+    "grammar_geo_mean_vs_zstd19": 2.345,
+    "grammar_geo_mean_vs_brotli11": 2.119
+  }
+}

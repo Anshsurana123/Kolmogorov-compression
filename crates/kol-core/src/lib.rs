@@ -4,8 +4,12 @@
 extern crate alloc;
 
 pub mod archive;
+pub mod bbans;
 pub mod disasm;
 pub mod framed;
+pub mod kolvec;
+pub mod progressive;
+pub mod query;
 pub mod residual;
 pub mod table;
 pub mod varint;
@@ -1338,5 +1342,555 @@ mod tests {
             decompress(&arc_dist, tier0_only),
             Err(ArchiveError::InvalidHeaderField)
         ));
+    }
+
+    #[test]
+    fn test_v4_kolvec_simd_64k_checkpoints_f64_and_o1_slice() {
+        use crate::archive::{
+            decompress_channels_slice, encode_with_lift_config_v3, EncodeOptions, LiftConfig,
+            FORMAT_VERSION_V4,
+        };
+        use crate::kolvec::{rational_to_f64_bits, VecOpcode};
+        use crate::varint::encode_i32;
+
+        // 1. Multi-checkpoint (140,000 i32 elems = 3 x 64K checkpoints) smooth signal with VFIR Delta-1
+        let n = 140_000usize;
+        let mut raw = Vec::with_capacity(n * 4);
+        let mut acc: i32 = 1000;
+        for i in 0..n {
+            let step = ((i as i32 * 7) % 13) - 6;
+            acc = acc.wrapping_add(step);
+            raw.extend_from_slice(&acc.to_le_bytes());
+        }
+        // Program: VFIR v0, flags=0 (Delta-1); VLOOP_END -5; HALT
+        let mut prog_d1 = Vec::new();
+        let lp = prog_d1.len();
+        prog_d1.push(VecOpcode::VFir as u8);
+        prog_d1.push(0); // v0
+        prog_d1.push(0); // flags=0 (Delta-1)
+        prog_d1.push(VecOpcode::VLoopEnd as u8);
+        let rel = (lp as isize) - ((prog_d1.len() + 1) as isize);
+        encode_i32(rel as i32, &mut prog_d1);
+        prog_d1.push(VecOpcode::Halt as u8);
+
+        let (arc, sum) = encode_with_lift_config_v3(
+            &raw,
+            &LiftConfig::None,
+            &[ChannelSpec {
+                elem_width: 4,
+                bytecode: prog_d1,
+            }],
+            &[],
+            DecompressLimits::default(),
+            EncodeOptions::V4_MINIMAL,
+        )
+        .unwrap();
+        assert_eq!(sum.version, FORMAT_VERSION_V4);
+        assert!(sum.channels[0].residual_codec.is_kolvec());
+        assert!(arc.len() < raw.len() / 5, "Expected >5x compression, got {} / {}", arc.len(), raw.len());
+
+        // Full decompression (multi-core parallel when `parallel` enabled)
+        let (dec, _) = decompress(&arc, DecompressLimits::default()).unwrap();
+        assert_eq!(dec, raw);
+
+        // O(1) Random-Access Slice in checkpoint #2 (rows 131_200..131_300 -> decodes ONLY 1 of 3 checkpoints!)
+        let sl = decompress_channels_slice(&arc, 131_200, 100, Some(&[0]), DecompressLimits::default()).unwrap();
+        assert_eq!(sl.total_ckpts, 3);
+        assert_eq!(sl.ckpts_decoded, 1);
+        assert_eq!(sl.sliced_channels[0], raw[131_200 * 4..131_300 * 4]);
+
+        // 2. Deterministic zero-FPU IEEE-754 f64 rational lattice via VSTEP_LATENT_F64!
+        let nf = 5000usize;
+        let mut fraw = Vec::with_capacity(nf * 8);
+        let mut lat = Vec::with_capacity(nf);
+        for i in 0..nf {
+            let z = ((i as i64) * 3 - 500) + ((i as i64 % 7) - 3);
+            lat.push(z);
+            let f_val = (z as f64) / 10.0;
+            assert_eq!(rational_to_f64_bits(z as i128, 10), f_val.to_bits());
+            fraw.extend_from_slice(&f_val.to_bits().to_le_bytes());
+        }
+        // Program: LOAD_IMM r0=1; LOAD_IMM r1=10; LOAD_IMM r2=0; VSTEP_LATENT_F64 v0, 0xFF, r0, r1, r2; VLOOP_END; HALT
+        let mut pf = Vec::new();
+        pf.push(VecOpcode::LoadImm as u8); pf.push(0); crate::varint::encode_i64(1, &mut pf);
+        pf.push(VecOpcode::LoadImm as u8); pf.push(1); crate::varint::encode_i64(10, &mut pf);
+        pf.push(VecOpcode::LoadImm as u8); pf.push(2); crate::varint::encode_i64(0, &mut pf);
+        let lp_f = pf.len();
+        pf.extend_from_slice(&[VecOpcode::VStepLatentF64 as u8, 0, 0xFF, 0, 1, 2]);
+        pf.push(VecOpcode::VLoopEnd as u8);
+        let rel_f = (lp_f as isize) - ((pf.len() + 1) as isize);
+        encode_i32(rel_f as i32, &mut pf);
+        pf.push(VecOpcode::Halt as u8);
+
+        let (arc_f, sum_f) = encode_with_lift_config_v3(
+            &fraw,
+            &LiftConfig::None,
+            &[ChannelSpec { elem_width: 8, bytecode: pf }],
+            &[Some(lat)],
+            DecompressLimits::default(),
+            EncodeOptions::V4_MINIMAL,
+        )
+        .unwrap();
+        assert_eq!(sum_f.version, FORMAT_VERSION_V4);
+        assert!(arc_f.len() < fraw.len() / 10, "Expected >10x float compression, got {}", arc_f.len());
+        let (dec_f, _) = decompress(&arc_f, DecompressLimits::default()).unwrap();
+        assert_eq!(dec_f, fraw);
+
+        // 3. Vectorized arithmetic (VLOAD_IOTA + VMUL + VBITOP XOR + VADD + VSTEP_PRED)
+        let mut raw_x = Vec::with_capacity(2048 * 4);
+        for i in 0..2048i32 {
+            let v = ((i * 13) ^ (i >> 2)) + 500 + (if i % 100 == 0 { 9 } else { 0 });
+            raw_x.extend_from_slice(&v.to_le_bytes());
+        }
+        let mut px = Vec::new();
+        px.push(0x01); px.push(0); crate::varint::encode_i64(0, &mut px); // r0 = 0
+        px.push(0x01); px.push(1); crate::varint::encode_i64(1, &mut px); // r1 = 1
+        px.push(0x01); px.push(2); crate::varint::encode_i64(13, &mut px); // r2 = 13
+        px.push(0x01); px.push(3); crate::varint::encode_i64(500, &mut px); // r3 = 500
+        let lp_x = px.len();
+        px.extend_from_slice(&[0x30, 0, 0, 1]); // v0 = iota(0, 1)
+        px.extend_from_slice(&[0x31, 1, 2]);    // v1 = bcast(13)
+        px.extend_from_slice(&[0x34, 2, 0, 1]); // v2 = i * 13
+        px.extend_from_slice(&[0x35, 3, 0, (1 << 6) | 2]); // v3 = i >> 2
+        px.extend_from_slice(&[0x36, 2, 2, 3, 0]); // v2 = v2 ^ v3
+        px.extend_from_slice(&[0x31, 4, 3]);    // v4 = bcast(500)
+        px.extend_from_slice(&[0x32, 2, 2, 4]); // v2 = v2 + 500
+        px.extend_from_slice(&[0x39, 5, 2]);    // VSTEP_PRED v5, v2
+        px.push(0x3B);
+        let rel_x = (lp_x as isize) - ((px.len() + 1) as isize);
+        encode_i32(rel_x as i32, &mut px);
+        px.push(0x00);
+
+        let (arc_x, _) = encode_with_lift_config_v3(
+            &raw_x,
+            &LiftConfig::None,
+            &[ChannelSpec { elem_width: 4, bytecode: px }],
+            &[],
+            DecompressLimits::default(),
+            EncodeOptions::V4_MINIMAL,
+        )
+        .unwrap();
+        let (dec_x, _) = decompress(&arc_x, DecompressLimits::default()).unwrap();
+        assert_eq!(dec_x, raw_x);
+    }
+
+    #[test]
+    fn test_v5_call_ret_emit_slice_and_stack_traps() {
+        use crate::archive::{
+            encode_with_lift_config_v3, EncodeOptions, LiftConfig, FORMAT_VERSION_V5,
+        };
+        use crate::varint::encode_i32;
+        use crate::vm::execute_vm_versioned;
+
+        // 1. Nested CALL/RET + EMIT_SLICE roundtrip in a v5 archive
+        // Main calls sub_record 3 times, sub_record emits "{\"k\":", calls sub_val, emits "}\n"
+        let mut code = Vec::new();
+        code.push(Opcode::LoadImm as u8); code.push(0); crate::varint::encode_i64(0, &mut code);
+        code.push(Opcode::LoadImm as u8); code.push(1); crate::varint::encode_i64(3, &mut code);
+        code.push(Opcode::LoadImm as u8); code.push(2); crate::varint::encode_i64(1, &mut code);
+        // Build subroutines after HALT:
+        // Main loop: CALL sub_rec; r0 += 1; cmp_lt r3, r0, r1; jnz r3, loop; HALT
+        // Let's place sub_val at offset 0 (jump over it first!) for super clean relative offsets!
+        let mut pb = Vec::new();
+        // JMP to main (we'll patch rel_i32 as 1-byte varint? Use ProgramBuilder-style fixed layout!)
+        // Even simpler: compute exact offsets cleanly:
+        let mut sub_val = Vec::new();
+        sub_val.push(Opcode::EmitSlice as u8);
+        crate::varint::encode_u64(3, &mut sub_val);
+        sub_val.extend_from_slice(b"123");
+        sub_val.push(Opcode::Ret as u8);
+
+        let mut sub_rec = Vec::new();
+        sub_rec.push(Opcode::EmitSlice as u8);
+        crate::varint::encode_u64(5, &mut sub_rec);
+        sub_rec.extend_from_slice(b"{\"k\":");
+        // CALL sub_val (placed right before sub_rec -> negative offset!)
+        sub_rec.push(Opcode::Call as u8);
+        let call_val_base = sub_val.len() + sub_rec.len();
+        let mut tmp_rel = Vec::new();
+        let mut rel = -(call_val_base as isize + 1);
+        loop {
+            tmp_rel.clear();
+            encode_i32(rel as i32, &mut tmp_rel);
+            let nr = -((call_val_base + tmp_rel.len()) as isize);
+            if nr == rel { break; }
+            rel = nr;
+        }
+        sub_rec.extend_from_slice(&tmp_rel);
+        sub_rec.push(Opcode::EmitSlice as u8);
+        crate::varint::encode_u64(2, &mut sub_rec);
+        sub_rec.extend_from_slice(b"}\n");
+        sub_rec.push(Opcode::Ret as u8);
+
+        let subs_len = sub_val.len() + sub_rec.len();
+        pb.push(Opcode::Jmp as u8);
+        encode_i32(subs_len as i32, &mut pb);
+        let sub_val_off = pb.len();
+        pb.extend_from_slice(&sub_val);
+        let sub_rec_off = pb.len();
+        assert_eq!(sub_rec_off - sub_val_off, sub_val.len());
+        pb.extend_from_slice(&sub_rec);
+
+        // Main: call sub_rec 12 times then HALT (120 B > 80 B so ProgramResidual wins MDL!)
+        for _ in 0..12 {
+            pb.push(Opcode::Call as u8);
+            let base = pb.len();
+            let mut r = (sub_rec_off as isize) - ((base + 1) as isize);
+            loop {
+                tmp_rel.clear();
+                encode_i32(r as i32, &mut tmp_rel);
+                let nr = (sub_rec_off as isize) - ((base + tmp_rel.len()) as isize);
+                if nr == r { break; }
+                r = nr;
+            }
+            pb.extend_from_slice(&tmp_rel);
+        }
+        pb.push(Opcode::Halt as u8);
+
+        let mut expected = Vec::new();
+        for _ in 0..12 {
+            expected.extend_from_slice(b"{\"k\":123}\n");
+        }
+        let (arc, sum) = encode_with_lift_config_v3(
+            &expected,
+            &LiftConfig::None,
+            &[ChannelSpec { elem_width: 1, bytecode: pb }],
+            &[],
+            DecompressLimits::default(),
+            EncodeOptions::V5_MINIMAL,
+        )
+        .unwrap();
+        assert_eq!(sum.version, FORMAT_VERSION_V5);
+        assert_eq!(sum.channels[0].residual_codec, ResidualCodec::ExactZero);
+        let (dec, _) = decompress(&arc, DecompressLimits::default()).unwrap();
+        assert_eq!(dec, expected);
+
+        // 2. CallStackUnderflow trap on bare RET
+        let err_under = execute_vm_versioned(&[Opcode::Ret as u8], 16, &[], VmLimits::default_for_output(16), 5).unwrap_err();
+        assert_eq!(err_under, VmError::CallStackUnderflow);
+
+        // 3. CallStackOverflow trap on infinite recursive CALL self (depth > 16!)
+        let mut rec_bomb = Vec::new();
+        rec_bomb.push(Opcode::Call as u8);
+        encode_i32(-2, &mut rec_bomb); // jumps back to offset 0
+        let err_over = execute_vm_versioned(&rec_bomb, 16, &[], VmLimits::default_for_output(16), 5).unwrap_err();
+        assert_eq!(err_over, VmError::CallStackOverflow);
+    }
+
+    #[test]
+    fn test_v5_bb_ans_bijection_and_bitback_savings() {
+        use crate::archive::{
+            encode_single_channel_bb_ans, EncodeOptions, FORMAT_VERSION_V5,
+        };
+        use crate::bbans::{BbAnsConfig, RansStack, BB_RANS_L};
+
+        // 1. Exact 2,000-step bijective RansStack property test (Laplace + Rice push/pop)
+        let mut st = RansStack::new();
+        let mut vals = Vec::new();
+        let mut rng = 0x1234_5678_9ABC_DEF0u64;
+        for _ in 0..2000 {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let v = ((rng >> 48) as i64) - 32768;
+            let c = ((rng >> 32) & 0xFF) as i64 - 128;
+            let s = (((rng >> 16) & 0x3F) as u32) + 1;
+            vals.push((v, c, s));
+            st.push_laplace_i64(v, c, s);
+        }
+        for &(v, c, s) in vals.iter().rev() {
+            let got = st.pop_laplace_i64(c, s, false).unwrap();
+            assert_eq!(got, v);
+        }
+        assert_eq!(st.state, BB_RANS_L);
+        assert!(st.buf.is_empty());
+
+        // 2. End-to-end BB-ANS v5 archive with k=16 per-block parameters!
+        // Signal: 12 blocks x 128 i32 samples = 1,536 samples (8 samples/param);
+        // noise in [-64, +64] (sigma ~ 37 -> optimal Laplace posterior scale sigma/sqrt(8) ~ 13!).
+        let n_blocks = 12usize;
+        let blk_elems = 128usize;
+        let k = 16usize;
+        let mut raw = Vec::with_capacity(n_blocks * blk_elems * 4);
+        let mut s_rng = 0xCAFE_BABEu32;
+        for b in 0..n_blocks {
+            let mut pat = [0i32; 16];
+            for j in 0..k {
+                s_rng = s_rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                pat[j] = ((s_rng >> 21) as i32) - 1024 + (b as i32) * 40;
+            }
+            for i in 0..blk_elems {
+                s_rng = s_rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                let noise = ((s_rng >> 24) as i32 % 129) - 64;
+                let val = pat[i & 15] + noise;
+                raw.extend_from_slice(&val.to_le_bytes());
+            }
+        }
+
+        // pred_prog: mem[0..16] holds theta_tilde[0..16]. For i=0..n: pred = mem[i & 15], STEP_PRED r5, r4, r6(ctx=32)
+        let mut pred_prog = ProgramBuilder::new();
+        pred_prog
+            .out_len(0)
+            .load_imm(1, 2)
+            .alu3(Opcode::Shr, 0, 0, 1) // r0 = n_elems
+            .load_imm(2, 0) // r2 = i
+            .load_imm(3, 15) // mask 15
+            .load_imm(6, 32) // ctx = 32 (matches noise scale ~37)
+            .load_imm(7, 1);
+        let lp = pred_prog.pos();
+        pred_prog
+            .alu3(Opcode::And, 8, 2, 3)
+            .unary(Opcode::MemLoad, 4, 8) // r4 = mem[i & 15]
+            .alu3(Opcode::StepPred, 5, 4, 6) // STEP_PRED
+            .alu3(Opcode::Add, 2, 2, 7)
+            .alu3(Opcode::CmpLt, 9, 2, 0)
+            .jnz_back_to(9, lp)
+            .halt();
+        let pred_bytes = pred_prog.build();
+
+        // post_prog: reads decoded block x_b from prior channel 0, computes mean per mod-16 bucket into mem[0..16]!
+        let mut post_prog = ProgramBuilder::new();
+        post_prog
+            .out_len(0)
+            .load_imm(1, 2)
+            .alu3(Opcode::Shr, 0, 0, 1) // r0 = n_elems
+            .load_imm(2, 0) // i = 0
+            .load_imm(3, 15) // mask 15
+            .load_imm(7, 1)
+            .load_imm(10, 16);
+        let lp1 = post_prog.pos();
+        post_prog
+            .read_ch_i32le(4, 0, 2) // r4 = x_b[i]
+            .alu3(Opcode::And, 8, 2, 3) // r8 = i & 15
+            .unary(Opcode::MemLoad, 5, 8)
+            .alu3(Opcode::Add, 5, 5, 4)
+            .unary(Opcode::MemStore, 8, 5)
+            .alu3(Opcode::Add, 2, 2, 7)
+            .alu3(Opcode::CmpLt, 9, 2, 0)
+            .jnz_back_to(9, lp1);
+        // Divide each bucket mem[j] by (n_elems / 16) = 8
+        post_prog
+            .load_imm(2, 0)
+            .alu3(Opcode::Div, 11, 0, 10);
+        let lp2 = post_prog.pos();
+        post_prog
+            .unary(Opcode::MemLoad, 5, 2)
+            .alu3(Opcode::Div, 5, 5, 11)
+            .unary(Opcode::MemStore, 2, 5)
+            .alu3(Opcode::Add, 2, 2, 7)
+            .alu3(Opcode::CmpLt, 9, 2, 10)
+            .jnz_back_to(9, lp2)
+            .halt();
+        let post_bytes = post_prog.build();
+
+        // Compare BB-ANS with Fisher-matched post_scale=16 (recovers H(q) ~ 6 bits/param!)
+        // vs narrow post_scale=1 (recovers only ~2 bits/param)
+        let cfg_bb = BbAnsConfig {
+            num_params: k,
+            block_elems: blk_elems,
+            prior_scale: 512,
+            post_scale: 16,
+            scale_shift: 0,
+            direct_k: false,
+            disable_bitback: false,
+            post_prog: &post_bytes,
+        };
+        let cfg_narrow = BbAnsConfig {
+            disable_bitback: true,
+            ..cfg_bb.clone()
+        };
+        let (arc_bb, sum_bb) = encode_single_channel_bb_ans(
+            &raw,
+            4,
+            &pred_bytes,
+            &cfg_bb,
+            DecompressLimits::default(),
+            EncodeOptions::V5_MINIMAL,
+        )
+        .unwrap();
+        let (arc_narrow, _) = encode_single_channel_bb_ans(
+            &raw,
+            4,
+            &pred_bytes,
+            &cfg_narrow,
+            DecompressLimits::default(),
+            EncodeOptions::V5_MINIMAL,
+        )
+        .unwrap();
+
+        assert_eq!(sum_bb.version, FORMAT_VERSION_V5);
+        assert_eq!(sum_bb.channels[0].residual_codec, ResidualCodec::ClBbAns);
+        assert!(
+            arc_bb.len() < arc_narrow.len(),
+            "BB-ANS post_scale=16 ({} B) should strictly save bits over narrow post_scale=1 ({} B)!",
+            arc_bb.len(),
+            arc_narrow.len()
+        );
+        let (dec_bb, _) = decompress(&arc_bb, DecompressLimits::default()).unwrap();
+        assert_eq!(dec_bb, raw);
+
+        // Trailing-byte smuggling on BB-ANS MUST be rejected!
+        let mut tampered = arc_bb.clone();
+        tampered.push(0x00);
+        assert!(decompress(&tampered, DecompressLimits::default()).is_err());
+    }
+
+    #[test]
+    fn test_v5_conditional_delta_k_y_given_x() {
+        use crate::archive::{
+            decompress_conditional_delta, encode_conditional_delta, EncodeOptions, LiftConfig,
+            FORMAT_VERSION_V5,
+        };
+
+        // Base file x: 2,000 i32 sensor values; target y: y[i] = 2 * x[i] + 50 + rare spikes
+        let n = 2000usize;
+        let mut base_x = Vec::with_capacity(n * 4);
+        let mut target_y = Vec::with_capacity(n * 4);
+        let mut st = 0x9988_7766u32;
+        for i in 0..n {
+            st = st.wrapping_mul(1664525).wrapping_add(1013904223);
+            let x = ((st >> 18) as i32) - 8192;
+            let mut y = x.wrapping_mul(2).wrapping_add(50);
+            if i % 250 == 17 {
+                y += 123;
+            }
+            base_x.extend_from_slice(&x.to_le_bytes());
+            target_y.extend_from_slice(&y.to_le_bytes());
+        }
+
+        // Program reads prior channel 0 (which is base_x!) and emits 2 * base_x[i] + 50
+        let mut pb = ProgramBuilder::new();
+        pb.out_len(0)
+            .load_imm(1, 2)
+            .alu3(Opcode::Shr, 0, 0, 1) // n
+            .load_imm(2, 0) // i
+            .load_imm(3, 2)
+            .load_imm(4, 50)
+            .load_imm(5, 1);
+        let lp = pb.pos();
+        pb.read_ch_i32le(6, 0, 2) // base_x[i]
+            .alu3(Opcode::Mul, 6, 6, 3)
+            .alu3(Opcode::Add, 6, 6, 4)
+            .emit_i32le(6)
+            .alu3(Opcode::Add, 2, 2, 5)
+            .alu3(Opcode::CmpLt, 7, 2, 0)
+            .jnz_back_to(7, lp)
+            .halt();
+
+        let (arc, sum) = encode_conditional_delta(
+            &target_y,
+            &base_x,
+            None,
+            &LiftConfig::None,
+            &[ChannelSpec { elem_width: 4, bytecode: pb.build() }],
+            &[],
+            DecompressLimits::default(),
+            EncodeOptions::V5_MINIMAL,
+        )
+        .unwrap();
+        assert_eq!(sum.version, FORMAT_VERSION_V5);
+        assert_eq!(sum.mode, ArchiveMode::ConditionalDelta);
+        assert!(arc.len() < 200, "Expected tiny K(y|x) delta archive (<200 B), got {}", arc.len());
+
+        // Calling regular decompress without base_x MUST fail with BaseRequired!
+        assert_eq!(
+            decompress(&arc, DecompressLimits::default()).unwrap_err(),
+            ArchiveError::BaseRequired
+        );
+        // Calling with wrong base_x MUST fail with BaseChecksumMismatch!
+        let mut bad_base = base_x.clone();
+        bad_base[0] ^= 0x01;
+        assert_eq!(
+            decompress_conditional_delta(&arc, &bad_base, DecompressLimits::default()).unwrap_err(),
+            ArchiveError::BaseChecksumMismatch
+        );
+        // Calling with exact base_x MUST reconstruct target_y SHA-256 bit-exactly!
+        let (dec_y, _) =
+            decompress_conditional_delta(&arc, &base_x, DecompressLimits::default()).unwrap();
+        assert_eq!(dec_y, target_y);
+    }
+
+    #[test]
+    fn test_v5_pushdown_queries_anomalies_and_progressive_decoding() {
+        use crate::progressive::decode_progressive;
+        use crate::query::{pushdown_channel_query, pushdown_point_lookup};
+
+        // 4,000 i32 ramp with 3 huge planted anomalies at indices 500 (+20000), 1800 (-35000), 3100 (+50000)
+        let n = 4000usize;
+        let mut raw = Vec::with_capacity(n * 4);
+        let mut exact_sum: i128 = 0;
+        let mut exact_min = i64::MAX;
+        let mut exact_max = i64::MIN;
+        for i in 0..n {
+            let mut val = (i as i32) * 11 - 1000;
+            if i == 500 {
+                val += 20_000;
+            } else if i == 1800 {
+                val -= 35_000;
+            } else if i == 3100 {
+                val += 50_000;
+            }
+            exact_sum += val as i128;
+            exact_min = exact_min.min(val as i64);
+            exact_max = exact_max.max(val as i64);
+            raw.extend_from_slice(&val.to_le_bytes());
+        }
+
+        let spec = ChannelSpec {
+            elem_width: 4,
+            bytecode: prog_linear_i32(11, -1000),
+        };
+        let (arc, _) = encode_with_recipes(
+            &raw,
+            LiftMode::None,
+            &[spec],
+            DecompressLimits::default(),
+        )
+        .unwrap();
+
+        // 1. Pushdown SUM/MIN/MAX/COUNT + O(|E|) exact anomaly detection (> 5 sigma)
+        let q = pushdown_channel_query(&arc, 0, 5000, 16, DecompressLimits::default()).unwrap();
+        assert_eq!(q.fast_path, 1, "Expected O(|E|) SPARSE_RLE_PATCH fast path");
+        assert_eq!(q.stats.count, n as u64);
+        assert_eq!(q.stats.sum, exact_sum);
+        assert_eq!(q.stats.min, exact_min);
+        assert_eq!(q.stats.max, exact_max);
+        assert_eq!(q.stats.res_nonzero, 3);
+        assert_eq!(q.anomalies.len(), 3);
+        assert_eq!(q.anomalies[0].index, 500);
+        assert_eq!(q.anomalies[0].residual, 20_000);
+        assert_eq!(q.anomalies[1].index, 1800);
+        assert_eq!(q.anomalies[1].residual, -35_000);
+        assert_eq!(q.anomalies[2].index, 3100);
+        assert_eq!(q.anomalies[2].residual, 50_000);
+
+        // 2. Point lookup at index 1800
+        let (pt_val, _, _) = pushdown_point_lookup(&arc, 0, 1800, DecompressLimits::default()).unwrap();
+        assert_eq!(pt_val, 1800 * 11 - 1000 - 35_000);
+
+        // 3. Progressive decoding: Stage 0 (program-only, 0 residual bytes!) -> Stage 50 -> Stage 100 (SHA-256!)
+        let st0 = decode_progressive(&arc, 0, DecompressLimits::default()).unwrap();
+        assert!(!st0.sha256_verified);
+        assert_eq!(st0.output.len(), raw.len());
+        assert!(st0.bytes_transmitted < arc.len());
+        // Stage 0 matches 3,997 / 4,000 elements (99.925% exact!) from ~90 bytes!
+        let mut exact0 = 0usize;
+        for i in 0..n {
+            if st0.output[i * 4..(i + 1) * 4] == raw[i * 4..(i + 1) * 4] {
+                exact0 += 1;
+            }
+        }
+        assert_eq!(exact0, n - 3);
+
+        let st50 = decode_progressive(&arc, 50, DecompressLimits::default()).unwrap();
+        let mut exact50 = 0usize;
+        for i in 0..n {
+            if st50.output[i * 4..(i + 1) * 4] == raw[i * 4..(i + 1) * 4] {
+                exact50 += 1;
+            }
+        }
+        assert!(exact50 >= exact0);
+
+        let st100 = decode_progressive(&arc, 100, DecompressLimits::default()).unwrap();
+        assert!(st100.sha256_verified);
+        assert_eq!(st100.output, raw);
     }
 }

@@ -1,0 +1,114 @@
+{
+  "experiment_id": "EXP-018",
+  "title": "Phase 3 Track 3A: Local MDL-Reward GRPO/RLVR LoRA Specialist Synthesizer Training",
+  "hardware": "CPU-only local training ($0.00 cloud API cost)",
+  "data_leakage_guard": "100% synthetic mathematical signal generators (0 real-world or blind held-out files touched)",
+  "architecture": {
+    "input_dim": 32,
+    "hidden_dim": 128,
+    "lora_rank": 8,
+    "n_program_families": 12,
+    "n_sub_modes": 4,
+    "base_params_frozen": 24336,
+    "lora_trainable_params": 5504,
+    "lora_param_fraction_pct": 22.62
+  },
+  "base_weights_frozen_verified": true,
+  "weights_path": "python/kol/weights/rlvr_lora_v1.npz",
+  "weights_bytes": 244094,
+  "weights_sha256": "5140154a736caba08341f11fe405d4c138239192359dee4c5e50893cf6c04a23",
+  "n_train_episodes": 84,
+  "n_val_episodes": 36,
+  "unique_rust_kol_cli_evals": 1108,
+  "sft_initial_loss": 3.9761,
+  "sft_final_loss": 2.2318,
+  "sft_val_metrics": {
+    "top1_family_acc": 0.75,
+    "top3_family_acc": 0.9444,
+    "top1_rust_valid_rate": 0.9167,
+    "mean_top1_mdl_reward": 0.0972,
+    "mean_infer_ms": 0.1742
+  },
+  "rlvr_lora_val_metrics": {
+    "top1_family_acc": 0.8056,
+    "top3_family_acc": 1.0,
+    "top1_rust_valid_rate": 1.0,
+    "mean_top1_mdl_reward": 0.0962,
+    "mean_infer_ms": 0.2633
+  },
+  "rlvr_val_mdl_reward_delta": -0.001,
+  "grpo_epoch_history": [
+    {
+      "epoch": 1,
+      "mean_group_mdl_reward": 0.0773,
+      "mean_kl_vs_sft": 0.00012
+    },
+    {
+      "epoch": 2,
+      "mean_group_mdl_reward": 0.1012,
+      "mean_kl_vs_sft": 0.0007
+    },
+    {
+      "epoch": 3,
+      "mean_group_mdl_reward": 0.0698,
+      "mean_kl_vs_sft": 0.00176
+    },
+    {
+      "epoch": 4,
+      "mean_group_mdl_reward": 0.0743,
+      "mean_kl_vs_sft": 0.00341
+    },
+    {
+      "epoch": 5,
+      "mean_group_mdl_reward": 0.0674,
+      "mean_kl_vs_sft": 0.00556
+    },
+    {
+      "epoch": 6,
+      "mean_group_mdl_reward": 0.0978,
+      "mean_kl_vs_sft": 0.0079
+    },
+    {
+      "epoch": 7,
+      "mean_group_mdl_reward": 0.0821,
+      "mean_kl_vs_sft": 0.01114
+    },
+    {
+      "epoch": 8,
+      "mean_group_mdl_reward": 0.0874,
+      "mean_kl_vs_sft": 0.01565
+    },
+    {
+      "epoch": 9,
+      "mean_group_mdl_reward": 0.1273,
+      "mean_kl_vs_sft": 0.0209
+    },
+    {
+      "epoch": 10,
+      "mean_group_mdl_reward": 0.1056,
+      "mean_kl_vs_sft": 0.02667
+    },
+    {
+      "epoch": 11,
+      "mean_group_mdl_reward": 0.0913,
+      "mean_kl_vs_sft": 0.0334
+    },
+    {
+      "epoch": 12,
+      "mean_group_mdl_reward": 0.1065,
+      "mean_kl_vs_sft": 0.04069
+    },
+    {
+      "epoch": 13,
+      "mean_group_mdl_reward": 0.1384,
+      "mean_kl_vs_sft": 0.04877
+    },
+    {
+      "epoch": 14,
+      "mean_group_mdl_reward": 0.1221,
+      "mean_kl_vs_sft": 0.05849
+    }
+  ],
+  "total_training_sec": 38.37,
+  "cloud_api_usd": 0.0
+}

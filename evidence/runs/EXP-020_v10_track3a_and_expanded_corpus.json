@@ -1,0 +1,248 @@
+{
+  "experiment_id": "EXP-020",
+  "title": "Phase 3 Track 3A (Thesis A) Frozen SyGuS + Soft-KolVM + E-Graph + RLVR-LoRA & \u00a73.3 Expanded Corpus",
+  "cloud_api_usd": 0.0,
+  "pass_gates": {
+    "blind_l3_wins": "6/7",
+    "wilcoxon_p_value": 0.015625,
+    "statistically_significant_p_lt_0_05": true,
+    "bayes_2regime_0cp_beats_proto": true,
+    "egraph_ge_20pct_shrinkage": true,
+    "all_wasm32_bit_exact": true,
+    "all_gates_passed": true
+  },
+  "track3a_ablations": {
+    "soft_kolvm_6param_harmonic": {
+      "ok": true,
+      "theta_opt": [
+        500.0,
+        300.01779967205795,
+        0.02999995630903204,
+        0.7000197571768322,
+        120.02909668607603,
+        0.07000010590206023
+      ],
+      "initial_loss": 11342.878094784706,
+      "final_loss": 892.0015100974331,
+      "elapsed_ms": 148.77200000046287,
+      "n_params": 6,
+      "steps": 120
+    },
+    "soft_kolvm_141param_mlp": {
+      "n_params": 141,
+      "active_params": 125,
+      "init_bpe": 4.934,
+      "final_bpe": 1.203,
+      "elapsed_ms": 269.77
+    },
+    "online_bayes_2regime_0cp_bytes": 3579,
+    "online_bayes_6regime_0cp_bytes": 4985,
+    "egraph_minification": [
+      {
+        "name": "algebraic_bitwise_1",
+        "raw_bytecode_bytes": 131,
+        "egraph_minified_bytes": 65,
+        "reduction_pct": 50.38,
+        "bit_exact": true
+      },
+      {
+        "name": "factor_and_shift",
+        "raw_bytecode_bytes": 115,
+        "egraph_minified_bytes": 86,
+        "reduction_pct": 25.22,
+        "bit_exact": true
+      },
+      {
+        "name": "distributive_xor",
+        "raw_bytecode_bytes": 98,
+        "egraph_minified_bytes": 75,
+        "reduction_pct": 23.47,
+        "bit_exact": true
+      }
+    ]
+  },
+  "blind_heldout_7domains_rlvr_frozen": [
+    {
+      "id": "02_noaa_sf_tidal_water_level",
+      "domain": "Oceanography / Astronomical Tides (NOAA SF 6-min Water Level f64)",
+      "raw_bytes": 59520,
+      "l2_dsp_bytes": 44451,
+      "v05_c_min_bytes": 5564,
+      "v10_track3a_rlvr_bytes": 5564,
+      "pcodec_bytes": 5865,
+      "zstd19_bytes": 16703,
+      "gain_vs_l2_dsp_pct": 87.48,
+      "ratio_vs_pcodec": 1.054,
+      "ratio_vs_zstd19": 3.002,
+      "compress_ms": 2462.2,
+      "wasm32_sha256_ok": true,
+      "l3_win": true
+    },
+    {
+      "id": "03_kraken_xbtusd_ohlc",
+      "domain": "Financial Markets (Kraken XBT/USD 5-min OHLC 4-ch f64)",
+      "raw_bytes": 23072,
+      "l2_dsp_bytes": 10930,
+      "v05_c_min_bytes": 4483,
+      "v10_track3a_rlvr_bytes": 4483,
+      "pcodec_bytes": 4976,
+      "zstd19_bytes": 7067,
+      "gain_vs_l2_dsp_pct": 58.98,
+      "ratio_vs_pcodec": 1.11,
+      "ratio_vs_zstd19": 1.576,
+      "compress_ms": 1477.1,
+      "wasm32_sha256_ok": true,
+      "l3_win": true
+    },
+    {
+      "id": "04_usgs_earthquakes_30d",
+      "domain": "Seismology (USGS 30-Day Global Earthquakes lat/lon/depth/mag 4-ch f64)",
+      "raw_bytes": 342688,
+      "l2_dsp_bytes": 317102,
+      "v05_c_min_bytes": 199230,
+      "v10_track3a_rlvr_bytes": 199230,
+      "pcodec_bytes": 124482,
+      "zstd19_bytes": 137844,
+      "gain_vs_l2_dsp_pct": 37.17,
+      "ratio_vs_pcodec": 0.625,
+      "ratio_vs_zstd19": 0.692,
+      "compress_ms": 4116.3,
+      "wasm32_sha256_ok": true,
+      "l3_win": true
+    },
+    {
+      "id": "05_tokyo_air_quality",
+      "domain": "Atmospheric Chemistry / Air Quality (Tokyo 92d 6-ch f64)",
+      "raw_bytes": 111744,
+      "l2_dsp_bytes": 43388,
+      "v05_c_min_bytes": 13149,
+      "v10_track3a_rlvr_bytes": 13149,
+      "pcodec_bytes": 13005,
+      "zstd19_bytes": 24349,
+      "gain_vs_l2_dsp_pct": 69.69,
+      "ratio_vs_pcodec": 0.989,
+      "ratio_vs_zstd19": 1.852,
+      "compress_ms": 6119.3,
+      "wasm32_sha256_ok": true,
+      "l3_win": true
+    },
+    {
+      "id": "06_pacific_marine_waves",
+      "domain": "Physical Oceanography / Wave Superposition (Honolulu Pacific 5-ch f64)",
+      "raw_bytes": 95040,
+      "l2_dsp_bytes": 25959,
+      "v05_c_min_bytes": 4808,
+      "v10_track3a_rlvr_bytes": 4808,
+      "pcodec_bytes": 4819,
+      "zstd19_bytes": 12643,
+      "gain_vs_l2_dsp_pct": 81.48,
+      "ratio_vs_pcodec": 1.002,
+      "ratio_vs_zstd19": 2.63,
+      "compress_ms": 5537.8,
+      "wasm32_sha256_ok": true,
+      "l3_win": true
+    },
+    {
+      "id": "07_danube_river_discharge",
+      "domain": "Hydrology (Danube River 10-Year Daily Discharge f64)",
+      "raw_bytes": 29224,
+      "l2_dsp_bytes": 22222,
+      "v05_c_min_bytes": 7654,
+      "v10_track3a_rlvr_bytes": 7654,
+      "pcodec_bytes": 7905,
+      "zstd19_bytes": 8265,
+      "gain_vs_l2_dsp_pct": 65.56,
+      "ratio_vs_pcodec": 1.033,
+      "ratio_vs_zstd19": 1.08,
+      "compress_ms": 1034.5,
+      "wasm32_sha256_ok": true,
+      "l3_win": true
+    },
+    {
+      "id": "08_wikipedia_mainpage_views",
+      "domain": "Web Traffic Telemetry (Wikimedia Main_Page Daily Views 2020-2025 i32)",
+      "raw_bytes": 8768,
+      "l2_dsp_bytes": 6460,
+      "v05_c_min_bytes": 6460,
+      "v10_track3a_rlvr_bytes": 6460,
+      "pcodec_bytes": 6324,
+      "zstd19_bytes": 7566,
+      "gain_vs_l2_dsp_pct": 0.0,
+      "ratio_vs_pcodec": 0.979,
+      "ratio_vs_zstd19": 1.171,
+      "compress_ms": 861.2,
+      "wasm32_sha256_ok": true,
+      "l3_win": false
+    }
+  ],
+  "expanded_section_3_3_workloads": [
+    {
+      "name": "ai_llm_weights_bf16_256k",
+      "category": "AI / BF16 LLM Weights",
+      "raw_bytes": 262144,
+      "kol_c_min_bytes": 175607,
+      "kol_c_full_bytes": 175607,
+      "zstd19_bytes": 204947,
+      "brotli11_bytes": 187891,
+      "xz9_bytes": 189676,
+      "kol_min_vs_zstd19": 1.167,
+      "kol_full_vs_zstd19": 1.167,
+      "wasm32_sha256_ok": true,
+      "dfloat11_zipnn_ref_bytes": 174208,
+      "pcodec_u16_bytes": 173326
+    },
+    {
+      "name": "sci_grid_4ch_f64",
+      "category": "Scientific Grid (live_openmeteo_era5_4ch_6mo_f64)",
+      "raw_bytes": 139008,
+      "kol_c_min_bytes": 12374,
+      "kol_c_full_bytes": 12374,
+      "zstd19_bytes": 28942,
+      "brotli11_bytes": 25432,
+      "xz9_bytes": 22008,
+      "kol_min_vs_zstd19": 2.339,
+      "kol_full_vs_zstd19": 2.339,
+      "wasm32_sha256_ok": true,
+      "pcodec_columnar_bytes": 13857
+    },
+    {
+      "name": "genomics_reads_600.fastq",
+      "category": "Genomics (FASTQ Reads + Phred Qual)",
+      "raw_bytes": 140400,
+      "kol_c_min_bytes": 41631,
+      "kol_c_full_bytes": 32269,
+      "zstd19_bytes": 32217,
+      "brotli11_bytes": 29641,
+      "xz9_bytes": 30812,
+      "kol_min_vs_zstd19": 0.774,
+      "kol_full_vs_zstd19": 0.998,
+      "wasm32_sha256_ok": true
+    },
+    {
+      "name": "openstack_telemetry_1k.ndjson",
+      "category": "Structured Cloud Logs (NDJSON)",
+      "raw_bytes": 124474,
+      "kol_c_min_bytes": 16164,
+      "kol_c_full_bytes": 3794,
+      "zstd19_bytes": 3742,
+      "brotli11_bytes": 3626,
+      "xz9_bytes": 4328,
+      "kol_min_vs_zstd19": 0.232,
+      "kol_full_vs_zstd19": 0.986,
+      "wasm32_sha256_ok": true
+    },
+    {
+      "name": "alice29.txt",
+      "category": "Canterbury General Prose",
+      "raw_bytes": 152089,
+      "kol_c_min_bytes": 44802,
+      "kol_c_full_bytes": 49263,
+      "zstd19_bytes": 49211,
+      "brotli11_bytes": 46487,
+      "xz9_bytes": 48492,
+      "kol_min_vs_zstd19": 1.098,
+      "kol_full_vs_zstd19": 0.999,
+      "wasm32_sha256_ok": true
+    }
+  ]
+}

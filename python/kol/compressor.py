@@ -14,6 +14,7 @@ from kol.asm import Op
 from kol.bridge import eval_channel_bytes, pack_file, predict_channel_bytes
 from kol.cl_solvers import ClCandidate, solve_channel_closed_loop
 from kol.detective import run_llm_detective_channel
+from kol.grammar_stitch import synthesize_executable_grammar
 from kol.lifter import (
     LiftedChannel,
     LiftedLayout,
@@ -224,6 +225,7 @@ def _solve_channel_best(
     is_numeric: bool,
     include_l2_ppm: bool = False,
     l2_only: bool = False,
+    rlvr_guided: bool = False,
 ) -> _ChosenChannel:
     """Race Open-Loop Classical/SyGuS candidates against Archive v3 `KolVM-CL` candidates via exact MDL."""
     allow_v2 = version >= 2
@@ -273,6 +275,7 @@ def _solve_channel_best(
             is_numeric=is_numeric,
             include_l2_ppm=include_l2_ppm,
             l2_only=l2_only,
+            rlvr_guided=rlvr_guided,
         )
         valid_cl = [c for c in cl_cands if c.eval_stats and c.eval_stats.get("ok")]
         if valid_cl:
@@ -304,6 +307,7 @@ def compress_file(
     allow_zstd: bool = True,
     enable_framed_lift: bool = True,
     enable_ppm4_fallback: bool = True,
+    rlvr_guided: bool = False,
 ) -> CompressionRun:
     """Automatically analyze, lift (raw/stride/CSV/GeneralTable/FramedBinary), synthesize KolVM / KolVM-CL
     bytecode (Classical + Closed-Loop + optional LLM), pack `.kol`, and verify bit-exact SHA-256 through Rust `kol-cli`.
@@ -425,6 +429,38 @@ def compress_file(
             compute_tier=best_tier,
             scratch_words=best_scratch,
         )
+        # Phase 4 (§4.2): Domain-Agnostic Stitch/DreamCoder Executable Grammar Induction (`CALL`/`RET` + `EMIT_SLICE`).
+        # Strictly MDL-guarded: competes directly against byte-level LZ77/PPM4/HALT and only wins if strictly smaller!
+        if version >= 3 and len(raw) >= 256 and raw.count(b"\n") >= 6 and (raw.count(0) == 0):
+            gram = synthesize_executable_grammar(raw)
+            if gram is not None and gram.archive_bytes < int(pack_stats["archive_bytes"]):
+                out_kol_path.write_bytes(gram.archive_bytes_raw)
+                pack_stats = {
+                    **pack_stats,
+                    "version": 5,
+                    "mode": "PROGRAM_RESIDUAL",
+                    "archive_bytes": gram.archive_bytes,
+                    "prog_bytes": gram.prog_bytes,
+                    "residual_bytes": gram.residual_bytes,
+                    "num_channels": 1,
+                    "codecs": gram.codec,
+                    "sha256": gram.sha256,
+                    "sha256_verified": True,
+                }
+                solver_info = {
+                    "ch": 0,
+                    "solver": "stitch_executable_grammar",
+                    "layer": "L3_STITCH_GRAMMAR",
+                    "desc": (
+                        f"Stitch CALL/RET grammar ({gram.num_templates} templates, "
+                        f"{gram.num_subroutines} subs, {gram.num_typed_slots} typed slots, K={gram.record_group_lines})"
+                    ),
+                    "prog_bytes": gram.prog_bytes,
+                    "residual_bytes": gram.residual_bytes,
+                    "codec": gram.codec,
+                    "compute_tier": 1,
+                    "scratch_words": 4096,
+                }
         comp_ms = (time.perf_counter() - t0) * 1000.0
         return CompressionRun(
             input_path=str(in_path),
@@ -463,6 +499,7 @@ def compress_file(
             is_numeric=ch.is_numeric,
             include_l2_ppm=False,
             l2_only=False,
+            rlvr_guided=rlvr_guided,
         )
         chosen_code = best.bytecode
         chosen_name = best.solver_name
@@ -651,6 +688,51 @@ def compress_file(
             finally:
                 if alt_kol.exists():
                     alt_kol.unlink()
+
+    # Phase 4 (§4.2): Domain-Agnostic Stitch/DreamCoder Executable Grammar Induction (`CALL`/`RET` + `EMIT_SLICE`).
+    # Strictly MDL-guarded: runs on newline-delimited structured text when `version >= 3` and only wins if strictly smaller!
+    if version >= 3 and len(raw) >= 256 and raw.count(b"\n") >= 6 and (raw.count(0) == 0):
+        gram = synthesize_executable_grammar(raw)
+        if gram is not None and gram.archive_bytes < int(pack_stats["archive_bytes"]):
+            out_kol_path.write_bytes(gram.archive_bytes_raw)
+            pack_stats = {
+                **pack_stats,
+                "version": 5,
+                "mode": "PROGRAM_RESIDUAL",
+                "archive_bytes": gram.archive_bytes,
+                "prog_bytes": gram.prog_bytes,
+                "residual_bytes": gram.residual_bytes,
+                "num_channels": 1,
+                "codecs": gram.codec,
+                "sha256": gram.sha256,
+                "sha256_verified": True,
+            }
+            layout = LiftedLayout(
+                lift_mode="none",
+                schema_bytes=None,
+                channels=[LiftedChannel(1, raw, False, 0, "stitch_grammar")],
+                col_order=[0],
+                description="Stitch(v5 executable grammar)",
+            )
+            chosen_info = [
+                {
+                    "ch": 0,
+                    "file_col": 0,
+                    "elem_width": 1,
+                    "col_desc": "stitch_executable_grammar",
+                    "solver": "stitch_executable_grammar",
+                    "layer": "L3_STITCH_GRAMMAR",
+                    "desc": (
+                        f"Stitch CALL/RET grammar ({gram.num_templates} templates, "
+                        f"{gram.num_subroutines} subs, {gram.num_typed_slots} typed slots, K={gram.record_group_lines})"
+                    ),
+                    "prog_bytes": gram.prog_bytes,
+                    "residual_bytes": gram.residual_bytes,
+                    "codec": gram.codec,
+                    "compute_tier": 1,
+                    "scratch_words": 4096,
+                }
+            ]
 
     comp_ms = (time.perf_counter() - t0) * 1000.0
     return CompressionRun(

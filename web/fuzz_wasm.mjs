@@ -162,6 +162,63 @@ const pocNewSec08 = concatBytes(
   bigCode,
   encodeU64(0)
 );
+// V5-CALL-OVERFLOW: Archive v5 recursive CALL to self (rel = -2 -> stack overflow > 16!)
+// Bytecode: [0x40, 0x03] where zigzag_decode_i32(3) == -2 (jumps back to 0x40!)
+const pocV5CallOverflow = concatBytes(
+  new TextEncoder().encode("KOL1"),
+  Uint8Array.from([5, 1, 0, 1]),
+  u64le(16),
+  new Uint8Array(36),
+  Uint8Array.from([0]), // compute_tier = 0
+  encodeU64(16),
+  Uint8Array.from([1, 0]), // w=1, ExactZero
+  encodeU64(2),
+  Uint8Array.from([0x40, 0x03]), // CALL -2
+  encodeU64(0)
+);
+// V5-RET-UNDERFLOW: Archive v5 RET on empty call stack
+const pocV5RetUnderflow = concatBytes(
+  new TextEncoder().encode("KOL1"),
+  Uint8Array.from([5, 1, 0, 1]),
+  u64le(16),
+  new Uint8Array(36),
+  Uint8Array.from([0]),
+  encodeU64(16),
+  Uint8Array.from([1, 0]),
+  encodeU64(1),
+  Uint8Array.from([0x41]), // RET
+  encodeU64(0)
+);
+// V5-BBANS-CORRUPT: Archive v5 0x0D CL_BB_ANS with truncated/bogus flags & frequency table
+const pocV5BbAnsCorrupt = concatBytes(
+  new TextEncoder().encode("KOL1"),
+  Uint8Array.from([5, 1, 0, 1]),
+  u64le(16),
+  new Uint8Array(36),
+  Uint8Array.from([0]),
+  encodeU64(16),
+  Uint8Array.from([4, 0x0d]), // w=4, CL_BB_ANS
+  encodeU64(1),
+  Uint8Array.from([0x00]),
+  encodeU64(4),
+  Uint8Array.from([0xff, 0x01, 0x01, 0x00])
+);
+// V5-COND-DELTA-BASE-REQ: Archive v5 0x04 MODE_CONDITIONAL_DELTA without base file
+const pocV5CondBaseReq = concatBytes(
+  new TextEncoder().encode("KOL1"),
+  Uint8Array.from([5, 4, 0, 1]),
+  u64le(16),
+  new Uint8Array(36),
+  new Uint8Array(32), // base_sha256
+  u64le(16),          // base_size
+  Uint8Array.from([0]), // base_flags = 0
+  Uint8Array.from([0]), // compute_tier = 0
+  encodeU64(16),
+  Uint8Array.from([4, 0]),
+  encodeU64(1),
+  Uint8Array.from([0x00]),
+  encodeU64(0)
+);
 
 // Parse CLI args: `node web/fuzz_wasm.mjs [iters] [--out report.json]`
 const args = process.argv.slice(2);
@@ -175,11 +232,11 @@ for (let i = 0; i < args.length; i++) {
   }
 }
 
-// Load real `.kol` seeds from web/samples/
+// Load real `.kol` seeds from web/samples/ (skip multi-second Tier-2 Chudnovsky showcase which is parity-verified separately)
 const seeds = [];
 if (fs.existsSync(samplesDir)) {
   for (const f of fs.readdirSync(samplesDir)) {
-    if (f.endsWith(".kol")) {
+    if (f.endsWith(".kol") && !f.includes("chudnovsky")) {
       seeds.push(new Uint8Array(fs.readFileSync(path.join(samplesDir, f))));
     }
   }
@@ -213,6 +270,10 @@ async function fuzzBinary(label, wasmFile) {
     { name: "BUG-NEW-SEC-06 (61 B 250 MiB OOM bomb)", data: pocNewSec06, maxOut: MB250 },
     { name: "BUG-NEW-SEC-07 (ChunkedStream empty-chunk DoS)", data: pocNewSec07, maxOut: 1024 * 1024 },
     { name: "BUG-NEW-SEC-08 (50 KB rejected disasm bomb)", data: pocNewSec08, maxOut: 1024 * 1024, checkDisasm: true },
+    { name: "V5-CALL-OVERFLOW (recursive CALL > 16)", data: pocV5CallOverflow, maxOut: 1024 * 1024 },
+    { name: "V5-RET-UNDERFLOW (RET on empty stack)", data: pocV5RetUnderflow, maxOut: 1024 * 1024 },
+    { name: "V5-BBANS-CORRUPT (0x0D BB-ANS malformed)", data: pocV5BbAnsCorrupt, maxOut: 1024 * 1024 },
+    { name: "V5-COND-DELTA-BASE-REQ (0x04 missing base)", data: pocV5CondBaseReq, maxOut: 1024 * 1024 },
   ];
 
   for (const p of pocs) {
@@ -300,6 +361,11 @@ async function fuzzBinary(label, wasmFile) {
 
     try {
       const res = runDecompress(ex, mut, fuzzMaxOut);
+      // Periodically fuzz v2.0 explorer exports (kol_query, kol_progressive) when present!
+      if ((i & 15) === 0 && ex.kol_query && ex.kol_progressive) {
+        ex.kol_query(0, 100, 16, 0, fuzzMaxOut);
+        ex.kol_progressive(0, (i * 13) % 101, fuzzMaxOut);
+      }
       if (res.wasmMemBytes > peakMemBytes) peakMemBytes = res.wasmMemBytes;
       if (res.wasmMemBytes > ramCeiling) {
         ramViolations++;
@@ -347,7 +413,7 @@ const rMin = await fuzzBinary("C_wasm_minimal", "kol_wasm.wasm");
 const rFull = await fuzzBinary("C_wasm_full", "kol_wasm_full.wasm");
 
 const summary = {
-  experiment_id: "EXP-012b_wasm32_fuzz",
+  experiment_id: "EXP-025b_v20_wasm32_fuzz",
   iters_per_binary: iters,
   total_wasm_inputs: iters * 2,
   all_passed:

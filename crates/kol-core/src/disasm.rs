@@ -2,7 +2,7 @@
 
 use alloc::string::String;
 
-use crate::varint::{decode_i32, decode_i64};
+use crate::varint::{decode_i32, decode_i64, decode_u64};
 
 #[inline(never)]
 fn push_u64(out: &mut String, mut v: u64) {
@@ -118,6 +118,7 @@ fn reg2_name(op: u8) -> Option<&'static str> {
         0x27 => Some("FX_EXP"),
         0x28 => Some("FX_LN"),
         0x2E => Some("BIT_LEN"),
+        0x43 => Some("EMIT_MEM_BYTES"),
         _ => None,
     }
 }
@@ -236,10 +237,49 @@ pub fn disassemble_bytecode_bounded(code: &[u8], max_insns: usize) -> (String, u
             push_reg(&mut out, args[1]);
             continue;
         }
-        if op == 0x15 {
-            out.push_str("JMP ");
+        if op == 0x15 || op == 0x40 {
+            out.push_str(if op == 0x15 { "JMP " } else { "CALL " });
             if !push_rel_jump(code, &mut pc, &mut out) {
                 break;
+            }
+            continue;
+        }
+        if op == 0x41 {
+            out.push_str("RET");
+            continue;
+        }
+        if op == 0x42 {
+            out.push_str("EMIT_SLICE ");
+            match decode_u64(code, &mut pc) {
+                Ok(slen_u64) => {
+                    let slen = usize::try_from(slen_u64).unwrap_or(usize::MAX);
+                    push_u64(&mut out, slen_u64);
+                    let Some(end_pc) = pc.checked_add(slen) else {
+                        out.push_str(" <TRUNCATED>");
+                        break;
+                    };
+                    let Some(sl) = code.get(pc..end_pc) else {
+                        out.push_str(" <TRUNCATED>");
+                        break;
+                    };
+                    pc = end_pc;
+                    out.push_str(" \"");
+                    for &b in sl.iter().take(24) {
+                        if (0x20..=0x7E).contains(&b) && b != b'"' && b != b'\\' {
+                            out.push(b as char);
+                        } else {
+                            out.push('.');
+                        }
+                    }
+                    if sl.len() > 24 {
+                        out.push_str("...");
+                    }
+                    out.push('"');
+                }
+                Err(_) => {
+                    out.push_str("<TRUNCATED_VARINT>");
+                    break;
+                }
             }
             continue;
         }
@@ -292,6 +332,60 @@ pub fn disassemble_bytecode_bounded(code: &[u8], max_insns: usize) -> (String, u
             push_u64(&mut out, args[1] as u64);
             out.push_str("], ");
             push_reg(&mut out, args[2]);
+            continue;
+        }
+        // --- KolVec v4 64-lane SIMD opcodes (0x30..=0x3B) ---
+        if matches!(op, 0x30..=0x3B) {
+            out.push_str(match op {
+                0x30 => "VLOAD_IOTA",
+                0x31 => "VBROADCAST",
+                0x32 => "VADD",
+                0x33 => "VSUB",
+                0x34 => "VMUL",
+                0x35 => "VSHIFT",
+                0x36 => "VBITOP",
+                0x37 => "VFIR",
+                0x38 => "VREAD_CH",
+                0x39 => "VSTEP_PRED",
+                0x3A => "VSTEP_LATENT_F64",
+                _ => "VLOOP_END",
+            });
+            let skip: usize = match op {
+                0x31 | 0x39 => 2,
+                0x30 | 0x32 | 0x33 | 0x34 | 0x35 | 0x38 => 3,
+                0x36 => 4,
+                0x3A => 5,
+                0x37 => {
+                    if let Some(&fl) = code.get(pc + 1) {
+                        pc += 2;
+                        if fl == 2 {
+                            if let Some(&ord) = code.get(pc) {
+                                pc = pc.saturating_add(2);
+                                if decode_i64(code, &mut pc).is_err() { break; }
+                                for _ in 0..ord {
+                                    pc = pc.saturating_add(2);
+                                    if pc > code.len() || decode_i64(code, &mut pc).is_err() { pc = code.len(); break; }
+                                }
+                            } else { break; }
+                        } else if fl == 3 {
+                            if let Some(&ord) = code.get(pc) {
+                                pc = pc.saturating_add(2 + (ord as usize) * 2);
+                            } else { break; }
+                        }
+                        continue;
+                    } else { break; }
+                }
+                _ => {
+                    out.push(' ');
+                    if !push_rel_jump(code, &mut pc, &mut out) { break; }
+                    continue;
+                }
+            };
+            if let Some(a) = code.get(pc..pc.saturating_add(skip)) {
+                pc += skip;
+                out.push_str(" v");
+                push_u64(&mut out, a[0] as u64);
+            } else { break; }
             continue;
         }
 

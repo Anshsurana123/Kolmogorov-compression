@@ -10,6 +10,8 @@ dependencies = [
     "brotli>=1.1",
     "matplotlib>=3.9",
     "pyarrow>=18.0",
+    "duckdb>=1.1",
+    "pcodec>=0.3",
 ]
 
 [dependency-groups]

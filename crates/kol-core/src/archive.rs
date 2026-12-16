@@ -4,10 +4,15 @@ use alloc::vec;
 use alloc::vec::Vec;
 use sha2::{Digest, Sha256};
 
+use crate::bbans::{decode_bb_ans_channel, encode_bb_ans_channel, BbAnsConfig};
 use crate::disasm::disassemble_bytecode_bounded;
 use crate::framed::{
     decode_framed_schema, encode_framed_schema, lift_framed_binary, unlift_framed_binary,
     FramedBinarySchema,
+};
+use crate::kolvec::{
+    decode_kolvec_channel, decode_kolvec_channel_slice, encode_kolvec_channel, is_kolvec_program,
+    parse_checkpoint_table, KolVecError, DEFAULT_CKPT_ELEMS,
 };
 use crate::residual::{
     decode_and_apply_residual, encode_best_closed_loop, encode_best_residual_with_options,
@@ -20,13 +25,16 @@ use crate::table::{
 };
 use crate::varint::{decode_u64, encode_u64};
 use crate::vm::{
-    detect_closed_loop_kind, execute_vm_closed_loop, execute_vm_versioned, VmError, VmLimits,
+    detect_closed_loop_kind, execute_vm_closed_loop_versioned, execute_vm_versioned,
+    has_v5_opcodes, VmError, VmLimits,
 };
 
 pub const MAGIC: [u8; 4] = *b"KOL1";
 pub const FORMAT_VERSION: u8 = 0x01;
 pub const FORMAT_VERSION_V2: u8 = 0x02;
 pub const FORMAT_VERSION_V3: u8 = 0x03;
+pub const FORMAT_VERSION_V4: u8 = 0x04;
+pub const FORMAT_VERSION_V5: u8 = 0x05;
 pub const MAX_COMPUTE_TIER: u8 = 2;
 pub const HEADER_SIZE: usize = 52;
 pub const MAX_CHANNELS: usize = 64;
@@ -63,6 +71,7 @@ pub enum ArchiveMode {
     ProgramResidual = 0x01,
     ZstdFallback = 0x02,
     ChunkedStream = 0x03,
+    ConditionalDelta = 0x04,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -100,6 +109,30 @@ impl EncodeOptions {
     };
     pub const V3_FULL: Self = Self {
         version: FORMAT_VERSION_V3,
+        allow_zstd: true,
+        compute_tier: 0,
+        scratch_words: 4096,
+    };
+    pub const V4_MINIMAL: Self = Self {
+        version: FORMAT_VERSION_V4,
+        allow_zstd: false,
+        compute_tier: 0,
+        scratch_words: 4096,
+    };
+    pub const V4_FULL: Self = Self {
+        version: FORMAT_VERSION_V4,
+        allow_zstd: true,
+        compute_tier: 0,
+        scratch_words: 4096,
+    };
+    pub const V5_MINIMAL: Self = Self {
+        version: FORMAT_VERSION_V5,
+        allow_zstd: false,
+        compute_tier: 0,
+        scratch_words: 4096,
+    };
+    pub const V5_FULL: Self = Self {
+        version: FORMAT_VERSION_V5,
         allow_zstd: true,
         compute_tier: 0,
         scratch_words: 4096,
@@ -397,6 +430,8 @@ pub enum ArchiveError {
     Vm(VmError),
     Residual(ResidualError),
     ChecksumMismatch,
+    BaseRequired,
+    BaseChecksumMismatch,
 }
 
 impl From<VmError> for ArchiveError {
@@ -710,7 +745,16 @@ pub fn encode_with_recipes_options(
     encode_with_lift_config(original, &cfg, specs, limits, opts)
 }
 
-/// Encode one channel (open-loop v1/v2/v3 OR closed-loop v3 `STEP_PRED` / `STEP_LATENT` / `STEP_DIST`).
+fn map_kolvec_err(e: KolVecError) -> ArchiveError {
+    match e {
+        KolVecError::Vm(ve) => ArchiveError::Vm(ve),
+        KolVecError::Residual(re) => ArchiveError::Residual(re),
+        KolVecError::InvalidCheckpoint => ArchiveError::Residual(ResidualError::CorruptStream),
+        KolVecError::SliceOutOfBounds => ArchiveError::SizeMismatch,
+    }
+}
+
+/// Encode one channel (open-loop v1/v2/v3, closed-loop v3 `KolVM-CL`, OR v4 `KolVec` SIMD + 64K checkpoints).
 pub fn encode_channel_any(
     ch_data: &[u8],
     elem_width: u8,
@@ -721,6 +765,20 @@ pub fn encode_channel_any(
     version: u8,
     res_opts: ResidualOptions,
 ) -> Result<(ResidualCodec, Vec<u8>, u64), ArchiveError> {
+    if version >= FORMAT_VERSION_V4 && is_kolvec_program(bytecode) {
+        let (codec_u8, payload) = encode_kolvec_channel(
+            ch_data,
+            elem_width,
+            bytecode,
+            decoded_prior,
+            DEFAULT_CKPT_ELEMS,
+            latent_vals,
+        )
+        .map_err(map_kolvec_err)?;
+        let codec = ResidualCodec::from_u8(codec_u8)?;
+        let blocks = (ch_data.len() / (elem_width as usize).max(1) + 63) / 64;
+        return Ok((codec, payload, blocks as u64));
+    }
     let cl_kind = if version >= FORMAT_VERSION_V3 {
         detect_closed_loop_kind(bytecode)
     } else {
@@ -736,12 +794,13 @@ pub fn encode_channel_any(
         }
         1 => {
             let mut rec = ClPredRecorder::new(ch_data, elem_width);
-            let outcome = execute_vm_closed_loop(
+            let outcome = execute_vm_closed_loop_versioned(
                 bytecode,
                 ch_data.len(),
                 elem_width,
                 decoded_prior,
                 vm_limits,
+                version,
                 &mut rec,
             )?;
             if outcome.output.len() != ch_data.len() {
@@ -753,12 +812,13 @@ pub fn encode_channel_any(
         2 => {
             let lat = latent_vals.ok_or(ArchiveError::InvalidHeaderField)?;
             let mut rec = ClLatentRecorder::new(lat);
-            let outcome = execute_vm_closed_loop(
+            let outcome = execute_vm_closed_loop_versioned(
                 bytecode,
                 ch_data.len(),
                 elem_width,
                 decoded_prior,
                 vm_limits,
+                version,
                 &mut rec,
             )?;
             if outcome.output.len() != ch_data.len() {
@@ -771,12 +831,13 @@ pub fn encode_channel_any(
         }
         3 => {
             let mut enc = ClRangeDistEnc::new(ch_data);
-            let outcome = execute_vm_closed_loop(
+            let outcome = execute_vm_closed_loop_versioned(
                 bytecode,
                 ch_data.len(),
                 elem_width,
                 decoded_prior,
                 vm_limits,
+                version,
                 &mut enc,
             )?;
             if outcome.output.len() != ch_data.len() {
@@ -812,8 +873,14 @@ pub fn encode_with_lift_config_v3(
         return Err(ArchiveError::InvalidChannelCount(specs.len() as u8));
     }
     let lift = lift_cfg.mode();
+    let any_v5 = specs.iter().any(|s| has_v5_opcodes(&s.bytecode));
+    let any_vec = specs.iter().any(|s| is_kolvec_program(&s.bytecode));
     let any_cl = specs.iter().any(|s| detect_closed_loop_kind(&s.bytecode) != 0);
-    let version = if opts.version >= FORMAT_VERSION_V3 || opts.compute_tier > 0 || any_cl {
+    let version = if opts.version >= FORMAT_VERSION_V5 || any_v5 {
+        FORMAT_VERSION_V5
+    } else if opts.version >= FORMAT_VERSION_V4 || any_vec {
+        FORMAT_VERSION_V4
+    } else if opts.version >= FORMAT_VERSION_V3 || opts.compute_tier > 0 || any_cl {
         FORMAT_VERSION_V3
     } else if opts.version >= FORMAT_VERSION_V2
         || matches!(lift, LiftMode::GeneralTable | LiftMode::FramedBinary)
@@ -992,6 +1059,260 @@ pub fn encode_with_lift_config_v3(
     Ok((archive, summary))
 }
 
+/// Encode a single-channel Archive v5 using `0x0D CL_BB_ANS` (Bit-Back Variational rANS + `KolVM-CL`).
+pub fn encode_single_channel_bb_ans(
+    original: &[u8],
+    elem_width: u8,
+    pred_prog: &[u8],
+    cfg: &BbAnsConfig<'_>,
+    limits: DecompressLimits,
+    opts: EncodeOptions,
+) -> Result<(Vec<u8>, ArchiveSummary), ArchiveError> {
+    let compute_tier = opts.compute_tier.min(MAX_COMPUTE_TIER);
+    let scratch_words = if compute_tier == 0 {
+        4096
+    } else {
+        let cap_words = tier_scratch_cap_bytes(original.len(), compute_tier) / 8;
+        opts.scratch_words.max(4096).min(cap_words).min(limits.max_scratch_words)
+    };
+    let vm_limits = VmLimits {
+        max_fuel: limits
+            .max_fuel_per_channel
+            .unwrap_or_else(|| tier_fuel_cap(original.len(), compute_tier)),
+        max_scratch_words: scratch_words,
+    };
+    let (res_payload, bb_stats) =
+        encode_bb_ans_channel(original, elem_width, pred_prog, &[], cfg, vm_limits)?;
+    let digest = sha256_bytes(original);
+    let mut archive = Vec::with_capacity(HEADER_SIZE + 32 + pred_prog.len() + res_payload.len());
+    write_header_ver(
+        &mut archive,
+        FORMAT_VERSION_V5,
+        ArchiveMode::ProgramResidual,
+        LiftMode::None,
+        1,
+        original.len() as u64,
+        &digest,
+        0,
+    );
+    archive.push(compute_tier);
+    if compute_tier > 0 {
+        encode_u64(scratch_words as u64, &mut archive);
+    }
+    encode_u64(original.len() as u64, &mut archive);
+    archive.push(elem_width);
+    archive.push(ResidualCodec::ClBbAns as u8);
+    encode_u64(pred_prog.len() as u64, &mut archive);
+    archive.extend_from_slice(pred_prog);
+    encode_u64(res_payload.len() as u64, &mut archive);
+    archive.extend_from_slice(&res_payload);
+
+    let summary = ArchiveSummary {
+        version: FORMAT_VERSION_V5,
+        mode: ArchiveMode::ProgramResidual,
+        lift: LiftMode::None,
+        num_channels: 1,
+        original_size: original.len() as u64,
+        archive_size: archive.len(),
+        sha256: digest,
+        total_prog_bytes: pred_prog.len(),
+        total_residual_bytes: res_payload.len(),
+        channels: vec![ChannelStats {
+            channel_len: original.len(),
+            elem_width,
+            prog_bytes: pred_prog.len(),
+            residual_codec: ResidualCodec::ClBbAns,
+            residual_bytes: res_payload.len(),
+            fuel_used: bb_stats.fuel_used,
+        }],
+    };
+    Ok((archive, summary))
+}
+
+/// Encode a content-addressed Conditional Kolmogorov Delta archive `K(y | x)` (`MODE_CONDITIONAL_DELTA = 0x04`, v5).
+///
+/// The base file `x` is cryptographically bound by `SHA-256(x)` and pre-loaded as `prior_channels[0..base_M]`,
+/// allowing `y`'s `KolVM` / `KolVM-CL` / `KolVec` channel programs to synthesize nonlinear generative diffs `y = f(x) + r`.
+pub fn encode_conditional_delta(
+    target_y: &[u8],
+    base_x: &[u8],
+    base_stride_widths: Option<&[u8]>,
+    lift_cfg: &LiftConfig,
+    specs: &[ChannelSpec],
+    latents: &[Option<Vec<i64>>],
+    limits: DecompressLimits,
+    opts: EncodeOptions,
+) -> Result<(Vec<u8>, ArchiveSummary), ArchiveError> {
+    if specs.is_empty() || specs.len() > MAX_CHANNELS {
+        return Err(ArchiveError::InvalidChannelCount(specs.len() as u8));
+    }
+    let lift = lift_cfg.mode();
+    let compute_tier = opts.compute_tier.min(MAX_COMPUTE_TIER);
+    let scratch_words = if compute_tier == 0 {
+        4096
+    } else {
+        let cap_words = tier_scratch_cap_bytes(target_y.len(), compute_tier) / 8;
+        opts.scratch_words.max(4096).min(cap_words).min(limits.max_scratch_words)
+    };
+    let res_opts = ResidualOptions {
+        allow_v2_codecs: true,
+        allow_zstd: opts.allow_zstd,
+    };
+
+    let base_sha = sha256_bytes(base_x);
+    let base_channels: Vec<Vec<u8>> = match base_stride_widths {
+        None => vec![base_x.to_vec()],
+        Some(bw) => lift_fixed_stride(base_x, bw)?,
+    };
+
+    let widths: Vec<u8> = specs.iter().map(|s| s.elem_width).collect();
+    let mut csv_schema_opt: Option<CsvSchema> = None;
+    let mut table_schema_opt: Option<GeneralTableSchema> = None;
+    let mut framed_schema_opt: Option<FramedBinarySchema> = None;
+
+    let y_channels: Vec<Vec<u8>> = match lift_cfg {
+        LiftConfig::None => {
+            if specs.len() != 1 {
+                return Err(ArchiveError::InvalidChannelCount(specs.len() as u8));
+            }
+            vec![target_y.to_vec()]
+        }
+        LiftConfig::FixedStride => lift_fixed_stride(target_y, &widths)?,
+        LiftConfig::CsvSchema => {
+            let (schema, chs) = lift_csv_schema(target_y, b',')?;
+            if chs.len() != specs.len() {
+                return Err(ArchiveError::InvalidChannelCount(specs.len() as u8));
+            }
+            csv_schema_opt = Some(schema);
+            chs
+        }
+        LiftConfig::GeneralTable(schema) => {
+            let (ts, chs) = lift_general_table(target_y, schema)?;
+            if chs.len() != specs.len() {
+                return Err(ArchiveError::InvalidChannelCount(specs.len() as u8));
+            }
+            table_schema_opt = Some(ts);
+            chs
+        }
+        LiftConfig::FramedBinary(schema) => {
+            let chs = lift_framed_binary(target_y, schema)?;
+            if chs.len() != specs.len() {
+                return Err(ArchiveError::InvalidChannelCount(specs.len() as u8));
+            }
+            framed_schema_opt = Some(schema.clone());
+            chs
+        }
+    };
+
+    let digest_y = sha256_bytes(target_y);
+    let lift_param: u32 = if lift == LiftMode::FixedStride {
+        widths.iter().map(|&w| w as u32).sum()
+    } else {
+        0
+    };
+
+    let mut archive = Vec::new();
+    write_header_ver(
+        &mut archive,
+        FORMAT_VERSION_V5,
+        ArchiveMode::ConditionalDelta,
+        lift,
+        specs.len() as u8,
+        target_y.len() as u64,
+        &digest_y,
+        lift_param,
+    );
+    // Conditional Delta prefix: base_sha256 (32B) + base_size (u64 LE) + base_lift_flags (u8) [+ widths]
+    archive.extend_from_slice(&base_sha);
+    archive.extend_from_slice(&(base_x.len() as u64).to_le_bytes());
+    match base_stride_widths {
+        None => archive.push(0u8),
+        Some(bw) => {
+            archive.push(1u8);
+            archive.push(bw.len() as u8);
+            archive.extend_from_slice(bw);
+        }
+    }
+    archive.push(compute_tier);
+    if compute_tier > 0 {
+        encode_u64(scratch_words as u64, &mut archive);
+    }
+
+    if let Some(ref schema) = csv_schema_opt {
+        encode_u64(schema.header_bytes.len() as u64, &mut archive);
+        archive.extend_from_slice(&schema.header_bytes);
+        archive.push(schema.delimiter);
+        let flags = (if schema.crlf { 1u8 } else { 0u8 })
+            | (if schema.trailing_newline { 2u8 } else { 0u8 });
+        archive.push(flags);
+        encode_u64(schema.num_rows as u64, &mut archive);
+    }
+    if let Some(ref schema) = table_schema_opt {
+        encode_table_schema(schema, &mut archive);
+    }
+    if let Some(ref schema) = framed_schema_opt {
+        encode_framed_schema(schema, &mut archive);
+    }
+
+    let mut prior_pool: Vec<Vec<u8>> = base_channels;
+    let mut ch_stats = Vec::with_capacity(specs.len());
+    let mut total_prog_bytes = 0usize;
+    let mut total_residual_bytes = 0usize;
+
+    for (idx, (spec, ch_data)) in specs.iter().zip(y_channels.iter()).enumerate() {
+        let vm_limits = VmLimits {
+            max_fuel: limits
+                .max_fuel_per_channel
+                .unwrap_or_else(|| tier_fuel_cap(ch_data.len(), compute_tier)),
+            max_scratch_words: scratch_words,
+        };
+        let lat_opt = latents.get(idx).and_then(|o| o.as_deref());
+        let (codec, res_payload, fuel_used) = encode_channel_any(
+            ch_data,
+            spec.elem_width,
+            &spec.bytecode,
+            &prior_pool,
+            lat_opt,
+            vm_limits,
+            FORMAT_VERSION_V5,
+            res_opts,
+        )?;
+        encode_u64(ch_data.len() as u64, &mut archive);
+        archive.push(spec.elem_width);
+        archive.push(codec as u8);
+        encode_u64(spec.bytecode.len() as u64, &mut archive);
+        archive.extend_from_slice(&spec.bytecode);
+        encode_u64(res_payload.len() as u64, &mut archive);
+        archive.extend_from_slice(&res_payload);
+
+        total_prog_bytes += spec.bytecode.len();
+        total_residual_bytes += res_payload.len();
+        ch_stats.push(ChannelStats {
+            channel_len: ch_data.len(),
+            elem_width: spec.elem_width,
+            prog_bytes: spec.bytecode.len(),
+            residual_codec: codec,
+            residual_bytes: res_payload.len(),
+            fuel_used,
+        });
+        prior_pool.push(ch_data.clone());
+    }
+
+    let summary = ArchiveSummary {
+        version: FORMAT_VERSION_V5,
+        mode: ArchiveMode::ConditionalDelta,
+        lift,
+        num_channels: specs.len() as u8,
+        original_size: target_y.len() as u64,
+        archive_size: archive.len(),
+        sha256: digest_y,
+        total_prog_bytes,
+        total_residual_bytes,
+        channels: ch_stats,
+    };
+    Ok((archive, summary))
+}
+
 #[inline]
 fn take_slice<'a>(data: &'a [u8], pos: &mut usize, len: usize) -> Result<&'a [u8], ArchiveError> {
     let end = pos.checked_add(len).ok_or(ArchiveError::TruncatedPayload)?;
@@ -1009,6 +1330,7 @@ fn decode_cl_channel(
     elem_width: u8,
     decoded_channels: &[Vec<u8>],
     vm_limits: VmLimits,
+    version: u8,
 ) -> Result<(Vec<u8>, u64), ArchiveError> {
     let elem_count = match elem_width {
         1 | 2 | 4 | 8 if ch_len % (elem_width as usize) == 0 => ch_len / (elem_width as usize),
@@ -1046,12 +1368,13 @@ fn decode_cl_channel(
         ClDec::Rans(d) => d,
         ClDec::Dist(d) => d,
     };
-    let outcome = match execute_vm_closed_loop(
+    let outcome = match execute_vm_closed_loop_versioned(
         prog_bytes,
         ch_len,
         elem_width,
         decoded_channels,
         vm_limits,
+        version,
         host,
     ) {
         Ok(o) => o,
@@ -1074,20 +1397,43 @@ fn decode_cl_channel(
     Ok((out, outcome.fuel_used))
 }
 
-/// Decompress any `.kol` v1/v2/v3 archive with zero AI, hard safety limits, and mandatory `SHA-256` verification.
+/// Decompress any `.kol` v1/v2/v3/v4/v5 archive with zero AI, hard safety limits, and mandatory `SHA-256` verification.
 #[inline(never)]
 pub fn decompress(
     archive: &[u8],
     limits: DecompressLimits,
 ) -> Result<(Vec<u8>, ArchiveSummary), ArchiveError> {
-    decompress_inner(archive, limits, None)
+    decompress_inner(archive, None, limits, None, true)
+}
+
+/// Decompress a `.kol` v5 Conditional Delta archive `K(y | x)` against content-addressed `base_x`.
+#[inline(never)]
+pub fn decompress_conditional_delta(
+    archive: &[u8],
+    base_x: &[u8],
+    limits: DecompressLimits,
+) -> Result<(Vec<u8>, ArchiveSummary), ArchiveError> {
+    decompress_inner(archive, Some(base_x), limits, None, true)
+}
+
+/// Decompress without the final `SHA-256` pass (strictly for apples-to-apples pure-decode
+/// throughput measurement against codecs like `Pcodec`/`ALP`/`LZ4` that omit cryptographic hashing;
+/// callers MUST still run `decompress()` for integrity verification).
+#[inline(never)]
+pub fn decompress_no_sha256(
+    archive: &[u8],
+    limits: DecompressLimits,
+) -> Result<(Vec<u8>, ArchiveSummary), ArchiveError> {
+    decompress_inner(archive, None, limits, None, false)
 }
 
 #[inline(never)]
 fn decompress_inner(
     archive: &[u8],
+    base_x_opt: Option<&[u8]>,
     limits: DecompressLimits,
     mut shared_fuel: Option<&mut u64>,
+    verify_sha256: bool,
 ) -> Result<(Vec<u8>, ArchiveSummary), ArchiveError> {
     if archive.len() < HEADER_SIZE {
         return Err(ArchiveError::TruncatedHeader);
@@ -1096,7 +1442,7 @@ fn decompress_inner(
         return Err(ArchiveError::InvalidMagic);
     }
     let version = archive[4];
-    if version != FORMAT_VERSION && version != FORMAT_VERSION_V2 && version != FORMAT_VERSION_V3 {
+    if version < FORMAT_VERSION || version > FORMAT_VERSION_V5 {
         return Err(ArchiveError::UnsupportedVersion(version));
     }
     let mode = match archive[5] {
@@ -1104,6 +1450,7 @@ fn decompress_inner(
         0x01 => ArchiveMode::ProgramResidual,
         0x02 if version >= FORMAT_VERSION_V2 => ArchiveMode::ZstdFallback,
         0x03 if version >= FORMAT_VERSION_V2 => ArchiveMode::ChunkedStream,
+        0x04 if version >= FORMAT_VERSION_V5 => ArchiveMode::ConditionalDelta,
         other => return Err(ArchiveError::UnsupportedMode(other)),
     };
     let lift = match archive[6] {
@@ -1152,7 +1499,8 @@ fn decompress_inner(
 
     // Strictly validate header bytes 48..52 (`lift_param`) to prevent unverified byte smuggling.
     let lift_param = u32::from_le_bytes([archive[48], archive[49], archive[50], archive[51]]);
-    if (mode != ArchiveMode::ProgramResidual || lift != LiftMode::FixedStride) && lift_param != 0 {
+    let uses_prog_lift = matches!(mode, ArchiveMode::ProgramResidual | ArchiveMode::ConditionalDelta);
+    if (!uses_prog_lift || lift != LiftMode::FixedStride) && lift_param != 0 {
         return Err(ArchiveError::InvalidHeaderField);
     }
 
@@ -1251,7 +1599,7 @@ fn decompress_inner(
                     max_compute_tier: limits.max_compute_tier,
                 };
                 let (chunk_out, sub_sum) =
-                    decompress_inner(sub_arc, sub_limits, Some(&mut remaining_fuel))?;
+                    decompress_inner(sub_arc, None, sub_limits, Some(&mut remaining_fuel), verify_sha256)?;
                 if chunk_out.len() != r_len {
                     return Err(ArchiveError::SizeMismatch);
                 }
@@ -1264,11 +1612,51 @@ fn decompress_inner(
             }
             (out, Vec::new(), tot_prog, tot_res)
         }
-        ArchiveMode::ProgramResidual => {
+        ArchiveMode::ProgramResidual | ArchiveMode::ConditionalDelta => {
             // BUG-NEW-SEC-05: LiftMode::None MUST have exactly 1 channel (prevents hidden extra-channel smuggling).
             if lift == LiftMode::None && num_channels != 1 {
                 return Err(ArchiveError::InvalidChannelCount(num_channels));
             }
+            let base_channels: Vec<Vec<u8>> = if mode == ArchiveMode::ConditionalDelta {
+                let expected_base_sha = take_slice(archive, &mut pos, 32)?;
+                let base_size_bytes = take_slice(archive, &mut pos, 8)?;
+                let expected_base_size = u64::from_le_bytes([
+                    base_size_bytes[0],
+                    base_size_bytes[1],
+                    base_size_bytes[2],
+                    base_size_bytes[3],
+                    base_size_bytes[4],
+                    base_size_bytes[5],
+                    base_size_bytes[6],
+                    base_size_bytes[7],
+                ]);
+                let base_flags = take_slice(archive, &mut pos, 1)?[0];
+                let bw_slice: Option<&[u8]> = match base_flags {
+                    0 => None,
+                    1 => {
+                        let bm = take_slice(archive, &mut pos, 1)?[0] as usize;
+                        if bm == 0 || bm > MAX_CHANNELS {
+                            return Err(ArchiveError::InvalidChannelCount(bm as u8));
+                        }
+                        Some(take_slice(archive, &mut pos, bm)?)
+                    }
+                    _ => return Err(ArchiveError::InvalidHeaderField),
+                };
+                let base_x = base_x_opt.ok_or(ArchiveError::BaseRequired)?;
+                if base_x.len() as u64 != expected_base_size {
+                    return Err(ArchiveError::BaseChecksumMismatch);
+                }
+                if sha256_bytes(base_x) != expected_base_sha {
+                    return Err(ArchiveError::BaseChecksumMismatch);
+                }
+                match bw_slice {
+                    None => vec![base_x.to_vec()],
+                    Some(bw) => lift_fixed_stride(base_x, bw)?,
+                }
+            } else {
+                Vec::new()
+            };
+            let base_ch_count = base_channels.len();
             let (compute_tier, ch_scratch_words) = if version >= FORMAT_VERSION_V3 {
                 let tier_b = take_slice(archive, &mut pos, 1)?[0];
                 if tier_b > MAX_COMPUTE_TIER || tier_b > limits.max_compute_tier {
@@ -1383,7 +1771,9 @@ fn decompress_inner(
                 None
             };
 
-            let mut decoded_channels: Vec<Vec<u8>> = Vec::with_capacity(num_channels as usize);
+            let mut decoded_channels: Vec<Vec<u8>> =
+                Vec::with_capacity(base_ch_count + num_channels as usize);
+            decoded_channels.extend(base_channels);
             let mut widths: Vec<u8> = Vec::with_capacity(num_channels as usize);
             let mut stats: Vec<ChannelStats> = Vec::with_capacity(num_channels as usize);
             let mut total_ch_bytes = 0usize;
@@ -1491,6 +1881,16 @@ fn decompress_inner(
                         codec as u8,
                     )));
                 }
+                if version < FORMAT_VERSION_V4 && codec.is_kolvec() {
+                    return Err(ArchiveError::Residual(ResidualError::UnsupportedCodec(
+                        codec as u8,
+                    )));
+                }
+                if version < FORMAT_VERSION_V5 && codec.is_bbans() {
+                    return Err(ArchiveError::Residual(ResidualError::UnsupportedCodec(
+                        codec as u8,
+                    )));
+                }
                 if lift == LiftMode::CsvSchema && elem_width != 4 {
                     return Err(ArchiveError::InvalidHeaderField);
                 }
@@ -1547,7 +1947,27 @@ fn decompress_inner(
                     max_fuel: ch_fuel,
                     max_scratch_words: ch_scratch_words,
                 };
-                let (ch_out, fuel_used) = if codec.is_closed_loop() {
+                let (ch_out, fuel_used) = if codec.is_kolvec() {
+                    decode_kolvec_channel(
+                        prog_bytes,
+                        codec == ResidualCodec::VecBitpack,
+                        res_bytes,
+                        ch_len,
+                        elem_width,
+                        &decoded_channels,
+                        vm_limits.max_fuel,
+                    )
+                    .map_err(map_kolvec_err)?
+                } else if codec.is_bbans() {
+                    decode_bb_ans_channel(
+                        prog_bytes,
+                        res_bytes,
+                        ch_len,
+                        elem_width,
+                        &decoded_channels,
+                        vm_limits,
+                    )?
+                } else if codec.is_closed_loop() {
                     decode_cl_channel(
                         codec,
                         prog_bytes,
@@ -1556,6 +1976,7 @@ fn decompress_inner(
                         elem_width,
                         &decoded_channels,
                         vm_limits,
+                        version,
                     )?
                 } else {
                     let mut outcome =
@@ -1594,23 +2015,28 @@ fn decompress_inner(
                 return Err(ArchiveError::SizeMismatch);
             }
 
-            let out = match lift {
-                LiftMode::None => decoded_channels.into_iter().next().unwrap_or_default(),
-                LiftMode::FixedStride => {
-                    unlift_fixed_stride(&decoded_channels, &widths, original_size)?
-                }
-                LiftMode::CsvSchema => {
-                    let schema = csv_schema_opt.ok_or(ArchiveError::TruncatedPayload)?;
-                    unlift_csv_schema(&schema, &decoded_channels, original_size)?
-                }
-                LiftMode::GeneralTable => {
-                    let schema = table_schema_opt.ok_or(ArchiveError::TruncatedPayload)?;
-                    let excs = table_excs_opt.ok_or(ArchiveError::TruncatedPayload)?;
-                    unlift_general_table_with_excs(&schema, &decoded_channels, &excs, original_size)?
-                }
-                LiftMode::FramedBinary => {
-                    let schema = framed_schema_opt.ok_or(ArchiveError::TruncatedPayload)?;
-                    unlift_framed_binary(&schema, &decoded_channels, original_size)?
+            let out = if lift == LiftMode::None {
+                decoded_channels.pop().unwrap_or_default()
+            } else {
+                let y_channels = &decoded_channels[base_ch_count..];
+                match lift {
+                    LiftMode::None => unreachable!(),
+                    LiftMode::FixedStride => {
+                        unlift_fixed_stride(y_channels, &widths, original_size)?
+                    }
+                    LiftMode::CsvSchema => {
+                        let schema = csv_schema_opt.ok_or(ArchiveError::TruncatedPayload)?;
+                        unlift_csv_schema(&schema, y_channels, original_size)?
+                    }
+                    LiftMode::GeneralTable => {
+                        let schema = table_schema_opt.ok_or(ArchiveError::TruncatedPayload)?;
+                        let excs = table_excs_opt.ok_or(ArchiveError::TruncatedPayload)?;
+                        unlift_general_table_with_excs(&schema, y_channels, &excs, original_size)?
+                    }
+                    LiftMode::FramedBinary => {
+                        let schema = framed_schema_opt.ok_or(ArchiveError::TruncatedPayload)?;
+                        unlift_framed_binary(&schema, y_channels, original_size)?
+                    }
                 }
             };
             (out, stats, total_prog, total_res)
@@ -1621,10 +2047,15 @@ fn decompress_inner(
         return Err(ArchiveError::SizeMismatch);
     }
 
-    let actual_sha = sha256_bytes(&reconstructed);
-    if actual_sha != expected_sha {
-        return Err(ArchiveError::ChecksumMismatch);
-    }
+    let actual_sha = if verify_sha256 {
+        let h = sha256_bytes(&reconstructed);
+        if h != expected_sha {
+            return Err(ArchiveError::ChecksumMismatch);
+        }
+        h
+    } else {
+        expected_sha
+    };
 
     let summary = ArchiveSummary {
         version,
@@ -1644,6 +2075,7 @@ fn decompress_inner(
 /// Safely extract and disassemble every channel's `KolVM` bytecode from a `.kol` v1/v2 archive
 /// without executing the VM, strictly enforcing `max_output_bytes` BEFORE parsing and capping
 /// total disassembled instructions to `max_insns_total` (eliminates `BUG-NEW-SEC-08`).
+#[inline(never)]
 pub fn disassemble_archive_channels_bounded(
     archive: &[u8],
     max_output_bytes: usize,
@@ -1656,11 +2088,11 @@ pub fn disassemble_archive_channels_bounded(
         return Err(ArchiveError::InvalidMagic);
     }
     let version = archive[4];
-    if version != FORMAT_VERSION && version != FORMAT_VERSION_V2 && version != FORMAT_VERSION_V3 {
+    if version < FORMAT_VERSION || version > FORMAT_VERSION_V5 {
         return Err(ArchiveError::UnsupportedVersion(version));
     }
     let mode = archive[5];
-    if mode != ArchiveMode::ProgramResidual as u8 {
+    if mode != ArchiveMode::ProgramResidual as u8 && mode != ArchiveMode::ConditionalDelta as u8 {
         return Ok(Vec::new());
     }
     let lift = archive[6];
@@ -1694,6 +2126,14 @@ pub fn disassemble_archive_channels_bounded(
         }
     })?;
     let mut pos = HEADER_SIZE;
+    if mode == ArchiveMode::ConditionalDelta as u8 {
+        let _ = take_slice(archive, &mut pos, 40)?; // base_sha256 + base_size
+        let bflags = take_slice(archive, &mut pos, 1)?[0];
+        if bflags == 1 {
+            let bm = take_slice(archive, &mut pos, 1)?[0] as usize;
+            let _ = take_slice(archive, &mut pos, bm)?;
+        }
+    }
     if version >= FORMAT_VERSION_V3 {
         let tier_b = take_slice(archive, &mut pos, 1)?[0];
         if tier_b > MAX_COMPUTE_TIER {
@@ -1736,4 +2176,282 @@ pub fn disassemble_archive_channels_bounded(
 /// Safely extract and disassemble every channel's `KolVM` bytecode with default limits (4,096 instructions max).
 pub fn disassemble_archive_channels(archive: &[u8]) -> Result<Vec<alloc::string::String>, ArchiveError> {
     disassemble_archive_channels_bounded(archive, DecompressLimits::default().max_output_bytes, 4096)
+}
+
+/// Result of an $O(1)$ Checkpointed Random-Access Row-Slice + Column-Projection read (Track 3B).
+#[derive(Debug, Clone)]
+pub struct ChannelSliceResult {
+    pub num_channels: usize,
+    pub total_rows: usize,
+    pub start_row: usize,
+    pub row_count: usize,
+    pub col_order: Vec<u8>,
+    pub widths: Vec<u8>,
+    pub is_float: Vec<bool>,
+    pub sliced_channels: Vec<Vec<u8>>,
+    pub ckpts_decoded: usize,
+    pub total_ckpts: usize,
+}
+
+/// $O(1)$ Checkpointed Random-Access Row-Slice & Column-Projection Reader over `.kol` v4 `KolVec` archives.
+///
+/// For `KolVec` channels with 64K state checkpoints, decodes ONLY the overlapping checkpoint(s)
+/// instead of decompressing the full archive! Also supports `col_indices` projection (skipping
+/// unneeded columns when they have no downstream causal dependents).
+pub fn decompress_channels_slice(
+    archive: &[u8],
+    start_row: usize,
+    row_count: usize,
+    col_indices: Option<&[usize]>,
+    limits: DecompressLimits,
+) -> Result<ChannelSliceResult, ArchiveError> {
+    if archive.len() < HEADER_SIZE {
+        return Err(ArchiveError::TruncatedHeader);
+    }
+    if archive[0..4] != MAGIC {
+        return Err(ArchiveError::InvalidMagic);
+    }
+    let version = archive[4];
+    if version < FORMAT_VERSION || version > FORMAT_VERSION_V5 {
+        return Err(ArchiveError::UnsupportedVersion(version));
+    }
+    if archive[5] != ArchiveMode::ProgramResidual as u8 {
+        return Err(ArchiveError::UnsupportedMode(archive[5]));
+    }
+    let lift = match archive[6] {
+        0x00 => LiftMode::None,
+        0x01 => LiftMode::FixedStride,
+        0x02 => LiftMode::CsvSchema,
+        0x03 if version >= FORMAT_VERSION_V2 => LiftMode::GeneralTable,
+        0x04 if version >= FORMAT_VERSION_V2 => LiftMode::FramedBinary,
+        other => return Err(ArchiveError::UnsupportedLift(other)),
+    };
+    let num_channels = archive[7] as usize;
+    if num_channels == 0 || num_channels > MAX_CHANNELS {
+        return Err(ArchiveError::InvalidChannelCount(archive[7]));
+    }
+    let original_size_u64 = u64::from_le_bytes([
+        archive[8], archive[9], archive[10], archive[11],
+        archive[12], archive[13], archive[14], archive[15],
+    ]);
+    if original_size_u64 > limits.max_output_bytes as u64 {
+        return Err(ArchiveError::OutputLimitExceeded {
+            declared: original_size_u64,
+            limit: limits.max_output_bytes,
+        });
+    }
+    let original_size = original_size_u64 as usize;
+    let mut pos = HEADER_SIZE;
+
+    let (compute_tier, ch_scratch_words) = if version >= FORMAT_VERSION_V3 {
+        let tier_b = take_slice(archive, &mut pos, 1)?[0];
+        if tier_b > MAX_COMPUTE_TIER || tier_b > limits.max_compute_tier {
+            return Err(ArchiveError::InvalidHeaderField);
+        }
+        let sw = if tier_b == 0 {
+            4096usize.min(limits.max_scratch_words)
+        } else {
+            let sw_u = usize::try_from(
+                decode_u64(archive, &mut pos).map_err(|_| ArchiveError::TruncatedPayload)?,
+            )
+            .map_err(|_| ArchiveError::TruncatedPayload)?;
+            sw_u.min(limits.max_scratch_words)
+        };
+        (tier_b, sw)
+    } else {
+        (0u8, 4096usize.min(limits.max_scratch_words))
+    };
+
+    let mut col_order: Vec<u8> = (0..num_channels as u8).collect();
+    let mut is_float: Vec<bool> = vec![false; num_channels];
+    if lift == LiftMode::CsvSchema {
+        let hdr_len = usize::try_from(decode_u64(archive, &mut pos).map_err(|_| ArchiveError::TruncatedPayload)?)
+            .map_err(|_| ArchiveError::TruncatedPayload)?;
+        let _ = take_slice(archive, &mut pos, hdr_len)?;
+        let _ = take_slice(archive, &mut pos, 2)?;
+        let _ = decode_u64(archive, &mut pos).map_err(|_| ArchiveError::TruncatedPayload)?;
+    } else if lift == LiftMode::GeneralTable {
+        let ts = decode_table_schema(archive, &mut pos, num_channels, original_size)?;
+        col_order = ts.col_order;
+    } else if lift == LiftMode::FramedBinary {
+        let fs = decode_framed_schema(archive, &mut pos, num_channels, original_size)?;
+        col_order = fs.col_order;
+        for (i, f) in fs.fields.iter().enumerate() {
+            is_float[i] = (f.flags & 0x02) != 0;
+        }
+    }
+
+    // Parse all channel block headers first (O(M) metadata scan)
+    struct ChMeta<'a> {
+        ch_len: usize,
+        elem_width: u8,
+        codec: ResidualCodec,
+        prog: &'a [u8],
+        res: &'a [u8],
+    }
+    let mut ch_metas: Vec<ChMeta<'_>> = Vec::with_capacity(num_channels);
+    for _ in 0..num_channels {
+        let ch_len = usize::try_from(decode_u64(archive, &mut pos).map_err(|_| ArchiveError::TruncatedPayload)?)
+            .map_err(|_| ArchiveError::TruncatedPayload)?;
+        let ch_hdr = take_slice(archive, &mut pos, 2)?;
+        let elem_width = ch_hdr[0];
+        let codec = ResidualCodec::from_u8(ch_hdr[1])?;
+        let prog_len = usize::try_from(decode_u64(archive, &mut pos).map_err(|_| ArchiveError::TruncatedPayload)?)
+            .map_err(|_| ArchiveError::TruncatedPayload)?;
+        let prog = take_slice(archive, &mut pos, prog_len)?;
+        let res_len = usize::try_from(decode_u64(archive, &mut pos).map_err(|_| ArchiveError::TruncatedPayload)?)
+            .map_err(|_| ArchiveError::TruncatedPayload)?;
+        let res = take_slice(archive, &mut pos, res_len)?;
+        ch_metas.push(ChMeta { ch_len, elem_width, codec, prog, res });
+    }
+    if pos != archive.len() {
+        return Err(ArchiveError::TrailingBytes);
+    }
+
+    let first_w = ch_metas[0].elem_width as usize;
+    if first_w == 0 || ch_metas[0].ch_len % first_w != 0 {
+        return Err(ArchiveError::SizeMismatch);
+    }
+    let total_rows = ch_metas[0].ch_len / first_w;
+    let clamped_start = start_row.min(total_rows);
+    let clamped_count = row_count.min(total_rows.saturating_sub(clamped_start));
+
+    // Determine which internal channels must be decoded (requested cols + any prior channel referenced)
+    let mut want_ch = vec![false; num_channels];
+    match col_indices {
+        Some(cols) => {
+            for &c in cols {
+                if c < num_channels {
+                    want_ch[c] = true;
+                }
+            }
+        }
+        None => {
+            for w in &mut want_ch {
+                *w = true;
+            }
+        }
+    }
+    // Conservative causal DAG closure: if any wanted channel uses VREAD_CH (0x38) / VFIR cross (0x37 flags=2)
+    // or READ_CH_* (0x1C/0x1D/0x22/0x23), mark its prior channels needed!
+    for ch_i in (0..num_channels).rev() {
+        if !want_ch[ch_i] {
+            continue;
+        }
+        let p = ch_metas[ch_i].prog;
+        let has_cross = p.iter().any(|&b| matches!(b, 0x1C | 0x1D | 0x22 | 0x23 | 0x38))
+            || p.windows(3).any(|w| w[0] == 0x37 && w[2] == 2);
+        if has_cross {
+            for prev in 0..ch_i {
+                want_ch[prev] = true;
+            }
+        }
+    }
+
+    let mut full_decoded: Vec<Vec<u8>> = vec![Vec::new(); num_channels];
+    let mut sliced: Vec<Vec<u8>> = vec![Vec::new(); num_channels];
+    let mut widths: Vec<u8> = Vec::with_capacity(num_channels);
+    let mut ckpts_decoded_total = 0usize;
+    let mut total_ckpts_max = 0usize;
+
+    // Check if any wanted channel needs full prior channel buffers (cross-channel offset reads)
+    let any_cross_read = (0..num_channels).any(|i| {
+        want_ch[i]
+            && (ch_metas[i].prog.iter().any(|&b| matches!(b, 0x1C | 0x1D | 0x22 | 0x23 | 0x38))
+                || ch_metas[i].prog.windows(3).any(|w| w[0] == 0x37 && w[2] == 2))
+    });
+
+    for (ch_i, cm) in ch_metas.iter().enumerate() {
+        widths.push(cm.elem_width);
+        if !want_ch[ch_i] {
+            continue;
+        }
+        let w = cm.elem_width as usize;
+        let n_elems = cm.ch_len / w;
+        let ch_fuel = limits
+            .max_fuel_per_channel
+            .unwrap_or_else(|| tier_fuel_cap(cm.ch_len, compute_tier));
+        let vm_limits = VmLimits {
+            max_fuel: ch_fuel,
+            max_scratch_words: ch_scratch_words,
+        };
+
+        if cm.codec.is_kolvec() {
+            let tbl = parse_checkpoint_table(cm.res, n_elems).map_err(map_kolvec_err)?;
+            total_ckpts_max = total_ckpts_max.max(tbl.entries.len());
+            if !any_cross_read {
+                let (sl, n_ck) = decode_kolvec_channel_slice(
+                    cm.prog,
+                    cm.codec == ResidualCodec::VecBitpack,
+                    cm.res,
+                    n_elems,
+                    cm.elem_width,
+                    &full_decoded,
+                    clamped_start,
+                    clamped_count,
+                    ch_fuel,
+                )
+                .map_err(map_kolvec_err)?;
+                ckpts_decoded_total += n_ck;
+                sliced[ch_i] = sl;
+                continue;
+            }
+            let (full, _) = decode_kolvec_channel(
+                cm.prog,
+                cm.codec == ResidualCodec::VecBitpack,
+                cm.res,
+                cm.ch_len,
+                cm.elem_width,
+                &full_decoded,
+                ch_fuel,
+            )
+            .map_err(map_kolvec_err)?;
+            ckpts_decoded_total += tbl.entries.len();
+            sliced[ch_i] = full[clamped_start * w..(clamped_start + clamped_count) * w].to_vec();
+            full_decoded[ch_i] = full;
+        } else if cm.codec.is_bbans() {
+            let (full, _) = decode_bb_ans_channel(
+                cm.prog,
+                cm.res,
+                cm.ch_len,
+                cm.elem_width,
+                &full_decoded,
+                vm_limits,
+            )?;
+            sliced[ch_i] = full[clamped_start * w..(clamped_start + clamped_count) * w].to_vec();
+            full_decoded[ch_i] = full;
+        } else if cm.codec.is_closed_loop() {
+            let (full, _) = decode_cl_channel(
+                cm.codec,
+                cm.prog,
+                cm.res,
+                cm.ch_len,
+                cm.elem_width,
+                &full_decoded,
+                vm_limits,
+                version,
+            )?;
+            sliced[ch_i] = full[clamped_start * w..(clamped_start + clamped_count) * w].to_vec();
+            full_decoded[ch_i] = full;
+        } else {
+            let mut outcome =
+                execute_vm_versioned(cm.prog, cm.ch_len, &full_decoded, vm_limits, version)?;
+            decode_and_apply_residual(&mut outcome.output, cm.codec, cm.res, cm.elem_width)?;
+            sliced[ch_i] = outcome.output[clamped_start * w..(clamped_start + clamped_count) * w].to_vec();
+            full_decoded[ch_i] = outcome.output;
+        }
+    }
+
+    Ok(ChannelSliceResult {
+        num_channels,
+        total_rows,
+        start_row: clamped_start,
+        row_count: clamped_count,
+        col_order,
+        widths,
+        is_float,
+        sliced_channels: sliced,
+        ckpts_decoded: ckpts_decoded_total,
+        total_ckpts: total_ckpts_max,
+    })
 }

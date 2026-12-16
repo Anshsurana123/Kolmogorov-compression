@@ -1332,6 +1332,16 @@ def _try_bijective_and_transcendental_f64(
                     max_nfev=200,
                 )
                 dc_f, amp_f, omega_f, phi_f = [float(v) for v in opt.x]
+                try:
+                    from kol.soft_vm import soft_optimize_harmonics_f64
+
+                    dc_s, amp_s, om_s, ph_s = soft_optimize_harmonics_f64(
+                        arr_f64, dc_f, amp_f, omega_f, phi_f
+                    )
+                    if float(np.std(_res(np.array([dc_s, amp_s, om_s, ph_s])))) <= float(np.std(_res(opt.x))):
+                        dc_f, amp_f, omega_f, phi_f = dc_s, amp_s, om_s, ph_s
+                except Exception:
+                    pass
                 if amp_f < 0:
                     amp_f = -amp_f
                     phi_f += math.pi
@@ -1689,6 +1699,33 @@ def _try_online_bayesian_switcher(
                 allow_zstd=allow_zstd,
             )
             cands.append(cand_k)
+        except Exception:
+            pass
+
+        # Phase 3 Track 3A: Soft-KolVM-tuned leaky-Bayes Online Expert Switcher (optimizes alpha,
+        # likelihood scale, Kalman smoothing & jump reset threshold directly on prequential MDL!)
+        try:
+            from kol.soft_vm import emit_tuned_kalman_bayes_cl, soft_tune_online_bayes_switcher
+
+            tuned_cfg = soft_tune_online_bayes_switcher(arr, k_slopes)
+            bc_tuned = emit_tuned_kalman_bayes_cl(elem_width, tuned_cfg)
+            cand_tuned = _score_cl(
+                ch_bytes,
+                ClCandidate(
+                    solver_name="cl_soft_bayes_switcher",
+                    description=(
+                        f"CL Soft-KolVM Leaky-Bayes Switcher(slopes={tuned_cfg.slopes}, "
+                        f"alpha=1/{1<<tuned_cfg.alpha_shift}, k_sh={tuned_cfg.kalman_shift}, 0 changepoints)"
+                    ),
+                    elem_width=elem_width,
+                    bytecode=bc_tuned,
+                    layer="L3_AUTONOMOUS_CL_SYNTHESIS",
+                    compute_tier=1,
+                ),
+                prior_bytes=prior_bytes,
+                allow_zstd=allow_zstd,
+            )
+            cands.append(cand_tuned)
         except Exception:
             pass
     return cands
@@ -2070,6 +2107,7 @@ def solve_channel_closed_loop(
     is_numeric: bool = True,
     include_l2_ppm: bool = False,
     l2_only: bool = False,
+    rlvr_guided: bool = False,
 ) -> list[ClCandidate]:
     """Run all domain-agnostic `KolVM-CL` synthesizers on a single channel and return MDL-scored candidates."""
     cands: list[ClCandidate] = []
@@ -2178,27 +2216,47 @@ def solve_channel_closed_loop(
     if l2_only:
         return cands
 
+    # Optional Track 3A RLVR-LoRA neural guidance (< 0.3 ms CPU, $0 API cost):
+    # selects which L3 synthesizer families to invoke based on the 10-Instrument Microscope panel.
+    active_fams: Optional[set[str]] = None
+    if rlvr_guided:
+        try:
+            from kol.rlvr_synthesizer import extract_microscope_features, get_frozen_rlvr_policy
+
+            pol = get_frozen_rlvr_policy()
+            if pol is not None:
+                feats = extract_microscope_features(ch_bytes, elem_width, prior_arrays)
+                top_props = pol.propose_top_k(feats, k=5, use_lora=True)
+                active_fams = {p[0] for p in top_props}
+        except Exception:
+            active_fams = None
+
     # 2. L3 Unsupervised Cross-Channel Diff-VAR + Domain-Agnostic Causal Motif-Recurrence
-    cands.extend(
-        _try_cross_channel_var_and_motif(
-            ch_bytes, arr, elem_width, prior_arrays, prior_bytes, prior_widths, allow_zstd
+    if active_fams is None or bool(active_fams & {"cl_cross_var_linear", "cl_motif_recurrence"}):
+        cands.extend(
+            _try_cross_channel_var_and_motif(
+                ch_bytes, arr, elem_width, prior_arrays, prior_bytes, prior_widths, allow_zstd
+            )
         )
-    )
 
     # 3. L3 Unsupervised Seasonal Periodic Lag Diff-VAR + Zero-Inflation Gate + Cross-Channel Nonlinear OMP
-    cands.extend(
-        _try_seasonal_zero_gate_and_nonlinear(
-            ch_bytes, arr, elem_width, prior_arrays, prior_bytes, prior_widths, allow_zstd
+    if active_fams is None or bool(active_fams & {"cl_seasonal_var", "cl_seasonal_zgate", "cl_cross_loglink"}):
+        cands.extend(
+            _try_seasonal_zero_gate_and_nonlinear(
+                ch_bytes, arr, elem_width, prior_arrays, prior_bytes, prior_widths, allow_zstd
+            )
         )
-    )
 
     # 4. L3 Unsupervised Bijective Float Lattice + Transcendental MUL_HI Q2.61 (elem_width == 8)
-    if elem_width == 8:
+    if elem_width == 8 and (
+        active_fams is None or bool(active_fams & {"cl_bijective_float_lattice", "cl_transcendental_mulhi"})
+    ):
         cands.extend(_try_bijective_and_transcendental_f64(ch_bytes, allow_zstd))
 
     # 5. L3 Meta-Synthesized Online Bayesian Expert Switcher (0 changepoint bits!)
-    cands.extend(
-        _try_online_bayesian_switcher(ch_bytes, arr, elem_width, prior_bytes, allow_zstd)
-    )
+    if active_fams is None or "cl_soft_bayes_switcher" in active_fams:
+        cands.extend(
+            _try_online_bayesian_switcher(ch_bytes, arr, elem_width, prior_bytes, allow_zstd)
+        )
 
     return cands

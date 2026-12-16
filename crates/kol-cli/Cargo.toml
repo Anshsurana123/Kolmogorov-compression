@@ -5,8 +5,9 @@ edition = "2021"
 description = "Zero-AI .kol v1/v2 decompressor CLI, worker server, and verification runner"
 
 [features]
-default = ["zstd-codec"]
+default = ["zstd-codec", "parallel"]
 zstd-codec = ["kol-core/zstd-codec"]
+parallel = ["kol-core/parallel"]
 
 [dependencies]
 kol-core = { path = "../kol-core" }

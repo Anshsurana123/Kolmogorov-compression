@@ -1,22 +1,28 @@
 #![deny(unsafe_code)]
 
 //! Minimal WebAssembly bridge for pure `#![no_std]` `kol-core` (zero `wasm-bindgen`, zero `unsafe` blocks/impls,
-//! zero `core::fmt` bloat — keeps `C_wasm_minimal` tiny!).
+//! zero `core::fmt` bloat — keeps `C_wasm_minimal` `< 100 KiB`!).
 //!
-//! Exports a minimal linear-memory C ABI consumed by both Node.js (`verify_wasm_parity.mjs`, `fuzz_wasm.mjs`)
-//! and the zero-server "Kolmogorov X-Ray" browser app (`web/index.html`).
+//! Exports a minimal linear-memory C ABI consumed by Node.js (`verify_wasm_parity.mjs`, `fuzz_wasm.mjs`)
+//! and the zero-server "Kolmogorov X-Ray v2.0 — Empirical Structure Function Explorer" (`web/index.html`).
 
 use std::cell::RefCell;
 
 use kol_core::archive::{
-    decompress, disassemble_archive_channels_bounded, ArchiveError, ArchiveMode, DecompressLimits,
-    LiftMode, HEADER_SIZE,
+    decompress, decompress_conditional_delta, decompress_no_sha256,
+    disassemble_archive_channels_bounded, ArchiveError, ArchiveMode, ArchiveSummary,
+    DecompressLimits, LiftMode, HEADER_SIZE,
 };
+#[cfg(feature = "explorer")]
+use kol_core::progressive::decode_progressive;
+#[cfg(feature = "explorer")]
+use kol_core::query::pushdown_channel_query;
 use kol_core::residual::ResidualError;
 use kol_core::vm::VmError;
 
 struct WasmState {
     in_buf: Vec<u8>,
+    base_buf: Vec<u8>,
     out_buf: Vec<u8>,
     meta_buf: Vec<u8>,
     disasm_buf: Vec<u8>,
@@ -26,6 +32,7 @@ thread_local! {
     static STATE: RefCell<WasmState> = const {
         RefCell::new(WasmState {
             in_buf: Vec::new(),
+            base_buf: Vec::new(),
             out_buf: Vec::new(),
             meta_buf: Vec::new(),
             disasm_buf: Vec::new(),
@@ -59,10 +66,28 @@ fn push_u64(out: &mut String, mut v: u64) {
     }
 }
 
+#[cfg(feature = "explorer")]
+#[inline(never)]
+fn push_i64(out: &mut String, v: i64) {
+    if v < 0 {
+        out.push('-');
+        push_u64(out, v.unsigned_abs());
+    } else {
+        push_u64(out, v as u64);
+    }
+}
+
 #[inline(never)]
 fn push_kv_u64(out: &mut String, key: &str, v: u64) {
     out.push_str(key);
     push_u64(out, v);
+}
+
+#[cfg(feature = "explorer")]
+#[inline(never)]
+fn push_kv_i64(out: &mut String, key: &str, v: i64) {
+    out.push_str(key);
+    push_i64(out, v);
 }
 
 #[inline(never)]
@@ -81,6 +106,7 @@ fn push_hex(out: &mut String, bytes: &[u8]) {
     }
 }
 
+#[inline(never)]
 fn push_json_escaped(out: &mut String, s: &str) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     for ch in s.chars() {
@@ -110,7 +136,8 @@ fn push_call_u64(out: &mut String, name: &str, v: u64) {
 }
 
 #[inline(never)]
-fn push_error_str(out: &mut String, err: &ArchiveError) {
+fn push_error_json(out: &mut String, err: &ArchiveError) {
+    out.push_str("{\"ok\":false,\"error\":\"");
     match err {
         ArchiveError::TruncatedHeader => out.push_str("TruncatedHeader"),
         ArchiveError::InvalidMagic => out.push_str("InvalidMagic"),
@@ -133,6 +160,8 @@ fn push_error_str(out: &mut String, err: &ArchiveError) {
         ArchiveError::TrailingBytes => out.push_str("TrailingBytes"),
         ArchiveError::SizeMismatch => out.push_str("SizeMismatch"),
         ArchiveError::ChecksumMismatch => out.push_str("ChecksumMismatch"),
+        ArchiveError::BaseRequired => out.push_str("BaseRequired"),
+        ArchiveError::BaseChecksumMismatch => out.push_str("BaseChecksumMismatch"),
         ArchiveError::Vm(ve) => {
             out.push_str("Vm(");
             match ve {
@@ -146,6 +175,8 @@ fn push_error_str(out: &mut String, err: &ArchiveError) {
                 VmError::DomainError => out.push_str("DomainError"),
                 VmError::MemoryOutOfBounds => out.push_str("MemoryOutOfBounds"),
                 VmError::InvalidChannelAccess => out.push_str("InvalidChannelAccess"),
+                VmError::CallStackOverflow => out.push_str("CallStackOverflow"),
+                VmError::CallStackUnderflow => out.push_str("CallStackUnderflow"),
             }
             out.push(')');
         }
@@ -161,65 +192,29 @@ fn push_error_str(out: &mut String, err: &ArchiveError) {
             out.push(')');
         }
     }
+    out.push_str("\"}");
 }
 
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn kol_reset() {
-    with_state(|st| {
-        st.in_buf.clear();
-        st.in_buf.shrink_to_fit();
-        st.out_buf.clear();
-        st.out_buf.shrink_to_fit();
-        st.meta_buf.clear();
-        st.meta_buf.shrink_to_fit();
-        st.disasm_buf.clear();
-        st.disasm_buf.shrink_to_fit();
-    });
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn kol_prepare_input(len: usize) -> *mut u8 {
-    STATE.with(|cell| match cell.try_borrow_mut() {
-        Ok(mut st) => {
-            st.out_buf.clear();
-            st.out_buf.shrink_to_fit();
-            st.disasm_buf.clear();
-            st.disasm_buf.shrink_to_fit();
-            st.in_buf.clear();
-            st.in_buf.resize(len, 0);
-            st.in_buf.as_mut_ptr()
-        }
-        Err(_) => core::ptr::null_mut(),
-    })
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn kol_decompress(max_output_bytes: usize) -> i32 {
-    with_state(|st| {
-    st.out_buf.clear();
-    st.out_buf.shrink_to_fit();
-    st.meta_buf.clear();
-    st.disasm_buf.clear();
-
-    let limits = DecompressLimits::with_max_output(max_output_bytes);
-    // BUG-NEW-SEC-08: Always enforce decompress limits FIRST; only disassemble after header/memory limits pass
-    // (or for bounded VM-trap inspection inside max_output_bytes, capped at 4,096 instructions total).
-    let result = decompress(&st.in_buf, limits);
-    let allow_disasm = match &result {
-        Ok(_) => true,
-        Err(ArchiveError::Vm(_)) | Err(ArchiveError::ChecksumMismatch) => true,
-        Err(_) => false,
-    };
+#[inline(never)]
+fn finish_decompress(
+    st: &mut WasmState,
+    result: Result<(Vec<u8>, ArchiveSummary), ArchiveError>,
+    limits: DecompressLimits,
+    clear_in: bool,
+) -> i32 {
+    let allow_disasm = matches!(
+        &result,
+        Ok(_) | Err(ArchiveError::Vm(_)) | Err(ArchiveError::ChecksumMismatch)
+    );
     let disasm_res = if allow_disasm {
         disassemble_archive_channels_bounded(&st.in_buf, limits.max_output_bytes, 4096)
     } else {
         Ok(Vec::new())
     };
-    st.in_buf.clear();
-    st.in_buf.shrink_to_fit();
+    if clear_in {
+        st.in_buf.clear();
+        st.in_buf.shrink_to_fit();
+    }
 
     if let Ok(ch_asms) = disasm_res {
         let mut dj = String::with_capacity(64);
@@ -245,6 +240,7 @@ pub extern "C" fn kol_decompress(max_output_bytes: usize) -> i32 {
                 ArchiveMode::ProgramResidual => "PROGRAM_RESIDUAL",
                 ArchiveMode::ZstdFallback => "ZSTD_FALLBACK",
                 ArchiveMode::ChunkedStream => "CHUNKED_STREAM",
+                ArchiveMode::ConditionalDelta => "CONDITIONAL_DELTA",
             };
             let lift_str = match summary.lift {
                 LiftMode::None => "none",
@@ -291,13 +287,186 @@ pub extern "C" fn kol_decompress(max_output_bytes: usize) -> i32 {
         }
         Err(err) => {
             let mut json = String::with_capacity(64);
-            json.push_str("{\"ok\":false,\"error\":\"");
-            push_error_str(&mut json, &err);
-            json.push_str("\"}");
+            push_error_json(&mut json, &err);
             st.meta_buf = json.into_bytes();
             -1
         }
     }
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn kol_reset() {
+    with_state(|st| {
+        st.in_buf.clear();
+        st.in_buf.shrink_to_fit();
+        st.base_buf.clear();
+        st.base_buf.shrink_to_fit();
+        st.out_buf.clear();
+        st.out_buf.shrink_to_fit();
+        st.meta_buf.clear();
+        st.meta_buf.shrink_to_fit();
+        st.disasm_buf.clear();
+        st.disasm_buf.shrink_to_fit();
+    });
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn kol_prepare_input(len: usize) -> *mut u8 {
+    STATE.with(|cell| match cell.try_borrow_mut() {
+        Ok(mut st) => {
+            st.out_buf.clear();
+            st.out_buf.shrink_to_fit();
+            st.disasm_buf.clear();
+            st.disasm_buf.shrink_to_fit();
+            st.in_buf.clear();
+            st.in_buf.resize(len, 0);
+            st.in_buf.as_mut_ptr()
+        }
+        Err(_) => core::ptr::null_mut(),
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn kol_prepare_base(len: usize) -> *mut u8 {
+    STATE.with(|cell| match cell.try_borrow_mut() {
+        Ok(mut st) => {
+            st.base_buf.clear();
+            st.base_buf.resize(len, 0);
+            st.base_buf.as_mut_ptr()
+        }
+        Err(_) => core::ptr::null_mut(),
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn kol_decompress(max_output_bytes: usize) -> i32 {
+    with_state(|st| {
+        st.out_buf.clear();
+        st.out_buf.shrink_to_fit();
+        st.meta_buf.clear();
+        st.disasm_buf.clear();
+        let limits = DecompressLimits::with_max_output(max_output_bytes);
+        let result = decompress(&st.in_buf, limits);
+        finish_decompress(st, result, limits, true)
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn kol_decompress_conditional(max_output_bytes: usize) -> i32 {
+    with_state(|st| {
+        st.out_buf.clear();
+        st.out_buf.shrink_to_fit();
+        st.meta_buf.clear();
+        st.disasm_buf.clear();
+        let limits = DecompressLimits::with_max_output(max_output_bytes);
+        let result = decompress_conditional_delta(&st.in_buf, &st.base_buf, limits);
+        finish_decompress(st, result, limits, true)
+    })
+}
+
+#[cfg(feature = "explorer")]
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn kol_query(
+    channel: usize,
+    k_sigma_milli: u32,
+    max_anomalies: usize,
+    max_output_bytes: usize,
+) -> i32 {
+    with_state(|st| {
+        st.meta_buf.clear();
+        let limits = DecompressLimits::with_max_output(max_output_bytes);
+        match pushdown_channel_query(&st.in_buf, channel, k_sigma_milli, max_anomalies, limits) {
+            Ok(q) => {
+                let mut json = String::with_capacity(256);
+                push_kv_u64(&mut json, "{\"ok\":true,\"channel\":", q.channel as u64);
+                push_kv_u64(&mut json, ",\"elem_width\":", q.elem_width as u64);
+                push_kv_str(&mut json, ",\"codec\":\"", q.codec.name());
+                push_kv_u64(&mut json, ",\"fast_path\":", q.fast_path as u64);
+                push_kv_u64(&mut json, ",\"count\":", q.stats.count);
+                push_kv_i64(&mut json, ",\"sum\":", q.stats.sum as i64);
+                push_kv_i64(&mut json, ",\"min\":", q.stats.min);
+                push_kv_i64(&mut json, ",\"max\":", q.stats.max);
+                push_kv_u64(&mut json, ",\"res_nonzero\":", q.stats.res_nonzero);
+                push_kv_u64(&mut json, ",\"res_sigma_milli\":", q.stats.res_sigma_milli);
+                json.push_str(",\"anomalies\":[");
+                for (i, a) in q.anomalies.iter().enumerate() {
+                    if i > 0 {
+                        json.push(',');
+                    }
+                    push_kv_u64(&mut json, "{\"i\":", a.index as u64);
+                    push_kv_i64(&mut json, ",\"v\":", a.value);
+                    push_kv_i64(&mut json, ",\"p\":", a.predicted);
+                    push_kv_i64(&mut json, ",\"r\":", a.residual);
+                    push_kv_u64(&mut json, ",\"z\":", a.z_milli as u64);
+                    json.push('}');
+                }
+                json.push_str("]}");
+                st.meta_buf = json.into_bytes();
+                0
+            }
+            Err(err) => {
+                let mut json = String::with_capacity(64);
+                push_error_json(&mut json, &err);
+                st.meta_buf = json.into_bytes();
+                -1
+            }
+        }
+    })
+}
+
+#[cfg(feature = "explorer")]
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn kol_progressive(residual_pct: u8, max_output_bytes: usize) -> i32 {
+    with_state(|st| {
+        st.out_buf.clear();
+        st.meta_buf.clear();
+        let limits = DecompressLimits::with_max_output(max_output_bytes);
+        match decode_progressive(&st.in_buf, residual_pct, limits) {
+            Ok(stage) => {
+                let mut json = String::with_capacity(160);
+                push_kv_u64(&mut json, "{\"ok\":true,\"pct\":", stage.residual_pct as u64);
+                push_kv_u64(&mut json, ",\"bytes_tx\":", stage.bytes_transmitted as u64);
+                push_kv_u64(&mut json, ",\"total_bytes\":", stage.total_archive_bytes as u64);
+                push_kv_u64(&mut json, ",\"original_size\":", stage.original_size as u64);
+                json.push_str(if stage.sha256_verified {
+                    ",\"sha256_verified\":true}"
+                } else {
+                    ",\"sha256_verified\":false}"
+                });
+                st.out_buf = stage.output;
+                st.meta_buf = json.into_bytes();
+                0
+            }
+            Err(err) => {
+                let mut json = String::with_capacity(64);
+                push_error_json(&mut json, &err);
+                st.meta_buf = json.into_bytes();
+                -1
+            }
+        }
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn kol_bench_decode_only(max_output_bytes: usize) -> i32 {
+    with_state(|st| {
+        st.out_buf.clear();
+        let limits = DecompressLimits::with_max_output(max_output_bytes);
+        match decompress_no_sha256(&st.in_buf, limits) {
+            Ok((decoded, _)) => {
+                st.out_buf = decoded;
+                0
+            }
+            Err(_) => -1,
+        }
     })
 }
 

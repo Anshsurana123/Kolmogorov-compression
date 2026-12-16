@@ -8,3 +8,11 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[profile.release-fast]
+inherits = "release"
+opt-level = 3
+
+[profile.wasm-simd]
+inherits = "release"
+opt-level = "s"

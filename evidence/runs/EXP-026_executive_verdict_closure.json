@@ -1,0 +1,106 @@
+{
+  "experiment_id": "EXP-026_executive_verdict_closure",
+  "elapsed_ms": 375.91,
+  "all_gates_passed": true,
+  "tcb_and_zero_domain_audit": {
+    "passed": true,
+    "c_wasm_minimal_bytes": 99369,
+    "c_wasm_minimal_kib": 97.04,
+    "c_wasm_minimal_under_100kib": true,
+    "c_wasm_full_bytes": 176349,
+    "c_wasm_full_kib": 172.22,
+    "kol_core_no_std": true,
+    "kol_core_forbid_unsafe": true,
+    "kol_core_zero_fpu": true,
+    "kol_wasm_zero_unsafe": true,
+    "zero_domain_template_ast_violations": []
+  },
+  "architectural_walls_closure": {
+    "wall_1_batch_open_loop_ceiling": {
+      "status": "CLOSED",
+      "mechanism": "Archive v3 KolVM-CL closed-loop coroutine (STEP_PRED/STEP_LATENT/STEP_DIST) + zero-Zstd C_minimal",
+      "evidence": [
+        "EXP-016",
+        "EXP-017",
+        "wasm_parity_report.json"
+      ]
+    },
+    "wall_2_scalar_vm_decode_speed": {
+      "status": "CLOSED",
+      "mechanism": "Archive v4 KolVec SIMD128 (0x0B/0x0C) + 64K checkpointed O(1) slicing",
+      "evidence": [
+        "EXP-018",
+        "EXP-019",
+        "EXP-024 (196.4x O(1) point lookup)",
+        "Wasm32 SIMD128 391.7 MB/s >= 150 MB/s"
+      ]
+    },
+    "wall_3_two_part_mdl_parameter_tax": {
+      "status": "CLOSED",
+      "mechanism": "Thesis C: Archive v5 0x0D CL_BB_ANS bijective LIFO rANS stack inside #![no_std] zero-FPU Rust/Wasm32",
+      "evidence": [
+        "EXP-023: +645 B net bit-back across 3 models (all > 0 vs --no-bitback Two-Part MDL)"
+      ],
+      "gate_passed": true
+    },
+    "wall_4_structured_text_grammar_gap": {
+      "status": "CLOSED",
+      "mechanism": "Archive v5 CALL/RET/EMIT_SLICE + domain-agnostic Stitch anti-unification subroutine induction",
+      "evidence": [
+        "EXP-023: geomean 2.345x smaller than zstd-19, 2.119x smaller than brotli-11 (zero Zstd)"
+      ],
+      "gate_passed": true
+    },
+    "wall_5_storage_only_vs_executable_data": {
+      "status": "CLOSED",
+      "mechanism": "Pushdown queries + Progressive lossy-to-lossless + Conditional Delta K(y|x) + Live h_x(alpha) Web Explorer",
+      "evidence": [
+        "EXP-024: 12/12 sparse anomalies, 196.42x O(1) 16MiB lookup, 789.6x Stage-0 preview -> SHA-256 bit-exact, K(y|x) up to 2.37x vs zstd --patch-from + crypto traps"
+      ],
+      "gate_passed": true
+    }
+  },
+  "phase4_gates": {
+    "exp022_axis_a_chudnovsky_call_ret": {
+      "passed": true,
+      "archive_bytes": 6510,
+      "residual_bytes": 0,
+      "fuel_ops": 589295751,
+      "fuel_reduction_vs_machin_x": 2.48,
+      "native_ms": 9732.17,
+      "wasm32_ms": 9443.4,
+      "honest_levin_kt_tier": 2
+    },
+    "exp023_bbans_thesis_c": {
+      "passed": true,
+      "models_verified": 3,
+      "total_net_bitback_saved_bytes": 645
+    },
+    "exp023_stitch_executable_grammars": {
+      "passed": true,
+      "geomean_vs_zstd19": 2.345,
+      "geomean_vs_brotli11": 2.119
+    },
+    "exp024_beyond_storage": {
+      "passed": true,
+      "o1_point_lookup_speedup_x": 196.42,
+      "sparse_anomalies_exact": true,
+      "progressive_monotonic_and_exact": true,
+      "conditional_delta_geo_mean_vs_zstd_patch": 1.309,
+      "conditional_delta_crypto_traps_ok": true
+    },
+    "exp025_300k_dual_fuzzing": {
+      "passed": true,
+      "native_inputs": 200000,
+      "native_panics": 0,
+      "native_canonical_checks": "18/18",
+      "wasm_inputs": 100000,
+      "wasm_traps": 0,
+      "wasm_ram_violations": 0
+    },
+    "wasm32_parity_18_samples": {
+      "passed": true,
+      "total_samples": 18
+    }
+  }
+}

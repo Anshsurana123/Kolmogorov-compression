@@ -11,9 +11,10 @@
 
 use alloc::vec::Vec;
 
-use crate::varint::{decode_i32, decode_i64, encode_i32, encode_i64};
+use crate::varint::{decode_i32, decode_i64, decode_u64, encode_i32, encode_i64, encode_u64};
 
 pub const NUM_REGS: usize = 16;
+pub const CALL_STACK_DEPTH: usize = 16;
 
 /// `I32F32` fixed-point scale ($2^{32}$).
 pub const FX_ONE: i64 = 1i64 << 32;
@@ -176,6 +177,11 @@ pub enum Opcode {
     StepLatent = 0x2C,
     StepDist = 0x2D,
     BitLen = 0x2E,
+    // --- KolVM v2.0 (Archive v5) executable-grammar & subroutine extensions (0x40..=0x43) ---
+    Call = 0x40,
+    Ret = 0x41,
+    EmitSlice = 0x42,
+    EmitMemBytes = 0x43,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,6 +196,8 @@ pub enum VmError {
     DomainError,
     MemoryOutOfBounds,
     InvalidChannelAccess,
+    CallStackOverflow,
+    CallStackUnderflow,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -549,7 +557,7 @@ pub fn execute_vm(
     execute_vm_versioned(bytecode, target_output_bytes, prior_channels, limits, 2)
 }
 
-/// Execute `bytecode` with explicit ISA version (`1` = v1, `2` = v2, `3` = v3 `KolVM-CL` open-loop).
+/// Execute `bytecode` with explicit ISA version (`1` = v1, `2` = v2, `3` = v3, `5` = v5 `CALL`/`RET`/`EMIT_SLICE`).
 pub fn execute_vm_versioned(
     bytecode: &[u8],
     target_output_bytes: usize,
@@ -565,10 +573,11 @@ pub fn execute_vm_versioned(
         limits,
         vm_version,
         None,
+        None,
     )
 }
 
-/// Execute `KolVM-CL` v3 bytecode coupled to a streaming closed-loop `StepHost` coroutine.
+/// Execute `KolVM-CL` v3/v5 bytecode coupled to a streaming closed-loop `StepHost` coroutine.
 pub fn execute_vm_closed_loop(
     bytecode: &[u8],
     target_output_bytes: usize,
@@ -577,14 +586,61 @@ pub fn execute_vm_closed_loop(
     limits: VmLimits,
     host: &mut dyn StepHost,
 ) -> Result<VmOutcome, VmError> {
-    execute_vm_core(
+    execute_vm_closed_loop_versioned(
         bytecode,
         target_output_bytes,
         elem_width,
         prior_channels,
         limits,
         3,
+        host,
+    )
+}
+
+/// Execute `KolVM-CL` bytecode with explicit ISA version (`3` or `5`) and `StepHost`.
+pub fn execute_vm_closed_loop_versioned(
+    bytecode: &[u8],
+    target_output_bytes: usize,
+    elem_width: u8,
+    prior_channels: &[Vec<u8>],
+    limits: VmLimits,
+    vm_version: u8,
+    host: &mut dyn StepHost,
+) -> Result<VmOutcome, VmError> {
+    execute_vm_core(
+        bytecode,
+        target_output_bytes,
+        elem_width,
+        prior_channels,
+        limits,
+        vm_version,
         Some(host),
+        None,
+    )
+}
+
+/// Execute `KolVM` v5 bytecode with bidirectional scratchpad slice `io_mem` (`mem[0..io_mem.len()]`
+/// is loaded before execution and copied back after execution — used by `BB-ANS` `0x0D` for
+/// variational parameter injection and deterministic integer posterior extraction).
+pub fn execute_vm_with_io_mem(
+    bytecode: &[u8],
+    target_output_bytes: usize,
+    elem_width: u8,
+    prior_channels: &[Vec<u8>],
+    limits: VmLimits,
+    vm_version: u8,
+    host: Option<&mut dyn StepHost>,
+    io_mem: &mut [i64],
+) -> Result<VmOutcome, VmError> {
+    execute_vm_core(
+        bytecode,
+        target_output_bytes,
+        elem_width,
+        prior_channels,
+        limits,
+        vm_version,
+        host,
+        Some(io_mem),
     )
 }
 
@@ -597,14 +653,24 @@ fn execute_vm_core(
     limits: VmLimits,
     vm_version: u8,
     mut host: Option<&mut dyn StepHost>,
+    io_mem: Option<&mut [i64]>,
 ) -> Result<VmOutcome, VmError> {
     let is_v2 = vm_version >= 2;
     let is_v3 = vm_version >= 3;
+    let is_v5 = vm_version >= 5;
     let mut regs = [0i64; NUM_REGS];
     let mut mem = Vec::new();
     mem.try_reserve_exact(limits.max_scratch_words)
         .map_err(|_| VmError::MemoryOutOfBounds)?;
     mem.resize(limits.max_scratch_words, 0i64);
+    if let Some(ref slice) = io_mem {
+        if slice.len() > mem.len() {
+            return Err(VmError::MemoryOutOfBounds);
+        }
+        mem[..slice.len()].copy_from_slice(slice);
+    }
+    let mut call_stack = [0usize; CALL_STACK_DEPTH];
+    let mut call_sp: usize = 0;
     let mut output = Vec::new();
     let init_cap = target_output_bytes.min(64 * 1024);
     output
@@ -788,8 +854,85 @@ fn execute_vm_core(
                 let (rd, ra) = read_reg2(bytecode, &mut pc)?;
                 regs[rd] = (64 - (regs[ra] as u64).leading_zeros()) as i64;
             }
+            // --- KolVM v2.0 (Archive v5) CALL/RET & byte-slice emit opcodes ---
+            0x40 if is_v5 => {
+                // CALL rel_i32 (bounded fixed stack depth <= 16, zero heap!)
+                if call_sp >= CALL_STACK_DEPTH {
+                    return Err(VmError::CallStackOverflow);
+                }
+                let rel = decode_i32(bytecode, &mut pc).map_err(|_| VmError::TruncatedBytecode)?;
+                let ret_pc = pc;
+                let target = (pc as isize)
+                    .checked_add(rel as isize)
+                    .ok_or(VmError::JumpOutOfBounds)?;
+                if target < 0 || (target as usize) > bytecode.len() {
+                    return Err(VmError::JumpOutOfBounds);
+                }
+                call_stack[call_sp] = ret_pc;
+                call_sp += 1;
+                pc = target as usize;
+            }
+            0x41 if is_v5 => {
+                // RET
+                if call_sp == 0 {
+                    return Err(VmError::CallStackUnderflow);
+                }
+                call_sp -= 1;
+                pc = call_stack[call_sp];
+            }
+            0x42 if is_v5 => {
+                // EMIT_SLICE len: varint_u64, bytes: [u8; len]
+                let slen_u64 =
+                    decode_u64(bytecode, &mut pc).map_err(|_| VmError::TruncatedBytecode)?;
+                let slen = usize::try_from(slen_u64).map_err(|_| VmError::TruncatedBytecode)?;
+                let end_pc = pc.checked_add(slen).ok_or(VmError::TruncatedBytecode)?;
+                let slice = bytecode.get(pc..end_pc).ok_or(VmError::TruncatedBytecode)?;
+                pc = end_pc;
+                let extra_fuel = (slen as u64) >> 4;
+                if fuel_left < extra_fuel {
+                    return Err(VmError::OutOfFuel);
+                }
+                fuel_left -= extra_fuel;
+                let next_len = output
+                    .len()
+                    .checked_add(slen)
+                    .ok_or(VmError::OutputLimitExceeded)?;
+                if next_len > target_output_bytes {
+                    return Err(VmError::OutputLimitExceeded);
+                }
+                output.extend_from_slice(slice);
+            }
+            0x43 if is_v5 => {
+                // EMIT_MEM_BYTES r_ptr, r_len
+                let (r_ptr, r_len) = read_reg2(bytecode, &mut pc)?;
+                let ptr = usize::try_from(regs[r_ptr]).map_err(|_| VmError::MemoryOutOfBounds)?;
+                let slen = usize::try_from(regs[r_len]).map_err(|_| VmError::MemoryOutOfBounds)?;
+                let end_m = ptr.checked_add(slen).ok_or(VmError::MemoryOutOfBounds)?;
+                if end_m > mem.len() {
+                    return Err(VmError::MemoryOutOfBounds);
+                }
+                let extra_fuel = (slen as u64) >> 4;
+                if fuel_left < extra_fuel {
+                    return Err(VmError::OutOfFuel);
+                }
+                fuel_left -= extra_fuel;
+                let next_len = output
+                    .len()
+                    .checked_add(slen)
+                    .ok_or(VmError::OutputLimitExceeded)?;
+                if next_len > target_output_bytes {
+                    return Err(VmError::OutputLimitExceeded);
+                }
+                for &w in &mem[ptr..end_m] {
+                    output.push((w & 0xFF) as u8);
+                }
+            }
             other => return Err(VmError::InvalidOpcode(other)),
         }
+    }
+
+    if let Some(slice) = io_mem {
+        slice.copy_from_slice(&mem[..slice.len()]);
     }
 
     if host.is_none() && output.len() < target_output_bytes {
@@ -934,6 +1077,18 @@ impl ProgramBuilder {
         self
     }
 
+    pub fn ret(&mut self) -> &mut Self {
+        self.code.push(Opcode::Ret as u8);
+        self
+    }
+
+    pub fn emit_slice(&mut self, bytes: &[u8]) -> &mut Self {
+        self.code.push(Opcode::EmitSlice as u8);
+        encode_u64(bytes.len() as u64, &mut self.code);
+        self.code.extend_from_slice(bytes);
+        self
+    }
+
     pub fn code_push_raw(&mut self, bytes: &[u8]) -> &mut Self {
         self.code.extend_from_slice(bytes);
         self
@@ -944,23 +1099,31 @@ impl ProgramBuilder {
     }
 }
 
-/// Inspect `KolVM` bytecode to classify closed-loop instruction usage:
-/// `0` = open-loop only, `1` = `STEP_PRED (0x2B)`, `2` = `STEP_LATENT (0x2C)`, `3` = `STEP_DIST (0x2D)`.
-pub fn detect_closed_loop_kind(code: &[u8]) -> u8 {
+/// Inspect `KolVM` bytecode to classify closed-loop instruction usage and detect v5 opcodes:
+/// returns `(cl_kind, has_v5)` where `cl_kind`: `0` = open-loop, `1` = `STEP_PRED`, `2` = `STEP_LATENT`, `3` = `STEP_DIST`.
+pub fn inspect_bytecode_features(code: &[u8]) -> (u8, bool) {
     let mut pc = 0usize;
     let mut kind = 0u8;
+    let mut has_v5 = false;
     while pc < code.len() {
         let op = code[pc];
         pc += 1;
         match op {
-            0x00 => {}
+            0x00 | 0x41 => {
+                if op == 0x41 {
+                    has_v5 = true;
+                }
+            }
             0x01 => {
                 pc = pc.saturating_add(1);
                 if decode_i64(code, &mut pc).is_err() {
                     break;
                 }
             }
-            0x02 | 0x10 | 0x11 | 0x12 | 0x18 | 0x19 | 0x24 | 0x27 | 0x28 | 0x2E => {
+            0x02 | 0x10 | 0x11 | 0x12 | 0x18 | 0x19 | 0x24 | 0x27 | 0x28 | 0x2E | 0x43 => {
+                if op == 0x43 {
+                    has_v5 = true;
+                }
                 pc = pc.saturating_add(2);
             }
             0x03..=0x0F | 0x13 | 0x14 | 0x1C | 0x1D | 0x1F | 0x22 | 0x23 | 0x25 | 0x26 | 0x29
@@ -979,7 +1142,10 @@ pub fn detect_closed_loop_kind(code: &[u8]) -> u8 {
                 kind = 3;
                 pc = pc.saturating_add(3);
             }
-            0x15 => {
+            0x15 | 0x40 => {
+                if op == 0x40 {
+                    has_v5 = true;
+                }
                 if decode_i32(code, &mut pc).is_err() {
                     break;
                 }
@@ -993,8 +1159,29 @@ pub fn detect_closed_loop_kind(code: &[u8]) -> u8 {
             0x1A | 0x1B | 0x1E | 0x20 | 0x21 => {
                 pc = pc.saturating_add(1);
             }
+            0x42 => {
+                has_v5 = true;
+                match decode_u64(code, &mut pc) {
+                    Ok(slen) => {
+                        let s = usize::try_from(slen).unwrap_or(usize::MAX);
+                        pc = pc.saturating_add(s);
+                    }
+                    Err(_) => break,
+                }
+            }
             _ => break,
         }
     }
-    kind
+    (kind, has_v5)
+}
+
+/// Inspect `KolVM` bytecode to classify closed-loop instruction usage:
+/// `0` = open-loop only, `1` = `STEP_PRED (0x2B)`, `2` = `STEP_LATENT (0x2C)`, `3` = `STEP_DIST (0x2D)`.
+pub fn detect_closed_loop_kind(code: &[u8]) -> u8 {
+    inspect_bytecode_features(code).0
+}
+
+/// Return true if bytecode uses Archive v5 executable-grammar / subroutine opcodes (`0x40..=0x43`).
+pub fn has_v5_opcodes(code: &[u8]) -> bool {
+    inspect_bytecode_features(code).1
 }

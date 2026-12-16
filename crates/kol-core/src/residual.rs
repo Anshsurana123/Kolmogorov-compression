@@ -39,6 +39,9 @@ pub enum ResidualCodec {
     ClAdaptiveRiceRans = 0x08,
     ClMultiCtxRans = 0x09,
     ClRangeDist = 0x0A,
+    VecRans8 = 0x0B,
+    VecBitpack = 0x0C,
+    ClBbAns = 0x0D,
 }
 
 impl ResidualCodec {
@@ -53,6 +56,9 @@ impl ResidualCodec {
             0x08 => Ok(Self::ClAdaptiveRiceRans),
             0x09 => Ok(Self::ClMultiCtxRans),
             0x0A => Ok(Self::ClRangeDist),
+            0x0B => Ok(Self::VecRans8),
+            0x0C => Ok(Self::VecBitpack),
+            0x0D => Ok(Self::ClBbAns),
             _ => Err(ResidualError::UnsupportedCodec(v)),
         }
     }
@@ -62,6 +68,14 @@ impl ResidualCodec {
             self,
             Self::ClAdaptiveRiceRans | Self::ClMultiCtxRans | Self::ClRangeDist
         )
+    }
+
+    pub fn is_bbans(self) -> bool {
+        matches!(self, Self::ClBbAns)
+    }
+
+    pub fn is_kolvec(self) -> bool {
+        matches!(self, Self::VecRans8 | Self::VecBitpack)
     }
 
     pub fn name(self) -> &'static str {
@@ -75,6 +89,9 @@ impl ResidualCodec {
             Self::ClAdaptiveRiceRans => "CL_ADAPTIVE_RICE_RANS",
             Self::ClMultiCtxRans => "CL_MULTI_CTX_RANS",
             Self::ClRangeDist => "CL_RANGE_DIST",
+            Self::VecRans8 => "VEC_RANS8",
+            Self::VecBitpack => "VEC_BITPACK",
+            Self::ClBbAns => "CL_BB_ANS",
         }
     }
 }
@@ -452,7 +469,10 @@ pub fn decode_and_apply_residual(
         }
         ResidualCodec::ClAdaptiveRiceRans
         | ResidualCodec::ClMultiCtxRans
-        | ResidualCodec::ClRangeDist => Err(ResidualError::UnsupportedCodec(codec as u8)),
+        | ResidualCodec::ClRangeDist
+        | ResidualCodec::VecRans8
+        | ResidualCodec::VecBitpack
+        | ResidualCodec::ClBbAns => Err(ResidualError::UnsupportedCodec(codec as u8)),
     }
 }
 
@@ -1276,6 +1296,60 @@ fn rans_encode_core(data: &[u8], freqs: &[u16; 256], cum: &[u16; 256], out: &mut
     out.extend(rev_bytes.into_iter().rev());
 }
 
+/// Shared compact gap+varint rANS frequency table encoder (used by v2/v3 rANS and v4 `VEC_RANS8`).
+pub(crate) fn encode_rans_compact_table(freqs: &[u32; 256], out: &mut Vec<u8>) {
+    let mut active = 0usize;
+    for &f in freqs {
+        if f > 0 {
+            active += 1;
+        }
+    }
+    out.push((active.saturating_sub(1)) as u8);
+    let mut prev_s: i32 = -1;
+    for s in 0..256 {
+        let f = freqs[s];
+        if f > 0 {
+            out.push((s as i32 - prev_s - 1) as u8);
+            encode_u64((f - 1) as u64, out);
+            prev_s = s as i32;
+        }
+    }
+}
+
+/// Shared compact gap+varint rANS frequency table decoder (validates sum == 4096 & strict ascending symbols).
+pub(crate) fn decode_rans_compact_table(
+    payload: &[u8],
+    pos: &mut usize,
+) -> Result<[u16; 256], ResidualError> {
+    let &active_m1 = payload.get(*pos).ok_or(ResidualError::InvalidFrequencyTable)?;
+    *pos += 1;
+    let active = (active_m1 as usize) + 1;
+
+    let mut freqs = [0u16; 256];
+    let mut sum: u32 = 0;
+    let mut prev_s: i32 = -1;
+    for _ in 0..active {
+        let &gap = payload.get(*pos).ok_or(ResidualError::InvalidFrequencyTable)?;
+        *pos += 1;
+        let sym = prev_s + 1 + (gap as i32);
+        if sym >= 256 {
+            return Err(ResidualError::InvalidFrequencyTable);
+        }
+        let fm1 = decode_u64(payload, pos).map_err(|_| ResidualError::InvalidFrequencyTable)?;
+        if fm1 >= RANS_SCALE as u64 {
+            return Err(ResidualError::InvalidFrequencyTable);
+        }
+        let f = (fm1 as u16) + 1;
+        freqs[sym as usize] = f;
+        sum += f as u32;
+        prev_s = sym;
+    }
+    if sum != RANS_SCALE {
+        return Err(ResidualError::InvalidFrequencyTable);
+    }
+    Ok(freqs)
+}
+
 /// Zero-amplification streaming byte-aligned rANS decoder (constant ~5 KiB state, 0 O(N) heap!).
 struct RansDecoder<'a> {
     payload: &'a [u8],
@@ -1389,32 +1463,7 @@ impl<'a> RansDecoder<'a> {
         if out_len == 0 {
             return Self::from_table(payload, pos, 0, [0u16; 256]);
         }
-        let &active_m1 = payload.get(pos).ok_or(ResidualError::InvalidFrequencyTable)?;
-        pos += 1;
-        let active = (active_m1 as usize) + 1;
-
-        let mut freqs = [0u16; 256];
-        let mut sum: u32 = 0;
-        let mut prev_s: i32 = -1;
-        for _ in 0..active {
-            let &gap = payload.get(pos).ok_or(ResidualError::InvalidFrequencyTable)?;
-            pos += 1;
-            let sym = prev_s + 1 + (gap as i32);
-            if sym >= 256 {
-                return Err(ResidualError::InvalidFrequencyTable);
-            }
-            let fm1 = decode_u64(payload, &mut pos).map_err(|_| ResidualError::InvalidFrequencyTable)?;
-            if fm1 >= RANS_SCALE as u64 {
-                return Err(ResidualError::InvalidFrequencyTable);
-            }
-            let f = (fm1 as u16) + 1;
-            freqs[sym as usize] = f;
-            sum += f as u32;
-            prev_s = sym;
-        }
-        if sum != RANS_SCALE {
-            return Err(ResidualError::InvalidFrequencyTable);
-        }
+        let freqs = decode_rans_compact_table(payload, &mut pos)?;
         Self::from_table(payload, pos, out_len, freqs)
     }
 

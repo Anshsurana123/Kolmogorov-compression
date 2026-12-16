@@ -1,6 +1,6 @@
 # Binary Archive Format Specification (`spec/FORMAT.md`)
 
-> **Versions:** `.kol` v1 (`0x01`, backward-compatible), `.kol` v2 (`0x02`), & **`.kol` v3 (`0x03`, `KolVM-CL` closed-loop coroutine VM)**  
+> **Versions:** `.kol` v1 (`0x01`), v2 (`0x02`), v3 (`0x03`, `KolVM-CL`), v4 (`0x04`, `KolVec` SIMD + 64K Checkpoints), & **`.kol` v5 (`0x05`, `CALL`/`RET` Subroutines + `EMIT_SLICE` Grammars + `0x0D CL_BB_ANS` Bit-Back + `0x04 MODE_CONDITIONAL_DELTA` $K(y \mid x)$)**  
 > **Endianness:** All multi-byte integers are **little-endian**. All unsigned variable-length integers (`varint_u64`) use unsigned LEB128; signed constants (`varint_s64`, `varint_s32`) use ZigZag + LEB128 (`zigzag(v) = (v << 1) ^ (v >> (W - 1))`).  
 > **Independent Verification:** Wire conformance is verified continuously by a clean-room independent Python decoder in [`tests/test_format_spec_independent_decoder.py`](../tests/test_format_spec_independent_decoder.py).
 
@@ -12,12 +12,13 @@
 Offset  Size  Field            Description
 ------  ----  ---------------  ----------------------------------------------------------
 0       4     magic            ASCII "KOL1" (0x4B, 0x4F, 0x4C, 0x31)
-4       1     version          Format version: 0x01 (v1), 0x02 (v2), or 0x03 (v3 KolVM-CL)
+4       1     version          Format version: 0x01..=0x05 (v5 adds CALL/RET/EMIT_SLICE, CL_BB_ANS, ConditionalDelta)
 5       1     mode             Archive mode:
                                  0x00 = MODE_RAW_FALLBACK (passthrough original bytes)
                                  0x01 = MODE_PROGRAM_RESIDUAL (KolVM + residual channels)
-                                 0x02 = MODE_ZSTD_FALLBACK (v2 only: raw zstd payload)
-                                 0x03 = MODE_CHUNKED_STREAM (v2 only: sequential sub-archives)
+                                 0x02 = MODE_ZSTD_FALLBACK (v2+ only: raw zstd payload)
+                                 0x03 = MODE_CHUNKED_STREAM (v2+ only: sequential sub-archives)
+                                 0x04 = MODE_CONDITIONAL_DELTA (v5 only: content-addressed K(y | x))
 6       1     lift_id          Structural channel lifting transform:
                                  0x00 = LIFT_NONE (1 single channel)
                                  0x01 = LIFT_FIXED_STRIDE (interleaved M i32 channels)
@@ -80,6 +81,9 @@ residual_codec_id     u8           Residual codec selector:
                                      0x08 = CL_ADAPTIVE_RICE_RANS (v3 closed-loop: STEP_PRED / STEP_LATENT)
                                      0x09 = CL_MULTI_CTX_RANS (v3 closed-loop: 1..=16 contexts)
                                      0x0A = CL_RANGE_DIST (v3 closed-loop: 32-bit range coder for STEP_DIST)
+                                     0x0B = VEC_RANS8 (v4+ KolVec: 8-way interleaved rANS + 64K checkpoints)
+                                     0x0C = VEC_BITPACK (v4+ KolVec: 64-elem SIMD bitpacking + 64K checkpoints)
+                                     0x0D = CL_BB_ANS (v5 closed-loop Bit-Back Variational rANS)
 prog_len              varint_u64   Byte length of KolVM / KolVM-CL bytecode for Channel c
 prog_bytes            [u8]         KolVM / KolVM-CL bytecode (len = prog_len)
 res_len               varint_u64   Byte length of encoded residual / coroutine entropy stream
@@ -140,6 +144,41 @@ Let $\hat{x}$ be the `channel_len`-byte prediction emitted by `KolVM` (zero-padd
 * `0x2C STEP_LATENT rd, r_pred, r_ctx`: bijective latent coroutine step; yields `(pred, ctx)` to host entropy decoder, returns `true_z` in `rd` without emitting bytes (program emits reconstructed output via `EMIT_*`, followed by optional sparse exception overlay $E_{\text{exc}}$)
 * `0x2D STEP_DIST rd, r_ptr, r_len`: universal discrete distribution coroutine step; decodes symbol from `mem[r_ptr .. r_ptr + r_len]` (`(sym << 32) | freq`), emits `sym` as `u8` if `sym in 0..256`, returns `sym` in `rd`
 * `0x2E BIT_LEN rd, ra`: unsigned bit-length `64 - (ra as u64).leading_zeros()` (`0` for `0`, `1..=64` otherwise)
+
+### Archive v4 `KolVec` Block-Vector SIMD ISA & 64K State Checkpoints (`version == 0x04`, `#![forbid(unsafe_code)]`, Zero FPU)
+* **Vector Register File:** 8 vector registers `v0..v7` of 64 × `i64` lanes (`VEC_LEN = 64`), plus 16 scalar registers `r0..r15` (with `r8..r15` holding causal checkpoint carry state).
+* **Vector Opcodes (`0x30..=0x3B` + shared `0x00 HALT` & `0x01 LOAD_IMM`):**
+  * `0x30 VLOAD_IOTA vd, r_base, r_step`: `vd[j] = r[base] + (global_offset + j) * r[step]`
+  * `0x31 VBROADCAST vd, r_val`: broadcast `r[val]` to all 64 lanes
+  * `0x32 VADD` / `0x33 VSUB` / `0x34 VMUL`: 64-lane wrapping add / sub / mul
+  * `0x35 VSHIFT vd, va, mode_amt`: 64-lane shift (`mode = mode_amt >> 6`: `0=SHL`, `1=SHR_S`, `2=SHR_U`; `amt = mode_amt & 63`)
+  * `0x36 VBITOP vd, va, vb, mode`: 64-lane bitwise op (`0=XOR`, `1=AND`, `2=OR`)
+  * `0x37 VFIR vd, flags`: fused vectorized filter (`flags=0`: Delta-1 + `VSTEP_PRED`; `flags=1`: Delta-2 + `VSTEP_PRED`; `flags=2`: cross-channel fixed-point FIR dot product; `flags=3`: causal Q12 AR($p$) + `VSTEP_PRED`)
+  * `0x38 VREAD_CH vd, ch_idx, ch_width`: bulk 64-element read from already-decoded prior channel `ch_idx`
+  * `0x39 VSTEP_PRED vd_true, v_pred`: decode 64 residuals, SIMD-add `v_pred + res`, write `cnt` elements to output
+  * `0x3A VSTEP_LATENT_F64 vd_latent, v_pred, r_mul, r_div, r_off`: 64-lane zero-FPU deterministic integer-to-IEEE-754 binary64 lattice reconstruction (`(r_mul * z + r_off) / r_div` round-to-nearest-even; `v_pred = 0xFF` enables fused Delta-1 latent carry in `r8`)
+  * `0x3B VLOOP_END rel_i32`: advance `block_off += min(64, rem)`; branch back if `block_off < chunk_elems`
+* **Checkpointed Vector Residual Codecs (`0x0B VEC_RANS8`, `0x0C VEC_BITPACK`):**
+  * Header: `ckpt_block_elems: varint_u64` (default `65_536`), `num_ckpts: varint_u64`, followed by `num_ckpts` entries `(chunk_byte_len: varint_u64, carry_len: u8, carry: [varint_s64; carry_len])`, followed by `num_ckpts` independent checkpoint chunk payloads (enabling multi-core parallel decompression AND $O(1)$ random-access row slicing).
+  * `0x0B VEC_RANS8` chunk: `flags: u8` (`bit0 = has_exc`), compact rANS frequency table, `8 × u32 LE` initial states (`>= RANS_L`), `stream_len: varint_u64`, `stream_bytes`, optional `esc_len` + `escapes` (`elem_width > 1`), optional sparse exception overlay. All 8 states MUST end at `RANS_L` with 0 unread bytes.
+  * `0x0C VEC_BITPACK` chunk: `flags: u8` (`bit0 = has_exc`), sequence of `(bw: u8, packed_zigzag_bits)` per 64-element block (unused trailing bits MUST be `0`), optional sparse exception overlay.
+
+### Archive v5 Extensions (`version == 0x05`, Zero Heap, `#![forbid(unsafe_code)]`, Zero FPU)
+* **Bounded Subroutines & Executable Grammar Opcodes (`0x40..=0x43`, fixed call stack `CALL_STACK_DEPTH = 16`):**
+  * `0x40 CALL rel_i32`: push return `pc` onto fixed `[usize; 16]` call stack (`Err(VmError::CallStackOverflow)` if depth == 16), jump to `pc + rel_i32` (`Err(VmError::JumpOutOfBounds)` if OOB).
+  * `0x41 RET`: pop return `pc` from fixed call stack (`Err(VmError::CallStackUnderflow)` if empty) and resume execution.
+  * `0x42 EMIT_SLICE len: varint_u64, bytes: [u8; len]`: emit literal byte slice directly to channel output in 1 instruction (fuel-metered by slice length + bounded by `target_output_bytes`).
+  * `0x43 EMIT_MEM_BYTES r_ptr, r_len`: emit `r_len` bytes packed as 8 LE bytes per scratchpad `i64` word starting at `mem[r_ptr]` (bounds-checked against `scratch_words` and `target_output_bytes`).
+* **Codec `0x0D CL_BB_ANS` (Bijective LIFO Bit-Back Variational rANS, `version == 0x05`):**
+  * Wire payload: `flags: u8` (`bits 0..=3 = scale_shift`, `bit4 = direct_k`, `bit5 = disable_bitback`, `bits 6..=7` MUST be `0`), `num_params: varint_u64` (`1..=64`), `block_elems: varint_u64`, `prior_scale: varint_u64` (`1..=2048`), `post_scale: varint_u64` (`1..=2048`), `post_prog_len: varint_u64`, `post_prog: [u8; post_prog_len]`, 16-symbol compact Rice quotient frequency table (`16` entries summing to `4096`), `init_pad_bytes: varint_u64`, `init_state: u32 LE` (`>= 1 << 23`), followed by reversed LIFO rANS byte stack.
+  * Bijective `DiscreteLaplace(center, scale)` uses exact geometric quotient tags `0..=10` + escape tag `11` followed by **bijective base-15** nibbles (`0..=14` = digits `1..=15`, terminated by `15`).
+  * Block decode loop (`b = 0..B`): (1) pop `num_params` parameters `theta` from LIFO stack under `DiscreteLaplace(0, prior_scale)` into `mem[0..num_params]`; (2) execute `pred_prog` with `BbStepDecoder` popping block residuals from the SAME LIFO stack; (3) if `disable_bitback == 0 && b + 1 < B`, run deterministic `post_prog` on decoded block to compute `(mu_q, sigma_q)` and push `theta` BACK onto the LIFO stack under `DiscreteLaplace(mu_q, sigma_q)` (recovering `H(q(theta | x_b))` bits for block `b + 1`). Final state MUST equal `RANS_L` (`1 << 23`) with zero unread bytes.
+* **Mode `0x04 MODE_CONDITIONAL_DELTA` (Content-Addressed Conditional Kolmogorov Archive $K(y \mid x)$, `version == 0x05`):**
+  * Immediately after byte 52 (before the v3/v5 tier extension and channel blocks) sits the **Conditional Base Header**:
+    * `base_sha256: [u8; 32]` (cryptographic SHA-256 of required external base file $x$)
+    * `base_size: u64 LE` (exact byte length of external base file $x$)
+    * `base_flags: u8` (`0` = single raw base channel `ch[0]`; `1` = `num_base_ch: u8` + `base_widths: [u8; num_base_ch]` fixed-stride pre-lifted base channels `ch[0..num_base_ch]`)
+  * Decoders MUST verify `base_x` is provided (`Err(ArchiveError::BaseRequired)` if missing), `base_x.len() == base_size` and `SHA-256(base_x) == base_sha256` (`Err(ArchiveError::BaseChecksumMismatch)` otherwise), pre-load base channel(s) at `ch[0..K]`, and decode target channel(s) `y` at indices `K..K+M` (giving `y`'s `KolVM` / `KolVM-CL` programs full `READ_CH_*` access to `x`!).
 
 ---
 

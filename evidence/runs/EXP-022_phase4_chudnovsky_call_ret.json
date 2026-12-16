@@ -1,0 +1,46 @@
+{
+  "experiment": "EXP-022",
+  "title": "Axis A Levin-Kt Follow-Up: Sub-Quadratic Binary-Splitting Chudnovsky via CALL/RET Subroutines",
+  "axis": "Axis A (ISA Expressiveness Upper Bound \u2014 strictly outside python/kol/)",
+  "timestamp_utc": "2026-12-16T10:59:50Z",
+  "dataset": "t1_pi_ascii_50k.txt",
+  "raw_bytes": 50000,
+  "sha256": "5c45a0a0d475ca9dcaceb9ab8a22e5a452a4d44dd64a47b230e476ba92aceffb",
+  "sha256_verified": true,
+  "chudnovsky_bs_v5": {
+    "version": 5,
+    "algorithm": "2-Half Binary-Splitting Chudnovsky + Recursive Karatsuba (Base-2^60 MUL_HI_U) + Karp-Markstein Newton + Zero-Division Recursive Decimal Emit",
+    "subroutines_used": 13,
+    "prog_bytes": 6446,
+    "archive_bytes": 6510,
+    "residual_bytes": 0,
+    "codec": "EXACT_ZERO",
+    "ratio": 7.68,
+    "fuel_used_ops": 589295751,
+    "compute_tier": 2,
+    "scratch_words": 25000,
+    "scratch_kib": 195.3,
+    "native_decompress_ms": 9732.17,
+    "pack_bench_decompress_ms": 11365.69,
+    "effective_vm_mops_per_s": 60.55,
+    "wasm32_decompress_ms": 9443.4,
+    "wasm32_sha256_verified": true,
+    "wasm32_fuel_exact_match": true
+  },
+  "phase2_machin_baseline_exp016c": {
+    "version": 3,
+    "algorithm": "O(N^2) Machin arctan(1/5) - arctan(1/239) (Base-10^9, zero CALL/RET)",
+    "archive_bytes": 321,
+    "fuel_used_ops": 1460000000,
+    "compute_tier": 2,
+    "native_decompress_ms": 25500.0,
+    "wasm32_decompress_ms": 30300.0
+  },
+  "levin_kt_comparison": {
+    "ops_reduction_vs_machin": 2.48,
+    "native_speedup_vs_machin": 2.62,
+    "hit_tier1_52_2m_cap": false,
+    "honest_assessment": "Sub-quadratic Binary-Splitting Chudnovsky via CALL/RET subroutines cuts scalar VM ops by 2.48x (589,295,751 ops vs 1.46B Machin) and native runtime by 2.62x (9.73 s vs 25.5 s) with 0 residual bytes and <=200 KiB RAM. Honest empirical Levin-Kt boundary: full sub-quadratic bignum Karatsuba + BS + Newton + decimal emit in scalar KolVM bytecode requires 6446 B bytecode and 589.3M ops (still Tier 2 rather than the optimistic <500 B / <=52.2M Tier-1 aspirational target), proving a sharp Kolmogorov-vs-Levin-Kt Pareto trade-off between tiny O(N^2) programs (321 B, 25.5 s) and larger sub-quadratic CALL/RET programs (6510 B, 9.73 s).",
+    "wasm32_speedup_vs_machin": 3.21
+  }
+}

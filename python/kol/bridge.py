@@ -398,5 +398,148 @@ def pack_file(
         return json.loads(proc.stdout.strip())
 
 
+def pack_bbans(
+    in_path: Path,
+    out_kol_path: Path,
+    elem_width: int,
+    num_params: int,
+    block_elems: int,
+    prior_scale: int,
+    post_scale: int,
+    pred_prog: bytes,
+    post_prog: bytes,
+    scale_shift: int = 0,
+    compute_tier: int = 0,
+    scratch_words: int = 4096,
+    disable_bitback: bool = False,
+) -> dict:
+    """Invoke Rust `kol-cli pack-bbans` to encode & SHA-256 verify a `0x0D CL_BB_ANS` Archive v5."""
+    cli = find_kol_cli()
+    with tempfile.TemporaryDirectory(prefix="kol_bbans_") as tmp:
+        tmp_p = Path(tmp)
+        pred_f = tmp_p / "pred.bin"
+        post_f = tmp_p / "post.bin"
+        pred_f.write_bytes(pred_prog)
+        post_f.write_bytes(post_prog)
+        cmd = [
+            str(cli),
+            "--tier",
+            str(compute_tier),
+            "--scratch",
+            str(scratch_words),
+        ]
+        if disable_bitback:
+            cmd.append("--no-bitback")
+        cmd.extend([
+            "pack-bbans",
+            str(in_path),
+            str(out_kol_path),
+            str(elem_width),
+            str(num_params),
+            str(block_elems),
+            str(prior_scale),
+            str(post_scale),
+            str(scale_shift),
+            f"@{pred_f}",
+            f"@{post_f}",
+        ])
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        return json.loads(proc.stdout.strip())
+
+
+def pack_conditional_delta(
+    target_y_path: Path,
+    base_x_path: Path,
+    out_kol_path: Path,
+    lift_mode: str,
+    channel_specs: Sequence[tuple[int, bytes]],
+    base_widths: Optional[Sequence[int]] = None,
+    allow_zstd: bool = False,
+    schema_bytes: Optional[bytes] = None,
+    compute_tier: int = 0,
+    scratch_words: int = 4096,
+    latent_blobs: Optional[Sequence[Optional[bytes]]] = None,
+) -> dict:
+    """Invoke Rust `kol-cli pack` with `base_file=` to encode & SHA-256 verify `MODE_CONDITIONAL_DELTA` `K(y|x)`."""
+    extra = [f"base_file={base_x_path}"]
+    if base_widths is not None:
+        extra.append("base_widths=" + ",".join(str(w) for w in base_widths))
+    return pack_file(
+        in_path=target_y_path,
+        out_kol_path=out_kol_path,
+        lift_mode=lift_mode,
+        channel_specs=channel_specs,
+        version=5,
+        allow_zstd=allow_zstd,
+        extra_plan_lines=extra,
+        schema_bytes=schema_bytes,
+        compute_tier=compute_tier,
+        scratch_words=scratch_words,
+        latent_blobs=latent_blobs,
+    )
+
+
+def decompress_file(
+    kol_path: Path,
+    out_path: Path,
+    base_path: Optional[Path] = None,
+    max_output_bytes: Optional[int] = None,
+) -> str:
+    """Invoke Rust `kol-cli decompress` (supporting `--base` for Conditional Delta `K(y|x)`)."""
+    cli = find_kol_cli()
+    cmd = [str(cli)]
+    if base_path is not None:
+        cmd.extend(["--base", str(base_path)])
+    if max_output_bytes is not None:
+        cmd.extend(["--max-output", str(max_output_bytes)])
+    cmd.extend(["decompress", str(kol_path), str(out_path)])
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    return proc.stdout.strip()
+
+
+def pushdown_query(
+    kol_path: Path,
+    channel: int = 0,
+    k_sigma: float = 5.0,
+    max_anomalies: int = 64,
+) -> dict:
+    """Run zero-decompression analytical pushdown query (`SUM`/`AVG`/`MIN`/`MAX` + residual anomalies)."""
+    cli = find_kol_cli()
+    cmd = [
+        str(cli),
+        "query",
+        str(kol_path),
+        str(channel),
+        str(int(round(k_sigma * 1000))),
+        str(max_anomalies),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    return json.loads(proc.stdout.strip())
+
+
+def pushdown_point(kol_path: Path, channel: int, index: int) -> dict:
+    """Run `O(1)` checkpointed point lookup (`SELECT ch[index]`)."""
+    cli = find_kol_cli()
+    proc = subprocess.run(
+        [str(cli), "point", str(kol_path), str(channel), str(index)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(proc.stdout.strip())
+
+
+def decode_progressive(kol_path: Path, residual_pct: int, out_path: Path) -> dict:
+    """Run Kolmogorov Progressive Decoding (`0` = program-only structural preview, `100` = SHA-256 exact)."""
+    cli = find_kol_cli()
+    proc = subprocess.run(
+        [str(cli), "progressive", str(kol_path), str(residual_pct), str(out_path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(proc.stdout.strip())
+
+
 def kol_cli_binary_size() -> int:
     return os.path.getsize(find_kol_cli())

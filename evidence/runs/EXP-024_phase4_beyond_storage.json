@@ -1,0 +1,309 @@
+{
+  "experiment": "EXP-024",
+  "title": "Phase 4.3 Beyond-Storage Capabilities (Pushdown Queries, Progressive Streaming, Conditional Delta K(y|x))",
+  "timestamp_utc": "2026-12-16T10:58:52Z",
+  "part1_pushdown_queries": {
+    "sparse_patch_fastpath": {
+      "raw_bytes": 200000,
+      "archive_bytes": 139,
+      "codecs": "SPARSE_RLE_PATCH",
+      "fast_path": true,
+      "count": 50000,
+      "sum_exact_match": true,
+      "min_exact_match": true,
+      "max_exact_match": true,
+      "injected_anomalies": 12,
+      "detected_anomalies": 12,
+      "precision_recall_exact": true,
+      "query_ms": 13.818,
+      "full_decompress_ms": 4.253
+    },
+    "closed_loop_streaming_tap": {
+      "raw_bytes": 65536,
+      "archive_bytes": 7696,
+      "codecs": "SPLIT_ESCAPE_RANS",
+      "count": 16384,
+      "sum_exact_match": true,
+      "min_exact_match": true,
+      "max_exact_match": true,
+      "injected_anomalies": 6,
+      "recalled_anomalies": 6,
+      "total_flagged_events": 6,
+      "query_ms": 17.559
+    },
+    "o1_checkpoint_point_lookup_16mib": {
+      "raw_bytes": 16777216,
+      "archive_bytes": 46451,
+      "codecs": "VEC_RANS8",
+      "checkpoint_elems": 65536,
+      "total_ckpts": 64,
+      "ckpts_decoded_per_query": 1,
+      "full_16mib_decompress_ms": 167.147,
+      "avg_rust_point_lookup_ms": 0.8509,
+      "speedup_vs_full_decode": 196.42,
+      "lookups": [
+        {
+          "index": 0,
+          "value": 100000,
+          "exact_match": true,
+          "ckpts_decoded": 1,
+          "total_ckpts": 64,
+          "rust_lookup_ms": 0.9443,
+          "wall_ms": 20.377
+        },
+        {
+          "index": 500000,
+          "value": 3600062,
+          "exact_match": true,
+          "ckpts_decoded": 1,
+          "total_ckpts": 64,
+          "rust_lookup_ms": 0.8182,
+          "wall_ms": 12.222
+        },
+        {
+          "index": 2097152,
+          "value": 14780076,
+          "exact_match": true,
+          "ckpts_decoded": 1,
+          "total_ckpts": 64,
+          "rust_lookup_ms": 0.82,
+          "wall_ms": 13.46
+        },
+        {
+          "index": 3999999,
+          "value": 28100003,
+          "exact_match": true,
+          "ckpts_decoded": 1,
+          "total_ckpts": 64,
+          "rust_lookup_ms": 0.8213,
+          "wall_ms": 12.668
+        }
+      ]
+    }
+  },
+  "part2_progressive_streaming": {
+    "sparse_fault_telemetry_i32": {
+      "raw_bytes": 65536,
+      "archive_bytes": 1268,
+      "prog_bytes": 31,
+      "residual_bytes": 1176,
+      "codecs": "SPLIT_ESCAPE_RANS",
+      "stage0_preview_bytes": 83,
+      "stage0_bandwidth_gain_vs_raw": 789.6,
+      "stages": [
+        {
+          "residual_pct": 0,
+          "bytes_needed": 83,
+          "rmse": 72.5121,
+          "psnr_db": 54.33,
+          "exact_elems_pct": 97.56,
+          "sha256_exact": false,
+          "decode_ms": 14.146
+        },
+        {
+          "residual_pct": 10,
+          "bytes_needed": 83,
+          "rmse": 38.9559,
+          "psnr_db": 59.73,
+          "exact_elems_pct": 97.57,
+          "sha256_exact": false,
+          "decode_ms": 14.411
+        },
+        {
+          "residual_pct": 25,
+          "bytes_needed": 83,
+          "rmse": 10.9644,
+          "psnr_db": 70.74,
+          "exact_elems_pct": 97.6,
+          "sha256_exact": false,
+          "decode_ms": 14.829
+        },
+        {
+          "residual_pct": 50,
+          "bytes_needed": 83,
+          "rmse": 2.6938,
+          "psnr_db": 82.93,
+          "exact_elems_pct": 97.67,
+          "sha256_exact": false,
+          "decode_ms": 14.347
+        },
+        {
+          "residual_pct": 75,
+          "bytes_needed": 83,
+          "rmse": 0.2892,
+          "psnr_db": 102.32,
+          "exact_elems_pct": 98.19,
+          "sha256_exact": false,
+          "decode_ms": 18.635
+        },
+        {
+          "residual_pct": 100,
+          "bytes_needed": 83,
+          "rmse": 0.0,
+          "psnr_db": null,
+          "exact_elems_pct": 100.0,
+          "sha256_exact": true,
+          "decode_ms": 16.02
+        }
+      ]
+    },
+    "harmonic_oscillator_i32": {
+      "raw_bytes": 65536,
+      "archive_bytes": 16116,
+      "prog_bytes": 82,
+      "residual_bytes": 15973,
+      "codecs": "SPLIT_ESCAPE_RANS",
+      "stage0_preview_bytes": 134,
+      "stage0_bandwidth_gain_vs_raw": 489.1,
+      "stages": [
+        {
+          "residual_pct": 0,
+          "bytes_needed": 134,
+          "rmse": 45.3084,
+          "psnr_db": 39.21,
+          "exact_elems_pct": 0.91,
+          "sha256_exact": false,
+          "decode_ms": 19.701
+        },
+        {
+          "residual_pct": 10,
+          "bytes_needed": 134,
+          "rmse": 44.3476,
+          "psnr_db": 39.39,
+          "exact_elems_pct": 0.93,
+          "sha256_exact": false,
+          "decode_ms": 19.036
+        },
+        {
+          "residual_pct": 25,
+          "bytes_needed": 134,
+          "rmse": 31.0434,
+          "psnr_db": 42.49,
+          "exact_elems_pct": 1.72,
+          "sha256_exact": false,
+          "decode_ms": 19.87
+        },
+        {
+          "residual_pct": 50,
+          "bytes_needed": 134,
+          "rmse": 8.5447,
+          "psnr_db": 53.7,
+          "exact_elems_pct": 6.41,
+          "sha256_exact": false,
+          "decode_ms": 17.9
+        },
+        {
+          "residual_pct": 75,
+          "bytes_needed": 134,
+          "rmse": 1.8661,
+          "psnr_db": 66.91,
+          "exact_elems_pct": 24.74,
+          "sha256_exact": false,
+          "decode_ms": 18.355
+        },
+        {
+          "residual_pct": 100,
+          "bytes_needed": 134,
+          "rmse": 0.0,
+          "psnr_db": null,
+          "exact_elems_pct": 100.0,
+          "sha256_exact": true,
+          "decode_ms": 19.167
+        }
+      ]
+    }
+  },
+  "part3_conditional_delta": {
+    "workloads": [
+      {
+        "dataset": "lora_ckpt_i16",
+        "raw_bytes": 131072,
+        "elem_width": 2,
+        "kol_delta_bytes": 92281,
+        "prog_bytes": 60,
+        "residual_bytes": 92118,
+        "chosen_model": "cond_affine",
+        "law_desc": "y[i] = (4151*x[i] + -4444) // 4096 (w=2)",
+        "codecs": "SPLIT_ESCAPE_RANS",
+        "ratio": 1.42,
+        "zstd_19": 123798,
+        "zstd_19_patch_from": 123804,
+        "bsdiff_proxy": 100231,
+        "best_ext": 100231,
+        "vs_zstd_patch_from": 1.34,
+        "vs_best_ext": 1.09,
+        "decompress_ms": 39.013,
+        "sha256": "19dd9ac9f5debc5c94b04ee12803ebdd53eed289c5aaae20e99b21bd0ec78f9c",
+        "sha256_verified": true
+      },
+      {
+        "dataset": "satellite_grid_i32",
+        "raw_bytes": 131072,
+        "elem_width": 4,
+        "kol_delta_bytes": 36620,
+        "prog_bytes": 113,
+        "residual_bytes": 36404,
+        "chosen_model": "cond_cl_ar_diff",
+        "law_desc": "y[i] = (4217*x[i]+-3363016)//4096 + (850*err[i-1])>>10 (KolVM-CL, w=4)",
+        "codecs": "CL_ADAPTIVE_RICE_RANS",
+        "ratio": 3.58,
+        "zstd_19": 54053,
+        "zstd_19_patch_from": 50530,
+        "bsdiff_proxy": 55988,
+        "best_ext": 50530,
+        "vs_zstd_patch_from": 1.38,
+        "vs_best_ext": 1.38,
+        "decompress_ms": 42.241,
+        "sha256": "8f503d784dab8ff98a6cf49a57e4a1f069bcef7f68a2df859126969d0452ce8c",
+        "sha256_verified": true
+      },
+      {
+        "dataset": "sensor_recal_nl_i32",
+        "raw_bytes": 131072,
+        "elem_width": 4,
+        "kol_delta_bytes": 30390,
+        "prog_bytes": 80,
+        "residual_bytes": 30207,
+        "chosen_model": "cond_quadratic",
+        "law_desc": "y[i] = (3*x^2 + 70779*x + -7830700) // 65536 (w=4)",
+        "codecs": "SPLIT_ESCAPE_RANS",
+        "ratio": 4.31,
+        "zstd_19": 75481,
+        "zstd_19_patch_from": 71940,
+        "bsdiff_proxy": 57768,
+        "best_ext": 57768,
+        "vs_zstd_patch_from": 2.37,
+        "vs_best_ext": 1.9,
+        "decompress_ms": 34.765,
+        "sha256": "9a592cd4652c4c04be44d0a26142ea8be8856ae64a14cfee82360f246305a9e0",
+        "sha256_verified": true
+      },
+      {
+        "dataset": "genomics_ref_u8",
+        "raw_bytes": 32768,
+        "elem_width": 1,
+        "kol_delta_bytes": 342,
+        "prog_bytes": 29,
+        "residual_bytes": 211,
+        "chosen_model": "cond_identity",
+        "law_desc": "y[i] = x[i] (w=1)",
+        "codecs": "SPLIT_ESCAPE_RANS",
+        "ratio": 95.81,
+        "zstd_19": 8289,
+        "zstd_19_patch_from": 230,
+        "bsdiff_proxy": 372,
+        "best_ext": 230,
+        "vs_zstd_patch_from": 0.67,
+        "vs_best_ext": 0.67,
+        "decompress_ms": 52.522,
+        "sha256": "be2d020d78fe0975301c0c53f867afc4000506ef4737dd23f301f90604c7621a",
+        "sha256_verified": true
+      }
+    ],
+    "cryptographic_base_traps": {
+      "missing_base_rejected_with_BaseRequired": true,
+      "tampered_1bit_base_rejected_with_BaseChecksumMismatch": true
+    },
+    "geo_mean_vs_zstd_patch_from": 1.309
+  }
+}

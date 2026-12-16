@@ -19,6 +19,7 @@ from scipy.optimize import minimize
 
 from kol.bridge import eval_channel_bytes, predict_channel_bytes
 from kol.kollang import compile_kollang, extract_theta_spec
+from kol.soft_vm import soft_optimize_kollang_theta
 
 _DTYPE_FOR_WIDTH = {1: np.uint8, 2: "<i2", 4: "<i4", 8: "<i8"}
 
@@ -70,6 +71,37 @@ def polish_kollang_theta(
     # Round initial integer slots cleanly
     for pos in int_positions:
         active_cur[pos] = float(int(round(active_cur[pos])))
+
+    # Phase 3 Track 3A: Try differentiable Soft-KolVM relaxation FIRST (optimizes 2..500 continuous
+    # & relaxed integer parameters in milliseconds with exact analytic MDL entropy gradients!).
+    try:
+        full_target = np.frombuffer(ch_bytes, dtype=dtype).astype(np.float64)
+        prior_arrs_soft: list[np.ndarray] = []
+        for k, pb in enumerate(prior_bytes):
+            pw = (
+                int(prior_widths[k])
+                if (prior_widths is not None and k < len(prior_widths))
+                else (len(pb) // n_elems if (n_elems > 0 and len(pb) % n_elems == 0 and (len(pb) // n_elems) in (1, 2, 4, 8)) else elem_width)
+            )
+            p_dt = _DTYPE_FOR_WIDTH.get(pw, np.uint8)
+            prior_arrs_soft.append(np.frombuffer(pb, dtype=p_dt).astype(np.float64))
+        soft_res = soft_optimize_kollang_theta(
+            source,
+            full_target,
+            prior_arrays=prior_arrs_soft,
+            steps=100,
+        )
+        if soft_res is not None and soft_res.ok and soft_res.final_loss < soft_res.initial_loss:
+            cand_active = np.array([soft_res.theta_opt[k] for k in indices], dtype=np.float64)
+            for pos in int_positions:
+                cand_active[pos] = float(int(round(cand_active[pos])))
+            # Verify against real Rust KolVM before accepting Soft-KolVM warm-start
+            h0 = min(n_elems, 4096)
+            obj0, _ = make_objective(h0)
+            if obj0(cand_active) < obj0(active_cur):
+                active_cur = cand_active
+    except Exception:
+        pass
 
     def make_objective(horizon_elems: int):
         sub_len = horizon_elems * elem_width

@@ -16,7 +16,7 @@ from kol.llm_backend import LLMResponseBlockedError, SynthesizerBackend
 from kol.microscope import profile_channel, run_10_instrument_panel
 from kol.polisher import polish_kollang_theta
 
-PROMPT_VERSION = "v2.0"
+PROMPT_VERSION = "v3.0"
 _DTYPE_FOR_WIDTH = {1: np.uint8, 2: "<i2", 4: "<i4", 8: "<i8"}
 
 SYSTEM_PROMPT = """You are the Offline Algorithmic Detective inside The Kolmogorov File Compressor.
@@ -140,6 +140,28 @@ def _error_microscope_summary(
         ]
     if worst_window is not None:
         out["worst_64_window"] = worst_window
+
+    # Phase 3 Track 3A: Residual-Feedback 10-Instrument Mathematical Diagnostic Panel on r^(k) = x - x_hat^(k)!
+    # Feeds WHT, Berlekamp-Massey, Matrix Pencil, Diff-GCD/LLL, Wrap-Jumps, Bit-Plane MI & Volatility Contrast
+    # of the *residual* back to the LLM rather than raw samples.
+    if diff.size >= 32 and std > 1e-6:
+        try:
+            res_panel = run_10_instrument_panel(diff, elem_width=elem_width)
+            out["residual_10_instrument_panel"] = {
+                "wht_peak_snr": res_panel["inst3_wht_bitwise"]["wht_peak_snr"],
+                "best_shift_xor_k": res_panel["inst3_wht_bitwise"]["best_shift_xor_k"],
+                "best_shift_xor_ratio": res_panel["inst3_wht_bitwise"]["best_shift_xor_ratio"],
+                "bm_f2_complexity": res_panel["inst4_berlekamp_massey"]["f2_lsb"]["linear_complexity"],
+                "bm_z32_order": res_panel["inst4_berlekamp_massey"]["z32_order"],
+                "matrix_pencil_poles": res_panel["inst5_matrix_pencil_poles"][:2],
+                "diff_gcd": res_panel["inst6_lll_gcd_lattice"]["diff_gcd"],
+                "wrap_step": res_panel["inst9_wrap_jumps"]["dominant_step"],
+                "wrap_modulus": res_panel["inst9_wrap_jumps"]["wrap_modulus"],
+                "bit_active_count": res_panel["inst8_bit_byte_plane_mi"]["active_bit_count"],
+                "local_volatility_contrast": res_panel["inst10_changepoints_volatility"]["local_volatility_contrast"],
+            }
+        except Exception:
+            pass
     return out
 
 

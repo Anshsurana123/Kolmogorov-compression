@@ -3,67 +3,90 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kolmogorov X-Ray — Zero-AI WebAssembly Decompressor (v0.2)</title>
+  <title>Kolmogorov X-Ray v2.0 — Empirical Structure Function Explorer</title>
   <style>
     :root {
-      --bg: #0b0f17; --panel: #131a26; --panel-2: #192233; --border: #263248;
-      --text: #e6edf7; --muted: #8fa1bc; --accent: #4f9cff; --ok: #2ecc71;
-      --warn: #f59f00; --danger: #ff5c5c; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --bg: #080c14; --panel: #101724; --panel-2: #162033; --border: #24324a;
+      --text: #e8eef9; --muted: #8fa3c0; --accent: #4fa3ff; --cyan: #22d3ee;
+      --ok: #2ecc71; --warn: #f59f00; --danger: #ff5c6c; --purple: #a78bfa;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
-    header { padding: 18px 28px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; background: linear-gradient(180deg, #101724, #0b0f17); }
-    h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
-    .sub { color: var(--muted); font-size: 0.86rem; margin-top: 2px; }
-    .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-    .pill { font-family: var(--mono); font-size: 0.76rem; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--ok); }
-    select { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 5px 9px; font-family: var(--mono); font-size: 0.78rem; cursor: pointer; }
-    main { max-width: 1260px; margin: 0 auto; padding: 22px 24px 48px; display: grid; grid-template-columns: 350px 1fr; gap: 20px; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--text); line-height: 1.48; }
+    header { padding: 16px 26px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; background: linear-gradient(180deg, #111a2c, #080c14); }
+    h1 { margin: 0; font-size: 1.28rem; letter-spacing: -0.02em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .ver-tag { font-family: var(--mono); font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; background: rgba(79,163,255,0.16); color: var(--accent); border: 1px solid rgba(79,163,255,0.35); }
+    .sub { color: var(--muted); font-size: 0.84rem; margin-top: 3px; max-width: 760px; }
+    .controls { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
+    .pill { font-family: var(--mono); font-size: 0.74rem; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--ok); }
+    select, input[type="range"] { accent-color: var(--accent); }
+    select { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 5px 9px; font-family: var(--mono); font-size: 0.76rem; cursor: pointer; }
+    main { max-width: 1360px; margin: 0 auto; padding: 20px 22px 52px; display: grid; grid-template-columns: 350px 1fr; gap: 18px; }
     main > section { min-width: 0; }
-    @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; min-width: 0; }
-    .card h2 { margin: 0 0 12px; font-size: 0.92rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-    .preset-btn { width: 100%; text-align: left; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; cursor: pointer; transition: border-color .15s, background .15s; font-size: 0.84rem; }
-    .preset-btn:hover { border-color: var(--accent); background: #1d2940; }
+    @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 15px 17px; min-width: 0; }
+    .card h2 { margin: 0 0 11px; font-size: 0.84rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .subcard { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 13px 14px; margin-bottom: 14px; }
+    .subcard-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+    .preset-btn { width: 100%; text-align: left; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; margin-bottom: 7px; cursor: pointer; transition: border-color .15s, background .15s; font-size: 0.81rem; }
+    .preset-btn:hover { border-color: var(--accent); background: #1c2a44; }
+    .preset-btn.active { border-color: var(--cyan); background: #152b3f; }
+    .preset-btn.v2 { border-left: 3px solid var(--cyan); }
     .preset-btn.attack { border-color: #5c242b; background: #241318; color: #ffb3b3; }
     .preset-btn.attack:hover { border-color: var(--danger); background: #33161d; }
     .preset-title { display: block; font-weight: 700; }
-    .preset-meta { display: block; font-family: var(--mono); font-size: 0.73rem; color: var(--muted); margin-top: 3px; }
-    .dropzone { border: 2px dashed var(--border); border-radius: 10px; padding: 16px; text-align: center; color: var(--muted); font-size: 0.84rem; margin-top: 10px; cursor: pointer; }
+    .preset-meta { display: block; font-family: var(--mono); font-size: 0.71rem; color: var(--muted); margin-top: 2px; }
+    .dropzone { border: 2px dashed var(--border); border-radius: 10px; padding: 14px; text-align: center; color: var(--muted); font-size: 0.81rem; margin-top: 10px; cursor: pointer; }
     .dropzone.drag { border-color: var(--accent); color: var(--text); background: #162238; }
-    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
     @media (max-width: 720px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
-    .kpi { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
-    .kpi-label { font-size: 0.73rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
-    .kpi-val { font-family: var(--mono); font-size: 1.15rem; font-weight: 700; margin-top: 4px; }
-    .status-banner { padding: 12px 14px; border-radius: 10px; font-family: var(--mono); font-size: 0.82rem; margin-bottom: 16px; border: 1px solid var(--border); word-break: break-word; }
-    .status-ok { background: #0e291d; border-color: #1f6b44; color: #7ef0ae; }
+    .kpi { background: var(--panel-2); border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; }
+    .kpi-label { font-size: 0.71rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .kpi-val { font-family: var(--mono); font-size: 1.08rem; font-weight: 700; margin-top: 3px; }
+    .status-banner { padding: 11px 13px; border-radius: 9px; font-family: var(--mono); font-size: 0.8rem; margin-bottom: 14px; border: 1px solid var(--border); word-break: break-word; }
+    .status-ok { background: #0d291c; border-color: #1f6b44; color: #7ef0ae; }
     .status-trap { background: #2d1216; border-color: #8c2633; color: #ff8e99; }
-    .bar-wrap { height: 22px; background: #0d131e; border-radius: 6px; overflow: hidden; display: flex; border: 1px solid var(--border); margin: 8px 0 6px; }
-    .bar-hdr { background: #6c7a96; } .bar-prog { background: #4f9cff; } .bar-res { background: #2ecc71; }
-    .legend { display: flex; gap: 16px; font-size: 0.77rem; color: var(--muted); font-family: var(--mono); flex-wrap: wrap; }
-    table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 0.78rem; margin-top: 10px; }
-    th, td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+    .bar-wrap { height: 20px; background: #0a0f18; border-radius: 6px; overflow: hidden; display: flex; border: 1px solid var(--border); margin: 7px 0 6px; }
+    .bar-hdr { background: #6c7a96; } .bar-prog { background: #4fa3ff; } .bar-res { background: #2ecc71; }
+    .legend { display: flex; gap: 14px; font-size: 0.75rem; color: var(--muted); font-family: var(--mono); flex-wrap: wrap; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+    @media (max-width: 960px) { .grid-2 { grid-template-columns: 1fr; } }
+    table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 0.75rem; margin-top: 8px; }
+    th, td { padding: 6px 7px; border-bottom: 1px solid var(--border); text-align: left; }
     th { color: var(--muted); font-weight: 600; }
-    .split-pre { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    .split-pre > div { min-width: 0; }
-    @media (max-width: 900px) { .split-pre { grid-template-columns: 1fr; } }
-    pre { background: #0a0e16; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-family: var(--mono); font-size: 0.75rem; overflow-x: auto; max-height: 280px; margin: 8px 0 0; color: #c7d7f2; white-space: pre-wrap; overflow-wrap: anywhere; }
-    .dl-btn { background: var(--accent); color: #051124; border: none; border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer; font-size: 0.83rem; }
-    .dl-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    pre { background: #090d14; border: 1px solid var(--border); border-radius: 8px; padding: 11px; font-family: var(--mono); font-size: 0.73rem; overflow-x: auto; max-height: 250px; margin: 7px 0 0; color: #c7d7f2; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .btn { background: var(--accent); color: #051124; border: none; border-radius: 7px; padding: 7px 12px; font-weight: 700; cursor: pointer; font-size: 0.79rem; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-sm { background: #1e2d48; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-family: var(--mono); font-size: 0.72rem; cursor: pointer; }
+    .btn-sm:hover, .btn-sm.active { border-color: var(--cyan); color: var(--cyan); }
+    .badge { display: inline-block; font-family: var(--mono); font-size: 0.7rem; padding: 2px 7px; border-radius: 5px; border: 1px solid var(--border); background: #0d1524; color: var(--cyan); }
+    .badge-warn { color: var(--warn); border-color: rgba(245,159,0,0.4); }
+    .badge-ok { color: var(--ok); border-color: rgba(46,204,113,0.4); }
+    .svg-box { width: 100%; height: 210px; background: #090d14; border: 1px solid var(--border); border-radius: 8px; display: block; }
+    .canvas-box { width: 100%; height: 150px; background: #090d14; border: 1px solid var(--border); border-radius: 8px; display: block; margin-top: 8px; }
+    .slider-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0; font-family: var(--mono); font-size: 0.77rem; }
+    .mini-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+    .mini-stat { background: #0c121e; border: 1px solid var(--border); border-radius: 7px; padding: 7px 9px; font-family: var(--mono); font-size: 0.73rem; }
+    .mini-stat b { display: block; font-size: 0.88rem; color: var(--text); margin-top: 2px; }
   </style>
 </head>
 <body>
   <header>
     <div>
-      <h1>Kolmogorov X-Ray — Zero-AI Sandboxed Decompressor (v0.2)</h1>
-      <div class="sub">100% client-side Rust <code>#![no_std]</code> WebAssembly decompressor: Layer 1 Format Lifting + Layer 2 Classical DSP (Delta/LPC+rANS) + Layer 3 Sandboxed 41-op <code>KolVM</code>. Zero AI, zero unsafe, zero backend.</div>
+      <h1>
+        Kolmogorov X-Ray — Empirical Structure Function Explorer
+        <span class="ver-tag">v2.0 · Archive v1–v5 · #![no_std] Wasm32</span>
+      </h1>
+      <div class="sub">
+        100% client-side Rust WebAssembly: <code>C_minimal</code> (&lt; 100 KiB zero-Zstd + SIMD128) &amp; <code>C_full</code> (ruzstd + Pushdown Queries + Progressive Streaming).
+        Inspect live <code>h_x(α)</code> MDL curves, <code>CALL/RET</code> Stitch grammars, <code>0x0D</code> BB-ANS bit-back, pushdown <code>|r_t| &gt; kσ</code> anomalies, and Stage 0→100 progressive decoding.
+      </div>
     </div>
     <div class="controls">
       <label class="kpi-label" for="wasmProfile">Engine:</label>
       <select id="wasmProfile">
-        <option value="kol_wasm_full.wasm" selected>C_full (v1+v2+ruzstd)</option>
-        <option value="kol_wasm.wasm">C_minimal (zero-Zstd)</option>
+        <option value="kol_wasm_full.wasm" selected>C_full (v1–v5 + ruzstd + Explorer)</option>
+        <option value="kol_wasm.wasm">C_minimal (&lt;100 KiB zero-Zstd)</option>
       </select>
       <label class="kpi-label" for="maxOutLimit">Max Out:</label>
       <select id="maxOutLimit">
@@ -77,21 +100,21 @@
 
   <main>
     <section class="card">
-      <h2>Showcase &amp; Attack Archives</h2>
+      <h2>Archive v5 Showcase &amp; Attack Suite</h2>
       <div id="presetList">Loading samples...</div>
       <div id="dropzone" class="dropzone">
-        Drop any <code>.kol</code> v1/v2 archive here (or click to choose)
+        Drop any <code>.kol</code> v1–v5 archive here (or click to browse)
         <input id="fileInput" type="file" accept=".kol" style="display:none" />
       </div>
     </section>
 
     <section class="card">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px;">
-        <h2 style="margin:0;">Live WebAssembly Execution X-Ray</h2>
-        <button id="downloadBtn" class="dl-btn" disabled>Download Restored File</button>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:11px; flex-wrap:wrap;">
+        <h2 style="margin:0;">Live WebAssembly Execution &amp; Beyond-Storage X-Ray</h2>
+        <button id="downloadBtn" class="btn" disabled>Download Restored File</button>
       </div>
 
-      <div id="statusBanner" class="status-banner">Select a preset `.kol` archive or click a Red Attack test to inspect live WebAssembly execution.</div>
+      <div id="statusBanner" class="status-banner">Initializing WebAssembly engines...</div>
 
       <div class="kpis">
         <div class="kpi"><div class="kpi-label">Compression Ratio</div><div id="kpiRatio" class="kpi-val">—</div></div>
@@ -100,8 +123,8 @@
         <div class="kpi"><div class="kpi-label">VM Fuel Steps</div><div id="kpiFuel" class="kpi-val">—</div></div>
       </div>
 
-      <div id="breakdownWrap" style="display:none; margin-bottom:16px;">
-        <div class="kpi-label">MDL Archive Byte Breakdown (Header + Bytecode + Residual)</div>
+      <div id="breakdownWrap" style="display:none; margin-bottom:14px;">
+        <div class="kpi-label">Two-Part MDL Archive Byte Breakdown (Header + Bytecode + Residual)</div>
         <div class="bar-wrap">
           <div id="barHdr" class="bar-hdr"></div>
           <div id="barProg" class="bar-prog"></div>
@@ -110,12 +133,69 @@
         <div id="barLegend" class="legend"></div>
       </div>
 
-      <div id="attributionWrap" style="display:none; margin-bottom:16px; padding:10px 13px; border-radius:9px; border:1px solid var(--border); background:var(--panel-2); font-family:var(--mono); font-size:0.78rem;">
-        <div class="kpi-label" style="margin-bottom:5px;">Component Attribution (Who Actually Did the Compression Work?)</div>
+      <!-- Phase 4.3.4: Empirical Kolmogorov Structure Function Explorer + Progressive Decoding -->
+      <div id="explorerGrid" class="grid-2" style="display:none;">
+        <div class="subcard" style="margin-bottom:0;">
+          <div class="subcard-head">
+            <div class="kpi-label">Empirical Kolmogorov Structure Function h_x(α)</div>
+            <span id="sfKneeBadge" class="badge badge-ok">Minimal Sufficient Statistic</span>
+          </div>
+          <svg id="sfSvg" class="svg-box" viewBox="0 0 460 210" preserveAspectRatio="xMidYMid meet"></svg>
+          <div id="sfCaption" class="legend" style="margin-top:6px;"></div>
+        </div>
+
+        <div class="subcard" style="margin-bottom:0;">
+          <div class="subcard-head">
+            <div class="kpi-label">Progressive Lossy→Lossless Streaming (Live Wasm)</div>
+            <span id="progBadge" class="badge">Stage 100%</span>
+          </div>
+          <div class="slider-row">
+            <span>Residual:</span>
+            <input id="progSlider" type="range" min="0" max="100" step="5" value="100" style="flex:1; min-width:110px;" />
+            <b id="progPctLabel">100%</b>
+            <button class="btn-sm" data-pct="0">0%</button>
+            <button class="btn-sm" data-pct="25">25%</button>
+            <button class="btn-sm" data-pct="50">50%</button>
+            <button class="btn-sm active" data-pct="100">100%</button>
+          </div>
+          <div class="mini-stats">
+            <div class="mini-stat">Transmitted<b id="progTx">—</b></div>
+            <div class="mini-stat">PSNR / RMSE<b id="progPsnr">—</b></div>
+            <div class="mini-stat">Exact Match<b id="progExact">—</b></div>
+          </div>
+          <canvas id="progCanvas" class="canvas-box" width="440" height="150"></canvas>
+        </div>
+      </div>
+
+      <!-- Phase 4.3.1: Zero-Decompression Analytical Pushdown Queries & Residual Anomaly Detector -->
+      <div id="queryPanel" class="subcard" style="display:none;">
+        <div class="subcard-head">
+          <div class="kpi-label">Zero-Decompression Pushdown Query &amp; Residual Anomaly Detector (|r_t| &gt; kσ)</div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <span id="queryFastBadge" class="badge">—</span>
+            <label class="kpi-label" for="queryCh">Ch:</label>
+            <select id="queryCh"></select>
+            <label class="kpi-label" for="sigmaSlider">kσ:</label>
+            <input id="sigmaSlider" type="range" min="20" max="100" step="5" value="50" style="width:90px;" />
+            <span id="sigmaVal" style="font-family:var(--mono); font-size:0.76rem;">5.0σ</span>
+          </div>
+        </div>
+        <div class="mini-stats" style="grid-template-columns: repeat(5, 1fr);">
+          <div class="mini-stat">COUNT<b id="qCount">—</b></div>
+          <div class="mini-stat">SUM<b id="qSum">—</b></div>
+          <div class="mini-stat">MIN / MAX<b id="qMinMax">—</b></div>
+          <div class="mini-stat">Residual σ<b id="qSigma">—</b></div>
+          <div class="mini-stat">Anomalies<b id="qAnomCnt">—</b></div>
+        </div>
+        <div id="anomTableWrap" style="margin-top:8px; max-height:175px; overflow-y:auto;"></div>
+      </div>
+
+      <div id="attributionWrap" class="subcard" style="display:none; font-family:var(--mono); font-size:0.76rem;">
+        <div class="kpi-label" style="margin-bottom:4px;">Component Attribution</div>
         <div id="attributionText"></div>
       </div>
 
-      <div id="channelsWrap" style="display:none; margin-bottom:16px;">
+      <div id="channelsWrap" style="display:none; margin-bottom:14px;">
         <div class="kpi-label">Per-Channel Execution, Layer Role &amp; Residual Codecs</div>
         <table>
           <thead><tr><th>Ch</th><th>Role</th><th>Width</th><th>Len (B)</th><th>Prog (B)</th><th>Residual (B)</th><th>Codec</th><th>Fuel</th></tr></thead>
@@ -123,9 +203,9 @@
         </table>
       </div>
 
-      <div class="split-pre">
+      <div class="grid-2" style="margin-bottom:0;">
         <div>
-          <div class="kpi-label">Disassembled KolVM Bytecode (Live from Rust Wasm)</div>
+          <div class="kpi-label">Disassembled KolVM v1–v5 Bytecode (Live from Rust Wasm)</div>
           <pre id="disasmBox">Ready.</pre>
         </div>
         <div>
@@ -137,291 +217,541 @@
   </main>
 
   <script>
-    let wasmExports = null;
-    let wasmRawBytes = null;
-    let lastDecoded = null;
-    let lastFilename = "restored.bin";
-    let lastArchiveBytes = null;
-    let lastPresetMeta = null;
+    let activeExports = null;
+    let explorerExports = null; // kol_wasm_full.wasm always backs live kol_query & kol_progressive!
+    let activeWasmBytes = 0;
+    let currentWasmName = "kol_wasm_full.wasm";
+    let lastDecodedBytes = null;
+    let lastDownloadName = "restored.bin";
+    let lastKolBytes = null;
+    let lastMeta = null;
+    let lastSampleInfo = null;
+    let activeBtnEl = null;
 
-    async function loadWasmBinary(wasmFile) {
-      const resp = await fetch(wasmFile);
-      if (!resp.ok) throw new Error(`Failed to fetch ${wasmFile}: HTTP ${resp.status}`);
-      wasmRawBytes = await resp.arrayBuffer();
-      const { instance } = await WebAssembly.instantiate(wasmRawBytes, {});
-      wasmExports = instance.exports;
-      const tag = wasmFile.includes("full") ? "C_wasm_full" : "C_wasm_minimal";
-      document.getElementById("wasmBadge").textContent =
-        `${tag} = ${(wasmRawBytes.byteLength / 1024).toFixed(2)} KiB (${wasmRawBytes.byteLength.toLocaleString()} B) READY`;
+    async function instantiateWasm(wasmName) {
+      const resp = await fetch("./" + wasmName);
+      if (!resp.ok) throw new Error("Failed to fetch " + wasmName + ": " + resp.status);
+      const buf = await resp.arrayBuffer();
+      const { instance } = await WebAssembly.instantiate(buf, {});
+      return { exports: instance.exports, byteLength: buf.byteLength };
     }
 
-    async function reinitWasmAfterTrap() {
-      if (!wasmRawBytes) return;
-      const { instance } = await WebAssembly.instantiate(wasmRawBytes, {});
-      wasmExports = instance.exports;
+    async function loadWasm(wasmName) {
+      currentWasmName = wasmName;
+      const badge = document.getElementById("wasmBadge");
+      badge.textContent = "Loading " + wasmName + "...";
+      const loaded = await instantiateWasm(wasmName);
+      activeExports = loaded.exports;
+      activeWasmBytes = loaded.byteLength;
+      if (wasmName === "kol_wasm_full.wasm") {
+        explorerExports = loaded.exports;
+      } else if (!explorerExports) {
+        try {
+          const full = await instantiateWasm("kol_wasm_full.wasm");
+          explorerExports = full.exports;
+        } catch (_) {
+          explorerExports = null;
+        }
+      }
+      const kib = (activeWasmBytes / 1024).toFixed(1);
+      const label = wasmName === "kol_wasm.wasm" ? "C_minimal" : "C_full";
+      badge.textContent = `Wasm Ready · ${label} (${kib} KiB)`;
+      badge.style.color = "#2ecc71";
     }
 
-    function clearEl(el) {
-      while (el.firstChild) el.removeChild(el.firstChild);
+    function fmtBytes(n) {
+      if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(2) + " MiB";
+      if (n >= 1024) return (n / 1024).toFixed(1) + " KiB";
+      return n + " B";
     }
 
-    async function loadPresets() {
-      const resp = await fetch("samples/manifest.json");
-      const list = await resp.json();
-      const box = document.getElementById("presetList");
-      clearEl(box);
-      list.forEach((item, idx) => {
-        const btn = document.createElement("button");
-        btn.className = "preset-btn" + (item.is_attack ? " attack" : "");
+    async function sha256Hex(uint8) {
+      if (crypto && crypto.subtle) {
+        const digest = await crypto.subtle.digest("SHA-256", uint8);
+        return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, "0")).join("");
+      }
+      return "(WebCrypto unavailable)";
+    }
 
-        const titleSpan = document.createElement("span");
-        titleSpan.className = "preset-title";
-        titleSpan.textContent = item.title;
+    function readWasmStr(ex, ptrFn, lenFn) {
+      const len = ex[lenFn]();
+      if (!len) return "";
+      return new TextDecoder().decode(new Uint8Array(ex.memory.buffer, ex[ptrFn](), len));
+    }
 
-        const metaSpan = document.createElement("span");
-        metaSpan.className = "preset-meta";
-        metaSpan.textContent = item.is_attack
-          ? "Adversarial Sandbox Trap Test"
-          : `${item.raw_bytes.toLocaleString()} B -> ${item.archive_bytes.toLocaleString()} B (${(item.raw_bytes / Math.max(item.archive_bytes, 1)).toFixed(1)}x | zstd-19: ${item.zstd19_bytes.toLocaleString()} B)`;
+    function renderStructureFunction(sampleInfo, meta) {
+      const svg = document.getElementById("sfSvg");
+      const cap = document.getElementById("sfCaption");
+      const kneeBadge = document.getElementById("sfKneeBadge");
+      let pts = (sampleInfo && sampleInfo.structure_function) ? sampleInfo.structure_function.slice() : null;
+      if (!pts || pts.length < 2) {
+        pts = [
+          { label: "Raw (No Model)", prog_bytes: 0, residual_bytes: meta.original_size, total_bytes: meta.original_size + 52 },
+          { label: "This Archive", prog_bytes: meta.prog_bytes, residual_bytes: meta.residual_bytes, total_bytes: meta.archive_size },
+        ];
+      }
+      // Sort by prog_bytes ascending
+      pts.sort((a, b) => a.prog_bytes - b.prog_bytes);
+      let bestIdx = 0;
+      for (let i = 1; i < pts.length; i++) {
+        if (pts[i].total_bytes < pts[bestIdx].total_bytes) bestIdx = i;
+      }
 
-        btn.appendChild(titleSpan);
-        btn.appendChild(metaSpan);
-        btn.onclick = async () => {
-          const r = await fetch("samples/" + item.kol_file);
-          const buf = new Uint8Array(await r.arrayBuffer());
-          await inspectArchive(buf, item);
-        };
-        box.appendChild(btn);
-        if (idx === 0) setTimeout(() => btn.click(), 60);
+      const W = 460, H = 210, PL = 56, PR = 24, PT = 22, PB = 34;
+      const maxX = Math.max(10, ...pts.map(p => p.prog_bytes));
+      const maxY = Math.max(10, ...pts.map(p => p.residual_bytes));
+      // Use log1p scale on X so 0 B, 1 B, 31 B, 506 B, 6446 B are all clearly separated!
+      const sx = x => PL + ((Math.log1p(x) / Math.log1p(maxX)) * (W - PL - PR));
+      const sy = y => (H - PB) - ((y / maxY) * (H - PT - PB));
+
+      let html = "";
+      // Grid lines
+      for (let g = 0; g <= 4; g++) {
+        const y = PT + (g / 4) * (H - PT - PB);
+        const val = Math.round(maxY * (1 - g / 4));
+        html += `<line x1="${PL}" y1="${y.toFixed(1)}" x2="${W - PR}" y2="${y.toFixed(1)}" stroke="#1e2b42" stroke-width="1"/>`;
+        html += `<text x="${PL - 6}" y="${(y + 3).toFixed(1)}" fill="#7f93b0" font-size="9" font-family="monospace" text-anchor="end">${fmtBytes(val)}</text>`;
+      }
+      // Axes
+      html += `<line x1="${PL}" y1="${PT}" x2="${PL}" y2="${H - PB}" stroke="#394d70" stroke-width="1.2"/>`;
+      html += `<line x1="${PL}" y1="${H - PB}" x2="${W - PR}" y2="${H - PB}" stroke="#394d70" stroke-width="1.2"/>`;
+      html += `<text x="${(PL + W - PR) / 2}" y="${H - 8}" fill="#8fa3c0" font-size="10" font-family="monospace" text-anchor="middle">Program Complexity α = L(p) [log scale]</text>`;
+      html += `<text x="13" y="${(PT + H - PB) / 2}" fill="#8fa3c0" font-size="10" font-family="monospace" text-anchor="middle" transform="rotate(-90 13 ${(PT + H - PB) / 2})">Residual L(r)</text>`;
+
+      // Polyline connecting Pareto frontier
+      const poly = pts.map(p => `${sx(p.prog_bytes).toFixed(1)},${sy(p.residual_bytes).toFixed(1)}`).join(" ");
+      html += `<polyline points="${poly}" fill="none" stroke="#4fa3ff" stroke-width="2.2" stroke-dasharray="4 3"/>`;
+
+      // Points & labels
+      pts.forEach((p, idx) => {
+        const cx = sx(p.prog_bytes);
+        const cy = sy(p.residual_bytes);
+        const isBest = idx === bestIdx;
+        const fill = isBest ? "#2ecc71" : (p.label.includes("zstd") ? "#f59f00" : "#4fa3ff");
+        if (isBest) {
+          html += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="10" fill="rgba(46,204,113,0.18)" stroke="#2ecc71" stroke-width="1.2"/>`;
+        }
+        html += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${isBest ? 5 : 4}" fill="${fill}" stroke="#080c14" stroke-width="1.5"/>`;
+        const anchor = cx > W - 120 ? "end" : "start";
+        const dx = anchor === "end" ? -8 : 8;
+        const dy = cy < PT + 22 ? 13 : -7;
+        html += `<text x="${(cx + dx).toFixed(1)}" y="${(cy + dy).toFixed(1)}" fill="${isBest ? '#7ef0ae' : '#c7d7f2'}" font-size="9.5" font-family="monospace" text-anchor="${anchor}">${p.label} (${fmtBytes(p.total_bytes)})</text>`;
       });
+
+      svg.innerHTML = html;
+      const bp = pts[bestIdx];
+      kneeBadge.textContent = `MDL Knee: L(p)=${bp.prog_bytes} B, L(r)=${fmtBytes(bp.residual_bytes)}`;
+      cap.innerHTML = pts.map((p, i) =>
+        `<span style="color:${i===bestIdx?'#7ef0ae':'#8fa3c0'}">${p.label}: L(p)=${p.prog_bytes} B + L(r)=${p.residual_bytes} B</span>`
+      ).join(" · ");
     }
 
-    async function inspectArchive(archiveBytes, presetMeta = null) {
-      if (!wasmExports) return;
-      lastArchiveBytes = archiveBytes;
-      lastPresetMeta = presetMeta;
-      const maxOut = Number(document.getElementById("maxOutLimit").value) || (256 * 1024 * 1024);
+    function readElemArray(bytes, elemWidth) {
+      const n = Math.min(Math.floor(bytes.length / elemWidth), 2048);
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const arr = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        if (elemWidth === 1) arr[i] = dv.getUint8(i);
+        else if (elemWidth === 2) arr[i] = dv.getInt16(i * 2, true);
+        else if (elemWidth === 4) arr[i] = dv.getInt32(i * 4, true);
+        else arr[i] = Number(dv.getBigInt64(i * 8, true));
+      }
+      return arr;
+    }
+
+    function drawProgressiveCanvas(stageBytes, fullBytes, elemWidth) {
+      const canvas = document.getElementById("progCanvas");
+      const ctx = canvas.getContext("2d");
+      const W = canvas.width, H = canvas.height;
+      ctx.fillStyle = "#090d14";
+      ctx.fillRect(0, 0, W, H);
+
+      if (!fullBytes || !stageBytes || fullBytes.length === 0) return;
+      const aFull = readElemArray(fullBytes, elemWidth);
+      const aStage = readElemArray(stageBytes, elemWidth);
+      const n = Math.min(aFull.length, aStage.length);
+      if (n < 2) return;
+
+      let mn = Infinity, mx = -Infinity;
+      for (let i = 0; i < n; i++) {
+        if (aFull[i] < mn) mn = aFull[i];
+        if (aFull[i] > mx) mx = aFull[i];
+        if (aStage[i] < mn) mn = aStage[i];
+        if (aStage[i] > mx) mx = aStage[i];
+      }
+      const span = Math.max(1e-9, mx - mn);
+      const toX = i => 10 + (i / (n - 1)) * (W - 20);
+      const toY = v => (H - 18) - ((v - mn) / span) * (H - 36);
+
+      // Draw exact 100% reference (cyan)
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.45)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const x = toX(i), y = toY(aFull[i]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Draw progressive stage reconstruction (amber -> green at 100%)
+      ctx.strokeStyle = "#f59f00";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const x = toX(i), y = toY(aStage[i]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      ctx.fillStyle = "#8fa3c0";
+      ctx.font = "10px monospace";
+      ctx.fillText(`Cyan = 100% SHA-256 Exact | Amber = Progressive Stage (first ${n} elems, w=${elemWidth})`, 10, 13);
+    }
+
+    function runProgressiveStage(pct) {
+      if (!explorerExports || !explorerExports.kol_progressive || !lastKolBytes || !lastDecodedBytes || !lastMeta) return;
+      document.getElementById("progSlider").value = pct;
+      document.getElementById("progPctLabel").textContent = pct + "%";
+      document.querySelectorAll(".btn-sm[data-pct]").forEach(b => {
+        b.classList.toggle("active", Number(b.dataset.pct) === pct);
+      });
+
+      const ex = explorerExports;
+      const maxOut = parseInt(document.getElementById("maxOutLimit").value, 10) || (256 * 1024 * 1024);
+      const inPtr = ex.kol_prepare_input(lastKolBytes.length);
+      new Uint8Array(ex.memory.buffer, inPtr, lastKolBytes.length).set(lastKolBytes);
+      const rc = ex.kol_progressive(pct, maxOut);
+      const metaStr = readWasmStr(ex, "kol_meta_ptr", "kol_meta_len");
+      const pm = JSON.parse(metaStr);
+      const badge = document.getElementById("progBadge");
+      if (rc !== 0 || !pm.ok) {
+        badge.textContent = "Progressive N/A";
+        return;
+      }
+      const stageOut = new Uint8Array(ex.memory.buffer, ex.kol_out_ptr(), ex.kol_out_len()).slice();
+      const ew = (lastMeta.channels && lastMeta.channels[0] && lastMeta.lift === "none") ? lastMeta.channels[0].elem_width : 1;
+      const aRef = readElemArray(lastDecodedBytes, ew);
+      const aStg = readElemArray(stageOut, ew);
+      const n = Math.min(aRef.length, aStg.length);
+      let mse = 0, peak = 0, exactCnt = 0;
+      for (let i = 0; i < n; i++) {
+        const d = aRef[i] - aStg[i];
+        mse += d * d;
+        const ap = Math.abs(aRef[i]);
+        if (ap > peak) peak = ap;
+        if (d === 0) exactCnt++;
+      }
+      mse /= Math.max(1, n);
+      const rmse = Math.sqrt(mse);
+      const psnr = mse === 0 ? "∞ dB (EXACT)" : (20 * Math.log10(Math.max(1, peak) / rmse)).toFixed(2) + " dB";
+      const bwGain = (lastMeta.original_size / Math.max(1, pm.bytes_tx)).toFixed(1) + "×";
+
+      badge.textContent = pm.sha256_verified ? "Stage 100% · SHA-256 EXACT" : `Stage ${pm.pct}% · ${bwGain} Preview Gain`;
+      badge.className = pm.sha256_verified ? "badge badge-ok" : "badge badge-warn";
+      document.getElementById("progTx").textContent = `${fmtBytes(pm.bytes_tx)} / ${fmtBytes(pm.total_bytes)}`;
+      document.getElementById("progPsnr").textContent = mse === 0 ? psnr : `${psnr} (RMSE ${rmse.toFixed(1)})`;
+      document.getElementById("progExact").textContent = `${(100 * exactCnt / Math.max(1, n)).toFixed(1)}%`;
+      drawProgressiveCanvas(stageOut, lastDecodedBytes, ew);
+    }
+
+    function runPushdownQuery() {
+      const panel = document.getElementById("queryPanel");
+      if (!explorerExports || !explorerExports.kol_query || !lastKolBytes || !lastMeta || lastMeta.mode !== "PROGRAM_RESIDUAL") {
+        panel.style.display = "none";
+        return;
+      }
+      panel.style.display = "block";
+      const ex = explorerExports;
+      const ch = parseInt(document.getElementById("queryCh").value, 10) || 0;
+      const kTenths = parseInt(document.getElementById("sigmaSlider").value, 10) || 50;
+      const kSigmaMilli = kTenths * 100;
+      document.getElementById("sigmaVal").textContent = (kTenths / 10).toFixed(1) + "σ";
+      const maxOut = parseInt(document.getElementById("maxOutLimit").value, 10) || (256 * 1024 * 1024);
+
+      const inPtr = ex.kol_prepare_input(lastKolBytes.length);
+      new Uint8Array(ex.memory.buffer, inPtr, lastKolBytes.length).set(lastKolBytes);
+      const t0 = performance.now();
+      const rc = ex.kol_query(ch, kSigmaMilli, 32, maxOut);
+      const qMs = performance.now() - t0;
+      const qm = JSON.parse(readWasmStr(ex, "kol_meta_ptr", "kol_meta_len"));
+      const fastBadge = document.getElementById("queryFastBadge");
+      if (rc !== 0 || !qm.ok) {
+        fastBadge.textContent = "Query Error: " + (qm.error || "unknown");
+        return;
+      }
+      const fpNames = ["General Pushdown", "O(|E|) Sparse Fast-Path", "Single-Pass Closed-Loop Tap"];
+      fastBadge.textContent = `${fpNames[qm.fast_path] || "Pushdown"} · ${qMs.toFixed(2)} ms`;
+      fastBadge.className = qm.fast_path > 0 ? "badge badge-ok" : "badge";
+
+      document.getElementById("qCount").textContent = Number(qm.count).toLocaleString();
+      document.getElementById("qSum").textContent = Number(qm.sum).toLocaleString();
+      document.getElementById("qMinMax").textContent = `${qm.min} .. ${qm.max}`;
+      document.getElementById("qSigma").textContent = (qm.res_sigma_milli / 1000).toFixed(3);
+      document.getElementById("qAnomCnt").textContent = `${qm.anomalies.length} flagged`;
+
+      const wrap = document.getElementById("anomTableWrap");
+      if (qm.anomalies.length === 0) {
+        wrap.innerHTML = `<div style="font-family:var(--mono); font-size:0.75rem; color:#8fa3c0; padding:6px 2px;">No residuals exceed ${(kTenths/10).toFixed(1)}σ on channel ${ch}. Lower kσ slider to inspect tail events.</div>`;
+      } else {
+        const rows = qm.anomalies.slice(0, 16).map(a =>
+          `<tr><td>#${a.i}</td><td>${a.v}</td><td>${a.p}</td><td style="color:#ff8e99; font-weight:700;">${a.r >= 0 ? "+" : ""}${a.r}</td><td>${(a.z / 1000).toFixed(2)}σ</td></tr>`
+        ).join("");
+        wrap.innerHTML = `<table><thead><tr><th>Index t</th><th>Actual y[t]</th><th>Predicted ŷ[t]</th><th>Residual r[t]</th><th>|r| / σ</th></tr></thead><tbody>${rows}</tbody></table>`;
+      }
+    }
+
+    async function runKolArchive(kolBytes, label, sampleInfo = null) {
+      if (!activeExports) await loadWasm(currentWasmName);
       const banner = document.getElementById("statusBanner");
       const dlBtn = document.getElementById("downloadBtn");
+      dlBtn.disabled = true;
+      lastDecodedBytes = null;
+      lastKolBytes = kolBytes;
+      lastSampleInfo = sampleInfo;
 
-      let rc = -1;
-      let dtMs = 0;
-      let meta = null;
-      let disasmList = [];
+      const maxOut = parseInt(document.getElementById("maxOutLimit").value, 10) || (256 * 1024 * 1024);
+      let rc, meta, disasmArr, dtMs, decodedCopy = null;
 
       try {
-        const inPtr = wasmExports.kol_prepare_input(archiveBytes.length);
-        new Uint8Array(wasmExports.memory.buffer, inPtr, archiveBytes.length).set(archiveBytes);
+        const inPtr = activeExports.kol_prepare_input(kolBytes.length);
+        if (!inPtr) throw new Error("Wasm failed to allocate input buffer");
+        new Uint8Array(activeExports.memory.buffer, inPtr, kolBytes.length).set(kolBytes);
 
         const t0 = performance.now();
-        rc = wasmExports.kol_decompress(maxOut);
+        rc = activeExports.kol_decompress(maxOut);
         dtMs = performance.now() - t0;
 
-        const metaBytes = new Uint8Array(wasmExports.memory.buffer, wasmExports.kol_meta_ptr(), wasmExports.kol_meta_len());
-        meta = JSON.parse(new TextDecoder().decode(metaBytes));
+        meta = JSON.parse(readWasmStr(activeExports, "kol_meta_ptr", "kol_meta_len"));
+        const disasmStr = readWasmStr(activeExports, "kol_disasm_ptr", "kol_disasm_len");
+        disasmArr = disasmStr ? JSON.parse(disasmStr) : [];
 
-        if (wasmExports.kol_disasm_ptr && wasmExports.kol_disasm_len) {
-          const dLen = wasmExports.kol_disasm_len();
-          if (dLen > 0) {
-            const dBytes = new Uint8Array(wasmExports.memory.buffer, wasmExports.kol_disasm_ptr(), dLen);
-            disasmList = JSON.parse(new TextDecoder().decode(dBytes));
-          }
+        if (rc === 0 && meta.ok) {
+          decodedCopy = new Uint8Array(activeExports.memory.buffer, activeExports.kol_out_ptr(), activeExports.kol_out_len()).slice();
         }
-      } catch (trapErr) {
-        // Automatic Wasm runtime trap recovery — page never permanently bricks!
-        await reinitWasmAfterTrap();
-        lastDecoded = null;
-        dlBtn.disabled = true;
+      } catch (wasmTrap) {
         banner.className = "status-banner status-trap";
-        banner.textContent = `WASM RUNTIME TRAP RECOVERED -> ${String(trapErr)}`;
-        document.getElementById("kpiRatio").textContent = "RECOVERED";
-        document.getElementById("kpiZstd").textContent = "SAFE";
-        document.getElementById("kpiSpeed").textContent = "—";
-        document.getElementById("kpiFuel").textContent = "RESET";
-        document.getElementById("breakdownWrap").style.display = "none";
-        document.getElementById("attributionWrap").style.display = "none";
-        document.getElementById("channelsWrap").style.display = "none";
-        document.getElementById("disasmBox").textContent = "Wasm instance automatically re-instantiated.";
-        document.getElementById("previewBox").textContent = String(trapErr);
+        banner.textContent = `WASM RUNTIME TRAP INTERCEPTED on ${label}: ${wasmTrap.message} — reloading fresh sandbox...`;
+        await loadWasm(currentWasmName);
         return;
+      }
+
+      const disasmBox = document.getElementById("disasmBox");
+      if (disasmArr.length > 0) {
+        disasmBox.textContent = disasmArr.map((txt, i) => `=== Channel ${i} ===\n${txt}`).join("\n\n");
+      } else {
+        disasmBox.textContent = "(No KolVM bytecode executed — passthrough / Zstd / rejected header.)";
       }
 
       if (rc !== 0 || !meta.ok) {
-        lastDecoded = null;
-        dlBtn.disabled = true;
         banner.className = "status-banner status-trap";
-        banner.textContent = `SANDBOX TRAPPED MALICIOUS/UNSUPPORTED ARCHIVE in ${dtMs.toFixed(2)} ms -> ${meta.error}`;
-        document.getElementById("kpiRatio").textContent = "BLOCKED";
+        banner.textContent = `SANDBOX TRAP CAUGHT SAFELY on ${label} (${dtMs.toFixed(2)} ms): ${meta.error}`;
+        document.getElementById("kpiRatio").textContent = "TRAPPED";
         document.getElementById("kpiZstd").textContent = "SAFE";
-        document.getElementById("kpiSpeed").textContent = `${dtMs.toFixed(2)} ms`;
-        document.getElementById("kpiFuel").textContent = "TRAPPED";
+        document.getElementById("kpiSpeed").textContent = dtMs.toFixed(2) + " ms";
+        document.getElementById("kpiFuel").textContent = "HALTED";
         document.getElementById("breakdownWrap").style.display = "none";
+        document.getElementById("explorerGrid").style.display = "none";
+        document.getElementById("queryPanel").style.display = "none";
         document.getElementById("attributionWrap").style.display = "none";
         document.getElementById("channelsWrap").style.display = "none";
-        document.getElementById("disasmBox").textContent =
-          disasmList.length
-            ? disasmList.map((a, i) => `; === Channel ${i} ===\n${a}`).join("\n\n")
-            : "(Rejected before or during VM disassembly)";
-        document.getElementById("previewBox").textContent =
-          `KolVM Security Defense Triggered:\n  Error : ${meta.error}\n  Time  : ${dtMs.toFixed(3)} ms\n  Heap  : Checked arithmetic, zero unsafe, zero OS syscalls, zero panics.`;
+        document.getElementById("previewBox").textContent = "Execution terminated cleanly with zero memory corruption or crash.";
         return;
       }
 
-      const outLen = wasmExports.kol_out_len();
-      const outPtr = wasmExports.kol_out_ptr();
-      lastDecoded = new Uint8Array(wasmExports.memory.buffer, outPtr, outLen).slice();
-      lastFilename = presetMeta ? presetMeta.original_name : "restored.bin";
+      lastMeta = meta;
+      const browserSha = await sha256Hex(decodedCopy);
+      const shaOk = (browserSha === meta.sha256) || browserSha.startsWith("(");
+      lastDecodedBytes = decodedCopy;
+      lastDownloadName = sampleInfo ? sampleInfo.original_name : label.replace(/\.kol$/i, ".bin");
       dlBtn.disabled = false;
 
       const ratio = meta.original_size / Math.max(meta.archive_size, 1);
-      const mbps = (meta.original_size / (1024 * 1024)) / Math.max(dtMs / 1000, 1e-9);
+      const mbps = (meta.original_size / (1024 * 1024)) / Math.max(dtMs / 1000, 1e-6);
+
       banner.className = "status-banner status-ok";
-      banner.textContent = `SHA-256 BIT-EXACT VERIFIED (${meta.sha256.slice(0, 24)}...) | v${meta.version} | Mode: ${meta.mode} | Lift: ${meta.lift}`;
+      banner.textContent =
+        `BIT-EXACT VERIFIED (${label}) · v${meta.version} ${meta.mode} (${meta.lift}) · ` +
+        `${fmtBytes(meta.original_size)} -> ${fmtBytes(meta.archive_size)} | SHA-256: ${meta.sha256}` +
+        (shaOk ? " [OK]" : " [MISMATCH!]");
 
-      document.getElementById("kpiRatio").textContent = `${ratio.toFixed(2)}x`;
-      document.getElementById("kpiZstd").textContent =
-        presetMeta && presetMeta.zstd19_bytes ? `${(presetMeta.zstd19_bytes / meta.archive_size).toFixed(2)}x` : "N/A";
-      document.getElementById("kpiSpeed").textContent = `${mbps.toFixed(1)} MB/s`;
-      document.getElementById("kpiFuel").textContent = meta.total_fuel.toLocaleString();
+      document.getElementById("kpiRatio").textContent = ratio.toFixed(2) + "×";
+      if (sampleInfo && sampleInfo.zstd19_bytes > 0) {
+        const vsZ = sampleInfo.zstd19_bytes / Math.max(meta.archive_size, 1);
+        document.getElementById("kpiZstd").textContent = vsZ.toFixed(2) + "×";
+      } else {
+        document.getElementById("kpiZstd").textContent = "—";
+      }
+      document.getElementById("kpiSpeed").textContent = `${dtMs.toFixed(1)} ms (${mbps.toFixed(1)} MB/s)`;
+      document.getElementById("kpiFuel").textContent = Number(meta.total_fuel).toLocaleString();
 
-      // Byte breakdown bar (safe DOM construction — zero innerHTML!)
-      const tot = Math.max(meta.archive_size, 1);
+      // MDL Breakdown Bar
+      const total = Math.max(meta.archive_size, 1);
+      const pHdr = (meta.header_bytes / total) * 100;
+      const pProg = (meta.prog_bytes / total) * 100;
+      const pRes = Math.max(0, 100 - pHdr - pProg);
+      document.getElementById("barHdr").style.width = pHdr.toFixed(2) + "%";
+      document.getElementById("barProg").style.width = pProg.toFixed(2) + "%";
+      document.getElementById("barRes").style.width = pRes.toFixed(2) + "%";
+      document.getElementById("barLegend").innerHTML =
+        `<span>Header: ${meta.header_bytes} B</span>` +
+        `<span>KolVM Program: ${meta.prog_bytes} B (${pProg.toFixed(1)}%)</span>` +
+        `<span>Residuals/Payload: ${meta.residual_bytes} B (${pRes.toFixed(1)}%)</span>`;
       document.getElementById("breakdownWrap").style.display = "block";
-      document.getElementById("barHdr").style.width = `${Math.max(2, (meta.header_bytes / tot) * 100)}%`;
-      document.getElementById("barProg").style.width = `${Math.max(meta.prog_bytes ? 3 : 0, (meta.prog_bytes / tot) * 100)}%`;
-      document.getElementById("barRes").style.width = `${(meta.residual_bytes / tot) * 100}%`;
-      const legend = document.getElementById("barLegend");
-      clearEl(legend);
-      [
-        `Header: ${meta.header_bytes} B`,
-        `KolVM Bytecode: ${meta.prog_bytes} B`,
-        `Residual: ${meta.residual_bytes.toLocaleString()} B`,
-        `Total: ${meta.archive_size.toLocaleString()} B`,
-      ].forEach((txt) => {
-        const sp = document.createElement("span");
-        sp.textContent = txt;
-        legend.appendChild(sp);
-      });
 
-      // Transparent 3-Layer Component Attribution panel (Lift+DSP HALT vs. KolVM programs + specialized codecs)
+      // Structure Function Explorer + Progressive Slider
+      document.getElementById("explorerGrid").style.display = "grid";
+      renderStructureFunction(sampleInfo, meta);
+      runProgressiveStage(100);
+
+      // Pushdown Query Channel Selector + Auto-Run
+      const qChSel = document.getElementById("queryCh");
+      qChSel.innerHTML = "";
+      (meta.channels || []).forEach(c => {
+        const opt = document.createElement("option");
+        opt.value = c.ch;
+        opt.textContent = `ch${c.ch} (w=${c.elem_width}, ${c.codec})`;
+        qChSel.appendChild(opt);
+      });
+      runPushdownQuery();
+
+      // Component Attribution
       const attrWrap = document.getElementById("attributionWrap");
-      const attrText = document.getElementById("attributionText");
-      if (presetMeta && typeof presetMeta.halt_only_bytes === "number" && presetMeta.halt_only_bytes > 0) {
+      if (sampleInfo && sampleInfo.halt_only_bytes) {
+        const hB = sampleInfo.halt_only_bytes;
+        const vmS = sampleInfo.vm_program_savings_bytes || 0;
+        const vmP = sampleInfo.vm_program_share_pct || 0;
+        const specTxt = sampleInfo.specialized_baseline_bytes
+          ? ` | Ref (${sampleInfo.specialized_baseline_label}): ${fmtBytes(sampleInfo.specialized_baseline_bytes)} (${(sampleInfo.specialized_baseline_bytes / meta.archive_size).toFixed(2)}×)`
+          : "";
+        document.getElementById("attributionText").textContent =
+          `Baseline=${fmtBytes(hB)} -> Archive=${fmtBytes(meta.archive_size)} | Delta Saved: ${fmtBytes(vmS)} (${vmP.toFixed(1)}%)${specTxt}`;
         attrWrap.style.display = "block";
-        const haltB = presetMeta.halt_only_bytes;
-        const vmSave = presetMeta.vm_program_savings_bytes || 0;
-        const vmPct = typeof presetMeta.vm_program_share_pct === "number" ? presetMeta.vm_program_share_pct : 0;
-        const activeCh = (meta.channels || []).filter((c) => c.prog_bytes > 1).length;
-        const totalCh = (meta.channels || []).length;
-        let line =
-          `L2 Lift + DSP ONLY (1B HALT): ${haltB.toLocaleString()} B  |  ` +
-          `L3 KolVM Program Contribution: ${vmSave > 0 ? "+" : ""}${vmSave.toLocaleString()} B (${vmPct.toFixed(1)}% reduction over HALT; ${activeCh}/${totalCh} active VM ch)`;
-        if (presetMeta.specialized_baseline_label && presetMeta.specialized_baseline_bytes > 0) {
-          const spRatio = presetMeta.specialized_baseline_bytes / Math.max(meta.archive_size, 1);
-          line += `  |  vs. ${presetMeta.specialized_baseline_label} (${presetMeta.specialized_baseline_bytes.toLocaleString()} B): ${spRatio.toFixed(2)}x`;
-        }
-        attrText.textContent = line;
-        attrText.style.color = vmPct >= 10.0 ? "var(--ok)" : (vmPct > 0.0 ? "var(--warn)" : "var(--muted)");
       } else {
         attrWrap.style.display = "none";
       }
 
-      // Per-channel table (safe DOM construction — zero innerHTML!)
+      // Per-channel table
       const tbody = document.getElementById("channelsBody");
-      clearEl(tbody);
+      tbody.innerHTML = "";
+      const solverMap = {};
+      if (sampleInfo && Array.isArray(sampleInfo.solvers)) {
+        for (const s of sampleInfo.solvers) solverMap[s.ch] = s;
+      }
       if (meta.channels && meta.channels.length > 0) {
-        document.getElementById("channelsWrap").style.display = "block";
-        meta.channels.forEach((c) => {
+        for (const c of meta.channels) {
+          const sInfo = solverMap[c.ch];
+          const roleTxt = sInfo ? `${sInfo.layer || "?"}: ${sInfo.solver || ""}` : (c.prog_bytes > 1 ? "KolVM Program" : "L2 Entropy");
           const tr = document.createElement("tr");
-          const isHalt = c.prog_bytes <= 1;
-          const roleTxt = isHalt ? "DSP/Residual (HALT)" : "KolVM Program";
-          [
-            `ch[${c.ch}]`,
-            roleTxt,
-            `${c.elem_width}B`,
-            c.len.toLocaleString(),
-            String(c.prog_bytes),
-            c.residual_bytes.toLocaleString(),
-            c.codec,
-            c.fuel_used.toLocaleString(),
-          ].forEach((cellTxt, idx) => {
-            const td = document.createElement("td");
-            td.textContent = cellTxt;
-            if (idx === 1) {
-              td.style.color = isHalt ? "var(--muted)" : "var(--accent)";
-              td.style.fontWeight = isHalt ? "400" : "700";
-            }
-            tr.appendChild(td);
-          });
+          tr.innerHTML = `<td>${c.ch}</td><td>${roleTxt}</td><td>${c.elem_width} B</td><td>${c.len}</td><td>${c.prog_bytes}</td><td>${c.residual_bytes}</td><td>${c.codec}</td><td>${Number(c.fuel_used).toLocaleString()}</td>`;
           tbody.appendChild(tr);
-        });
+        }
+        document.getElementById("channelsWrap").style.display = "block";
       } else {
         document.getElementById("channelsWrap").style.display = "none";
       }
 
-      // Real Disassembled KolVM Bytecode directly from Rust Wasm!
-      const disasmText = disasmList.length
-        ? disasmList.map((asm, idx) => `; === Channel ${idx} (${meta.channels[idx]?.prog_bytes ?? 0} B bytecode) ===\n${asm}`).join("\n\n")
-        : `; Mode ${meta.mode}: no KolVM programs executed.`;
-      document.getElementById("disasmBox").textContent = disasmText;
-
-      // Reconstructed output preview
-      let preview = "";
-      if (presetMeta && presetMeta.solvers && presetMeta.solvers.length) {
-        preview += "Encoder Solver Notes:\n" + presetMeta.solvers.map((s) => `  ch[${s.ch}]: ${s.solver} — ${s.desc}`).join("\n") + "\n\n";
+      // Output preview
+      const head = decodedCopy.slice(0, 640);
+      let printable = 0;
+      for (let i = 0; i < head.length; i++) {
+        const b = head[i];
+        if ((b >= 32 && b <= 126) || b === 9 || b === 10 || b === 13) printable++;
       }
-      if (meta.lift === "csv" || meta.lift === "table" || lastFilename.endsWith(".csv") || lastFilename.endsWith(".txt")) {
-        const snippet = new TextDecoder().decode(lastDecoded.slice(0, 800));
-        preview += "Restored Text/Table Preview (first 800 bytes):\n" + snippet;
+      const previewBox = document.getElementById("previewBox");
+      if (head.length > 0 && printable / head.length > 0.85) {
+        previewBox.textContent = new TextDecoder().decode(head) + (decodedCopy.length > 640 ? "\n... (truncated)" : "");
       } else {
-        const hex = Array.from(lastDecoded.slice(0, 128)).map((b) => b.toString(16).padStart(2, "0")).join(" ");
-        preview += "Restored Binary Preview (first 128 bytes hex):\n" + hex;
+        const lines = [];
+        for (let off = 0; off < Math.min(head.length, 256); off += 16) {
+          const chunk = head.slice(off, off + 16);
+          const hex = Array.from(chunk).map(b => b.toString(16).padStart(2, "0")).join(" ");
+          lines.push(off.toString(16).padStart(4, "0") + ": " + hex);
+        }
+        previewBox.textContent = lines.join("\n") + (decodedCopy.length > 256 ? "\n... (binary)" : "");
       }
-      document.getElementById("previewBox").textContent = preview;
     }
 
-    document.getElementById("downloadBtn").onclick = () => {
-      if (!lastDecoded) return;
-      const blob = new Blob([lastDecoded], { type: "application/octet-stream" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = lastFilename;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-    };
+    async function init() {
+      await loadWasm(document.getElementById("wasmProfile").value);
+      const listEl = document.getElementById("presetList");
+      const manifest = await (await fetch("./samples/manifest.json")).json();
+      listEl.innerHTML = "";
 
-    document.getElementById("wasmProfile").onchange = async (e) => {
-      await loadWasmBinary(e.target.value);
-      if (lastArchiveBytes) await inspectArchive(lastArchiveBytes, lastPresetMeta);
-    };
+      let firstBtn = null;
+      let firstItem = null;
+      for (const item of manifest) {
+        const btn = document.createElement("button");
+        const isV2 = item.title.startsWith("v2.0");
+        btn.className = "preset-btn" + (item.is_attack ? " attack" : (isV2 ? " v2" : ""));
+        const metaText = item.is_attack
+          ? `${item.archive_bytes} B attack payload -> expected sandbox trap`
+          : `${fmtBytes(item.raw_bytes)} -> ${fmtBytes(item.archive_bytes)} (${(item.raw_bytes / item.archive_bytes).toFixed(1)}×) · zstd-19: ${fmtBytes(item.zstd19_bytes)}`;
+        btn.innerHTML = `<span class="preset-title">${item.title}</span><span class="preset-meta">${metaText}</span>`;
+        btn.onclick = async () => {
+          if (activeBtnEl) activeBtnEl.classList.remove("active");
+          activeBtnEl = btn;
+          btn.classList.add("active");
+          const resp = await fetch("./samples/" + item.kol_file);
+          const bytes = new Uint8Array(await resp.arrayBuffer());
+          await runKolArchive(bytes, item.kol_file, item);
+        };
+        listEl.appendChild(btn);
+        if (!firstBtn && item.kol_file === "v5_sparse_anomalies_50k.kol") {
+          firstBtn = btn;
+          firstItem = item;
+        }
+      }
 
-    document.getElementById("maxOutLimit").onchange = async () => {
-      if (lastArchiveBytes) await inspectArchive(lastArchiveBytes, lastPresetMeta);
-    };
+      document.getElementById("wasmProfile").onchange = async e => {
+        await loadWasm(e.target.value);
+        if (lastKolBytes && lastSampleInfo) {
+          await runKolArchive(lastKolBytes, lastSampleInfo.kol_file, lastSampleInfo);
+        }
+      };
 
-    const dz = document.getElementById("dropzone");
-    const fi = document.getElementById("fileInput");
-    dz.onclick = () => fi.click();
-    fi.onchange = async (e) => {
-      const f = e.target.files[0];
-      if (f) await inspectArchive(new Uint8Array(await f.arrayBuffer()), null);
-    };
-    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("drag"); };
-    dz.ondragleave = () => dz.classList.remove("drag");
-    dz.ondrop = async (e) => {
-      e.preventDefault();
-      dz.classList.remove("drag");
-      const f = e.dataTransfer.files[0];
-      if (f) await inspectArchive(new Uint8Array(await f.arrayBuffer()), null);
-    };
-
-    loadWasmBinary(document.getElementById("wasmProfile").value)
-      .then(loadPresets)
-      .catch((err) => {
-        document.getElementById("wasmBadge").textContent = "WASM LOAD ERROR";
-        document.getElementById("statusBanner").textContent = String(err);
+      document.getElementById("progSlider").oninput = e => runProgressiveStage(parseInt(e.target.value, 10));
+      document.querySelectorAll(".btn-sm[data-pct]").forEach(b => {
+        b.onclick = () => runProgressiveStage(parseInt(b.dataset.pct, 10));
       });
+      document.getElementById("queryCh").onchange = runPushdownQuery;
+      document.getElementById("sigmaSlider").oninput = runPushdownQuery;
+
+      document.getElementById("downloadBtn").onclick = () => {
+        if (!lastDecodedBytes) return;
+        const blob = new Blob([lastDecodedBytes], { type: "application/octet-stream" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = lastDownloadName; a.click();
+        URL.revokeObjectURL(url);
+      };
+
+      const dz = document.getElementById("dropzone");
+      const fi = document.getElementById("fileInput");
+      dz.onclick = () => fi.click();
+      dz.ondragover = e => { e.preventDefault(); dz.classList.add("drag"); };
+      dz.ondragleave = () => dz.classList.remove("drag");
+      dz.ondrop = async e => {
+        e.preventDefault(); dz.classList.remove("drag");
+        if (e.dataTransfer.files[0]) {
+          const f = e.dataTransfer.files[0];
+          await runKolArchive(new Uint8Array(await f.arrayBuffer()), f.name, null);
+        }
+      };
+      fi.onchange = async () => {
+        if (fi.files[0]) {
+          const f = fi.files[0];
+          await runKolArchive(new Uint8Array(await f.arrayBuffer()), f.name, null);
+        }
+      };
+
+      // Auto-load flagship v2.0 sample so Explorer opens live!
+      if (firstBtn && firstItem) firstBtn.click();
+    }
+
+    init().catch(err => {
+      document.getElementById("statusBanner").className = "status-banner status-trap";
+      document.getElementById("statusBanner").textContent = "Init Error: " + err.message;
+    });
   </script>
 </body>
 </html>

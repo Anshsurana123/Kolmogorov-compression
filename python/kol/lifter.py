@@ -1006,7 +1006,9 @@ def detect_framed_binary_layout(
                     lat = _discover_float_lattice(sample_f64)
                     if lat is not None:
                         _, _, _, z_s, mrate = lat
-                        lat_bpb = _channel_predictability_cost(z_s) / 8.0 + (1.0 - mrate) * 8.0 + prefix_penalty
+                        z_raw_bits = float(np.mean(np.log2(1.0 + np.abs(z_s - np.median(z_s)).astype(np.float64)))) + 1.5
+                        z_bpe = min(_channel_predictability_cost(z_s), z_raw_bits)
+                        lat_bpb = z_bpe / 8.0 + (1.0 - mrate) * 8.0 + prefix_penalty
                         if lat_bpb < best_score:
                             best_score = lat_bpb
                             best_cfg = (
@@ -1058,9 +1060,12 @@ def detect_framed_binary_layout(
                                 if np.all(np.isfinite(col_f)):
                                     lat_c = _discover_float_lattice(col_f)
                                     if lat_c is not None:
+                                        zc = lat_c[3]
+                                        zc_raw = float(np.mean(np.log2(1.0 + np.abs(zc - np.median(zc)).astype(np.float64)))) + 1.5
+                                        zc_bpe = min(_channel_predictability_cost(zc), zc_raw)
                                         c_bpb = min(
                                             c_bpb,
-                                            _channel_predictability_cost(lat_c[3]) / 8.0 + (1.0 - lat_c[4]) * 8.0,
+                                            zc_bpe / 8.0 + (1.0 - lat_c[4]) * 8.0,
                                         )
                             costs.append(c_bpb)
                         bpb = float(np.mean(costs)) + prefix_penalty + 0.07 * math.log2(m) + (0.04 if fl != 0 else 0.0)

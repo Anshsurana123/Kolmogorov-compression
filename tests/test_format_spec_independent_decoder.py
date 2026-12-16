@@ -522,6 +522,262 @@ class _ClRangeDistHost:
         assert self.pos == len(self.payload)
 
 
+class _BbAnsRansStack:
+    """Clean-room independent LIFO 12-bit rANS stack matching `spec/FORMAT.md` §3.13 (`0x0D CL_BB_ANS`)."""
+
+    def __init__(self, state: int, buf: list[int], init_pad_bytes: int) -> None:
+        assert RANS_L <= state < (RANS_L << 8)
+        self.state = state
+        self.buf = buf
+        self.init_pad_bytes = init_pad_bytes
+
+    def _renorm_pop(self) -> None:
+        while self.state < RANS_L:
+            assert self.buf, "BB-ANS stack underflow"
+            b = self.buf.pop()
+            self.state = ((self.state << 8) | b) & 0xFFFF_FFFF
+
+    def push_cdf(self, start: int, freq: int) -> None:
+        x_max = ((RANS_L >> 12) << 8) * freq
+        while self.state >= x_max:
+            self.buf.append(self.state & 0xFF)
+            self.state >>= 8
+        self.state = ((self.state // freq) << 12) + (self.state % freq) + start
+
+    def pop_unif(self, n: int) -> int:
+        assert 1 <= n <= 2048
+        if n == 1:
+            return 0
+        slot = self.state & 4095
+        sym = ((slot + 1) * n - 1) // 4096
+        start = (sym * 4096) // n
+        end = ((sym + 1) * 4096) // n
+        freq = end - start
+        self.state = freq * (self.state >> 12) + slot - start
+        self._renorm_pop()
+        return sym
+
+    def push_unif(self, sym: int, n: int) -> None:
+        assert 1 <= n <= 2048 and 0 <= sym < n
+        if n == 1:
+            return
+        start = (sym * 4096) // n
+        end = ((sym + 1) * 4096) // n
+        self.push_cdf(start, end - start)
+
+    def pop_table16(self, freqs: list[int], starts: list[int]) -> int:
+        slot = self.state & 4095
+        for s in range(16):
+            st, fr = starts[s], freqs[s]
+            if st <= slot < st + fr:
+                self.state = fr * (self.state >> 12) + slot - st
+                self._renorm_pop()
+                return s
+        raise AssertionError("table16 decode failed")
+
+    @staticmethod
+    def _geom_sf(q: int) -> tuple[int, int]:
+        if q < 11:
+            fr = 2048 >> q
+            return 4096 - (fr << 1), fr
+        return 4094, 2
+
+    def pop_geom_tag(self) -> int:
+        slot = self.state & 4095
+        if slot >= 4094:
+            q = 11
+        else:
+            rem = 4095 - slot
+            q = 11 - (rem.bit_length() - 1)
+        st, fr = self._geom_sf(q)
+        self.state = fr * (self.state >> 12) + slot - st
+        self._renorm_pop()
+        return q
+
+    def pop_laplace_i64(self, center: int, scale: int) -> int:
+        s = max(1, min(2048, scale))
+        q_tag = self.pop_geom_tag()
+        r = self.pop_unif(s)
+        if q_tag < 11:
+            q = q_tag
+        else:
+            extra = 0
+            mult = 1
+            count = 0
+            while True:
+                nib = self.pop_unif(16)
+                if nib == 15:
+                    break
+                extra += (nib + 1) * mult
+                mult *= 15
+                count += 1
+                assert count <= 18
+            q = 11 + extra
+        u = q * s + r
+        delta = (u >> 1) ^ -(u & 1)
+        return _s64(center + delta)
+
+    def push_laplace_i64(self, val: int, center: int, scale: int) -> None:
+        s = max(1, min(2048, scale))
+        delta = _s64(val - center)
+        u = ((delta << 1) ^ (delta >> 63)) & MASK64
+        q, r = divmod(u, s)
+        if q >= 11:
+            extra = q - 11
+            nibs: list[int] = []
+            while extra > 0:
+                extra -= 1
+                nibs.append(extra % 15)
+                extra //= 15
+            self.push_unif(15, 16)
+            for nib in reversed(nibs):
+                self.push_unif(nib, 16)
+        self.push_unif(r, s)
+        st, fr = self._geom_sf(min(q, 11))
+        self.push_cdf(st, fr)
+
+    def pop_rice_res(self, k: int, freqs: list[int], starts: list[int]) -> int:
+        kc = min(k, 62)
+        q_tag = self.pop_table16(freqs, starts)
+        if q_tag < 15:
+            q = q_tag
+        else:
+            extra = 0
+            mult = 1
+            count = 0
+            while True:
+                nib = self.pop_unif(16)
+                if nib == 15:
+                    break
+                extra += (nib + 1) * mult
+                mult *= 15
+                count += 1
+                assert count <= 18
+            q = 15 + extra
+        rem = 0
+        rem_bits = kc
+        shift = 0
+        while rem_bits > 0:
+            chunk = min(rem_bits, 8)
+            v = self.pop_unif(1 << chunk)
+            rem |= v << shift
+            shift += chunk
+            rem_bits -= chunk
+        return (q << kc) | rem
+
+
+class _BbAnsStepHost:
+    def __init__(self, stack: _BbAnsRansStack, freqs: list[int], starts: list[int], scale_shift: int, direct_k: bool) -> None:
+        self.stack = stack
+        self.freqs = freqs
+        self.starts = starts
+        self.scale_shift = scale_shift
+        self.direct_k = direct_k
+
+    def step_pred(self, pred: int, ctx: int, elem_width: int) -> int:
+        eff = max(0, ctx) >> (self.scale_shift & 0x0F)
+        if self.direct_k:
+            k = min(eff, 62)
+        elif eff <= 1:
+            k = 0
+        else:
+            k = min(eff.bit_length() - 1, 62)
+        zz = self.stack.pop_rice_res(k, self.freqs, self.starts)
+        max_u = (1 << (8 * elem_width)) - 1
+        assert 0 <= zz <= max_u
+        res = (zz >> 1) ^ -(zz & 1)
+        raw = (pred + res) & max_u
+        sign_bit = 1 << (8 * elem_width - 1)
+        return raw - (1 << (8 * elem_width)) if raw >= sign_bit else raw
+
+    def finish(self, _output: bytearray) -> None:
+        pass
+
+
+def _decode_bbans_channel_independent(
+    pred_prog: bytes,
+    res_bytes: bytes,
+    ch_len: int,
+    elem_width: int,
+    prior_channels: list[bytes],
+    scratch_words: int,
+) -> bytes:
+    """Clean-room independent `0x0D CL_BB_ANS` decoder matching `spec/FORMAT.md` §3.13."""
+    assert elem_width in (1, 2, 4, 8) and ch_len % elem_width == 0
+    total_elems = ch_len // elem_width
+    assert total_elems > 0 and len(res_bytes) > 0
+    pos = 0
+    flags = res_bytes[pos]
+    pos += 1
+    assert (flags & ~0x3F) == 0
+    scale_shift = flags & 0x0F
+    direct_k = bool(flags & 0x10)
+    disable_bitback = bool(flags & 0x20)
+
+    num_params, pos = _dec_u64(res_bytes, pos)
+    block_elems, pos = _dec_u64(res_bytes, pos)
+    prior_scale, pos = _dec_u64(res_bytes, pos)
+    post_scale, pos = _dec_u64(res_bytes, pos)
+    init_pad_bytes, pos = _dec_u64(res_bytes, pos)
+    assert 1 <= num_params <= 256 and block_elems >= 1
+    assert 1 <= prior_scale <= 2048 and 1 <= post_scale <= 2048 and init_pad_bytes <= 1024
+
+    freqs = [0] * 16
+    starts = [0] * 16
+    acc = 0
+    for i in range(15):
+        fm1, pos = _dec_u64(res_bytes, pos)
+        f = fm1 + 1
+        freqs[i] = f
+        starts[i] = acc
+        acc += f
+    assert acc < 4096
+    freqs[15] = 4096 - acc
+    starts[15] = acc
+
+    post_prog_len, pos = _dec_u64(res_bytes, pos)
+    post_prog = res_bytes[pos : pos + post_prog_len]
+    pos += post_prog_len
+    init_state = struct.unpack_from("<I", res_bytes, pos)[0]
+    pos += 4
+    stack = _BbAnsRansStack(init_state, list(res_bytes[pos:]), init_pad_bytes)
+
+    num_blocks = (total_elems + block_elems - 1) // block_elems
+    out = bytearray()
+    for b in range(num_blocks):
+        start_e = b * block_elems
+        end_e = min(start_e + block_elems, total_elems)
+        blk_len = (end_e - start_e) * elem_width
+
+        theta_tilde = [stack.pop_laplace_i64(0, prior_scale) for _ in range(num_params)]
+        io_mem = list(theta_tilde)
+        host = _BbAnsStepHost(stack, freqs, starts, scale_shift, direct_k)
+        blk_out = _exec_vm_independent(
+            pred_prog, blk_len, prior_channels, version=5, scratch_words=scratch_words,
+            elem_width=elem_width, host=host, io_mem=io_mem,
+        )
+        assert len(blk_out) == blk_len
+
+        if not disable_bitback and b < num_blocks - 1:
+            post_io = [0] * (num_params * 2)
+            _exec_vm_independent(
+                post_prog, blk_len, prior_channels + [blk_out], version=5,
+                scratch_words=scratch_words, elem_width=elem_width, host=None, io_mem=post_io,
+            )
+            mu = post_io[:num_params]
+            sc = [
+                post_io[num_params + j] if 1 <= post_io[num_params + j] <= 2048 else post_scale
+                for j in range(num_params)
+            ]
+            for j in range(num_params - 1, -1, -1):
+                stack.push_laplace_i64(theta_tilde[j], mu[j], sc[j])
+
+        out.extend(blk_out)
+
+    assert stack.state == RANS_L and len(stack.buf) == init_pad_bytes and all(b == 0 for b in stack.buf)
+    return bytes(out)
+
+
 def _exec_vm_independent(
     code: bytes,
     target_len: int,
@@ -530,12 +786,19 @@ def _exec_vm_independent(
     scratch_words: int = 4096,
     elem_width: int = 1,
     host=None,
+    io_mem: list[int] | None = None,
 ) -> bytes:
-    """Clean-room KolVM / KolVM-CL executing ALL 47 v0.1/v0.2/v0.5 opcodes bit-identically to Rust `kol-core`."""
+    """Clean-room KolVM / KolVM-CL executing ALL v1..v5 opcodes bit-identically to Rust `kol-core`."""
     is_v2 = version >= 2
     is_v3 = version >= 3
+    is_v5 = version >= 5
     regs = [0] * 16
     mem = [0] * max(4096, scratch_words)
+    if io_mem is not None:
+        assert len(io_mem) <= len(mem)
+        for i, v in enumerate(io_mem):
+            mem[i] = v
+    call_stack: list[int] = []
     out = bytearray()
     pc = 0
     while pc < len(code):
@@ -711,8 +974,34 @@ def _exec_vm_independent(
             if 0 <= sym < 256:
                 out.append(sym)
             regs[rd] = sym
+        elif op == 0x40:  # CALL rel_i32 (Archive v5, bounded depth 16)
+            assert is_v5 and len(call_stack) < 16
+            rel, pc = _dec_i32(code, pc)
+            call_stack.append(pc)
+            pc += rel
+            assert 0 <= pc <= len(code)
+        elif op == 0x41:  # RET (Archive v5)
+            assert is_v5 and len(call_stack) > 0
+            pc = call_stack.pop()
+        elif op == 0x42:  # EMIT_SLICE len:u64, bytes[len] (Archive v5)
+            assert is_v5
+            slen, pc = _dec_u64(code, pc)
+            assert pc + slen <= len(code)
+            out.extend(code[pc : pc + slen])
+            pc += slen
+        elif op == 0x43:  # EMIT_MEM_BYTES r_ptr, r_len (Archive v5)
+            assert is_v5
+            r_ptr, r_len = code[pc], code[pc + 1]
+            pc += 2
+            ptr, slen = regs[r_ptr], regs[r_len]
+            assert ptr >= 0 and slen >= 0 and ptr + slen <= len(mem)
+            for w_val in mem[ptr : ptr + slen]:
+                out.append(w_val & 0xFF)
         else:
             raise NotImplementedError(f"Opcode 0x{op:02x}")
+    if io_mem is not None:
+        for i in range(len(io_mem)):
+            io_mem[i] = mem[i]
     assert len(out) <= target_len
     if host is None and len(out) < target_len:
         out.extend(bytes(target_len - len(out)))
@@ -1120,15 +1409,15 @@ def _unlift_framed_binary(meta: dict, channels: list[bytes]) -> bytes:
 # ==================== TOP-LEVEL CLEAN-ROOM ARCHIVE DECODER ====================
 
 
-def decode_kol_independent(archive: bytes) -> bytes:
-    """Clean-room independent `.kol` v1/v2/v3 decoder verifying `spec/FORMAT.md` wire specification."""
+def decode_kol_independent(archive: bytes, base_x: bytes | None = None) -> bytes:
+    """Clean-room independent `.kol` v1..v5 decoder verifying `spec/FORMAT.md` wire specification."""
     assert len(archive) >= 52 and archive[:4] == b"KOL1"
     ver, mode, lift, num_ch = archive[4], archive[5], archive[6], archive[7]
-    assert ver in (1, 2, 3) and 1 <= num_ch <= 64
+    assert ver in (1, 2, 3, 4, 5) and 1 <= num_ch <= 64
     orig_size = struct.unpack_from("<Q", archive, 8)[0]
     expected_sha = archive[16:48]
     lift_param = struct.unpack_from("<I", archive, 48)[0]
-    if not (mode == 1 and lift == 1):
+    if not (mode in (1, 4) and lift == 1):
         assert lift_param == 0
     pos = 52
 
@@ -1159,9 +1448,46 @@ def decode_kol_independent(archive: bytes) -> bytes:
             buf.extend(dec)
         assert pos == len(archive)
         out = bytes(buf)
-    elif mode == 1:  # ProgramResidual
+    elif mode in (1, 4):  # ProgramResidual or ConditionalDelta (v5)
+        if mode == 4:
+            assert ver >= 5
         if lift == 0:
             assert num_ch == 1
+        base_channels: list[bytes] = []
+        if mode == 4:
+            expected_base_sha = archive[pos : pos + 32]
+            pos += 32
+            expected_base_size = struct.unpack_from("<Q", archive, pos)[0]
+            pos += 8
+            base_flags = archive[pos]
+            pos += 1
+            bw_list: list[int] | None = None
+            if base_flags == 1:
+                bm = archive[pos]
+                pos += 1
+                assert 1 <= bm <= 64
+                bw_list = list(archive[pos : pos + bm])
+                pos += bm
+            else:
+                assert base_flags == 0
+            if base_x is None:
+                raise ValueError("BaseRequired")
+            if len(base_x) != expected_base_size or hashlib.sha256(base_x).digest() != expected_base_sha:
+                raise ValueError("BaseChecksumMismatch")
+            if bw_list is None:
+                base_channels = [base_x]
+            else:
+                stride = sum(bw_list)
+                assert len(base_x) % stride == 0
+                nrows_b = len(base_x) // stride
+                b_cols = [bytearray() for _ in bw_list]
+                for r in range(nrows_b):
+                    off = r * stride
+                    for ci, bw in enumerate(bw_list):
+                        b_cols[ci].extend(base_x[off : off + bw])
+                        off += bw
+                base_channels = [bytes(bc) for bc in b_cols]
+        base_ch_count = len(base_channels)
         scratch_words = 4096
         if ver >= 3:
             compute_tier = archive[pos]
@@ -1244,7 +1570,7 @@ def decode_kol_independent(archive: bytes) -> bytes:
                 "fields": fields,
             }
 
-        channels: list[bytes] = []
+        channels: list[bytes] = list(base_channels)
         widths: list[int] = []
         for _ in range(num_ch):
             ch_len, pos = _dec_u64(archive, pos)
@@ -1256,7 +1582,13 @@ def decode_kol_independent(archive: bytes) -> bytes:
             rlen, pos = _dec_u64(archive, pos)
             res = archive[pos : pos + rlen]
             pos += rlen
-            if codec in (8, 9, 10):
+            if codec == 13:  # 0x0D CL_BB_ANS (Archive v5)
+                assert ver >= 5
+                ch_out = _decode_bbans_channel_independent(
+                    prog, res, ch_len, w, channels, scratch_words
+                )
+                channels.append(ch_out)
+            elif codec in (8, 9, 10):
                 assert ver >= 3
                 if codec == 10:
                     cl_host = _ClRangeDistHost(res)
@@ -1273,15 +1605,16 @@ def decode_kol_independent(archive: bytes) -> bytes:
                 channels.append(_apply_residual_independent(pred, codec, res, w))
             widths.append(w)
         assert pos == len(archive), "Trailing bytes after channel blocks"
+        target_channels = channels[base_ch_count:]
 
         if lift == 0:
-            out = channels[0]
+            out = target_channels[0]
         elif lift == 1:
             assert lift_param == sum(widths)
-            n_rows = len(channels[0]) // widths[0]
+            n_rows = len(target_channels[0]) // widths[0]
             buf = bytearray()
             for r in range(n_rows):
-                for c, w in zip(channels, widths):
+                for c, w in zip(target_channels, widths):
                     buf.extend(c[r * w : r * w + w])
             out = bytes(buf)
         elif lift == 2:
@@ -1289,15 +1622,15 @@ def decode_kol_independent(archive: bytes) -> bytes:
             nl = b"\r\n" if crlf else b"\n"
             parts = [hdr]
             for r in range(nrows):
-                vals = [str(struct.unpack_from("<i", c, r * 4)[0]).encode("ascii") for c in channels]
+                vals = [str(struct.unpack_from("<i", c, r * 4)[0]).encode("ascii") for c in target_channels]
                 parts.append(bytes([delim]).join(vals))
                 if r + 1 < nrows or tr_nl:
                     parts.append(nl)
             out = b"".join(parts)
         elif lift == 3:
-            out = _unlift_general_table(table_meta, channels)
+            out = _unlift_general_table(table_meta, target_channels)
         elif lift == 4:
-            out = _unlift_framed_binary(framed_meta, channels)
+            out = _unlift_framed_binary(framed_meta, target_channels)
         else:
             raise NotImplementedError(f"Lift {lift}")
     else:
@@ -1508,3 +1841,49 @@ def test_clean_room_spec_decoder_matches_rust_v3_kolvm_cl_archives(tmp_path: Pat
     p_e.write_bytes(bytes(ecg))
     compress_file(p_e, k_e, version=3, allow_zstd=False)
     assert decode_kol_independent(k_e.read_bytes()) == bytes(ecg)
+
+
+def test_clean_room_spec_decoder_matches_rust_v5_archives(tmp_path: Path):
+    """Verify clean-room independent Python decoder reconstructs ALL Archive v5 features
+    (`CALL`/`RET`/`EMIT_SLICE`/`EMIT_MEM_BYTES`, `0x0D CL_BB_ANS`, `0x04 MODE_CONDITIONAL_DELTA`)!
+    """
+    import pytest
+    from kol.bbans import compress_bbans_variational
+    from kol.conditional_delta import synthesize_conditional_delta
+    from kol.grammar_stitch import synthesize_executable_grammar
+
+    # 1. Stitch Executable Grammar (`CALL` + `RET` + `EMIT_SLICE`, Archive v5)
+    ndjson = "".join(
+        f'{{"ts":"2026-06-01T00:{i % 60:02d}:{i % 60:02d}Z","svc":"api-gw","level":"INFO","code":200,"lat_ms":{12 + (i % 9)}}}\n'
+        for i in range(180)
+    ).encode("utf-8")
+    g_res = synthesize_executable_grammar(ndjson)
+    assert g_res is not None
+    arc_g = g_res.archive_bytes_raw
+    assert arc_g[4] == 5
+    assert decode_kol_independent(arc_g) == ndjson
+
+    # 2. `0x0D CL_BB_ANS` (bijective LIFO rANS stack: both spline16 and var16 + strict bit-back savings!)
+    rng = np.random.default_rng(7)
+    n = 1024
+    t = np.arange(n, dtype=np.float64)
+    sig = np.round(400.0 * np.sin(0.05 * t) + 120.0 * np.cos(0.11 * t) + rng.normal(0, 6.0, size=n)).astype("<i4")
+    res_sp = compress_bbans_variational(sig.tobytes(), elem_width=4, model="spline16")
+    res_va = compress_bbans_variational(sig.tobytes(), elem_width=4, model="var16")
+    assert res_sp.archive_bytes[4] == 5 and res_va.archive_bytes[4] == 5
+    assert decode_kol_independent(res_sp.archive_bytes) == sig.tobytes()
+    assert decode_kol_independent(res_va.archive_bytes) == sig.tobytes()
+
+    # 3. `0x04 MODE_CONDITIONAL_DELTA` K(y | x) + cryptographic BaseRequired / BaseChecksumMismatch traps
+    base_arr = (np.arange(1024, dtype="<i4") * 17 + rng.integers(-50, 51, size=1024, dtype="<i4")).astype("<i4")
+    target_arr = (base_arr * 2 + 123 + rng.integers(-3, 4, size=1024, dtype="<i4")).astype("<i4")
+    res_c = synthesize_conditional_delta(target_arr.tobytes(), base_arr.tobytes(), elem_width=4)
+    arc_c = res_c.archive_bytes
+    assert arc_c[4] == 5 and arc_c[5] == 4
+    assert decode_kol_independent(arc_c, base_x=base_arr.tobytes()) == target_arr.tobytes()
+    with pytest.raises(ValueError, match="BaseRequired"):
+        decode_kol_independent(arc_c, base_x=None)
+    tampered = bytearray(base_arr.tobytes())
+    tampered[0] ^= 0x01
+    with pytest.raises(ValueError, match="BaseChecksumMismatch"):
+        decode_kol_independent(arc_c, base_x=bytes(tampered))
