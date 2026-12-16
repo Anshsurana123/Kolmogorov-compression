@@ -25,3 +25,13 @@ evidence/traces/cache/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local planning, AI handoff & internal scratch logs
+/futureagent.md
+/whatnext.md
+/future.md
+/PROPOSED_SOLUTION.md
+/failed.md
+/AI_DEV_AUDIT.md
+/DEVLOG.md
+

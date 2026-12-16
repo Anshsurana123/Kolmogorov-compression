@@ -103,12 +103,7 @@ True general Kolmogorov compression remains uncomputable:
 | `THREAT_MODEL.md` | Sandbox security invariants, Round-1 & Round-2 fixes (`EXP-010`→`EXP-011`), 200k native + 100k dual-Wasm32 fuzzing |
 | `BENCHMARK_PROTOCOL.md` | 4-tier contamination-aware protocol + Axis 5 mandatory `HALT`/specialized-codec attribution |
 | `DECISIONS.md` | Architecture Decision Records (ADRs 001–004) |
-| `DEVLOG.md` | Chronological lab notebook (iterations, bugs, red-team remediation, attribution audit) |
-| `failed.md` | **Immutable Pre-v0.2 Red-Team Audit:** Historical `EXP-006`/`EXP-007` failures & PoCs |
-| `PROPOSED_SOLUTION.md` | Historical Day-1 pre-implementation blueprint (archived with explicit reality-divergence notes) |
 | `spec/FORMAT.md` | Exact byte-level `.kol` v1 & v2 binary archive specification (clean-room verified) |
-| `AI_DEV_AUDIT.md` | Explicit audit trail of AI collaboration during development |
-| `future.md` | Phased synthesis roadmap & post-v1.0 research extensions |
 
 ---
 
