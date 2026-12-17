@@ -31,13 +31,13 @@ def main() -> None:
     v2 = {r["name"]: r for r in data["section1_third_party_attribution"]["view2_quantized_columnar"]}
 
     panel_a_items = [
-        ("Open-Meteo\nBoston (Raw)", v1["openmeteo_boston_2025.csv"], False),
-        ("MIT-BIH ECG\n650k (Raw 212)", v1["mitbih_record100.dat"], False),
-        ("NOAA Buoy\n41009 (Raw)", v1["noaa_buoy_41009.txt"], False),
-        ("USGS Quakes\n(Raw CSV)", v1["usgs_earthquakes_week.csv"], False),
-        ("Boston Wx\n(Col i32)", v2["boston_weather_2025_i32_bin"], True),
-        ("MIT-BIH 30k\n(Col i32)", v2["mitbih_rec100_30k_i32_bin"], True),
-        ("NOAA Buoy\n(Col i32)", v2["noaa_buoy_41009_i32_bin"], True),
+        ("Open-Meteo\nBoston", v1["openmeteo_boston_2025.csv"], False),
+        ("MIT-BIH\n650k 212", v1["mitbih_record100.dat"], False),
+        ("NOAA Buoy\n41009", v1["noaa_buoy_41009.txt"], False),
+        ("USGS\nQuakes", v1["usgs_earthquakes_week.csv"], False),
+        ("Boston Wx\n(i32)", v2["boston_weather_2025_i32_bin"], True),
+        ("MIT-BIH\n30k (i32)", v2["mitbih_rec100_30k_i32_bin"], True),
+        ("NOAA Buoy\n(i32)", v2["noaa_buoy_41009_i32_bin"], True),
     ]
 
     # Plot compression ratio (Raw / Compressed, higher is better) for clarity across vastly different file sizes!
@@ -83,61 +83,65 @@ def main() -> None:
         kol_b.append(raw / r["l3_kol_cfull_bytes"])
         vm_gain_b.append(r["kol_vs_halt_cfull"])
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15.4, 5.8), dpi=180)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.6, 3.65), dpi=300)
 
     # --- Panel A ---
     xa = np.arange(len(labels_a))
     w = 0.20
     ax1.bar(xa - 1.5 * w, z19_a, w, label="L0: zstd -19 (blind bytes)", color="#8C9BB5")
-    ax1.bar(xa - 0.5 * w, np.nan_to_num(sig_a, nan=0.0), w, label="Specialized: Best of FLAC-12 / WavPack-3", color="#F59F00")
-    ax1.bar(xa + 0.5 * w, halt_a, w, label="L2: Lift + DSP ONLY (1B HALT, 0% VM)", color="#4F9CFF")
-    ax1.bar(xa + 1.5 * w, kol_a, w, label="L3: Full Kol (+KolVM Programs)", color="#2ECC71")
+    ax1.bar(xa - 0.5 * w, np.nan_to_num(sig_a, nan=0.0), w, label="Specialized: FLAC-12 / WavPack-3", color="#F59F00")
+    ax1.bar(xa + 0.5 * w, halt_a, w, label="L2: Lift + DSP (1B HALT, 0% VM)", color="#4F9CFF")
+    ax1.bar(xa + 1.5 * w, kol_a, w, label="L3: Full Kol (+KolVM)", color="#2ECC71")
 
     for i, pct in enumerate(vm_pct_a):
         top = max(halt_a[i], kol_a[i])
-        tag = f"VM:+{pct:.1f}%" if pct >= 0.1 else "VM:0%"
+        tag = f"+{pct:.1f}%" if pct >= 0.1 else "0%"
         col = "#1B5E20" if pct >= 1.0 else "#555555"
-        ax1.text(xa[i] + 1.1 * w, top + 0.55, tag, ha="center", va="bottom", fontsize=7.6, fontweight="bold", color=col)
+        ax1.text(xa[i] + 1.0 * w, top + 0.65, tag, ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=col)
 
-    ax1.axvline(3.5, color="#999999", linestyle="--", linewidth=0.9, alpha=0.8)
-    ax1.set_ylim(0, max(kol_a) * 1.28)
+    ax1.axvline(3.5, color="#888888", linestyle="--", linewidth=0.9, alpha=0.8)
+    ax1.set_ylim(0, max(kol_a) * 1.30)
     y_top = ax1.get_ylim()[1]
-    ax1.text(1.5, y_top * 0.93, "View 1: Raw Files", ha="center", fontsize=8.5, color="#444444", style="italic")
-    ax1.text(5.0, y_top * 0.62, "View 2: Columnar", ha="center", fontsize=8.5, color="#444444", style="italic")
-    ax1.set_title("A. Real-World Third-Party Data: Lift + Classical DSP Does 95%-100%", fontsize=10.5, fontweight="bold")
-    ax1.set_ylabel("Compression Ratio (Raw / Compressed, higher = better)", fontsize=9.5)
+    ax1.text(1.5, y_top * 0.92, "View 1: Raw Files", ha="center", fontsize=8.6, color="#444444", style="italic")
+    ax1.text(5.0, y_top * 0.54, "View 2: Columnar", ha="center", fontsize=8.6, color="#444444", style="italic")
+    ax1.set_title("A. Real-World Data: Lift + DSP Does 95%–100%", fontsize=10.2, fontweight="bold", pad=6)
+    ax1.set_ylabel("Compression Ratio (higher = better)", fontsize=9.2)
     ax1.set_xticks(xa)
-    ax1.set_xticklabels(labels_a, fontsize=8.2)
-    ax1.legend(frameon=True, fontsize=7.8, loc="upper right")
-    ax1.grid(axis="y", linestyle=":", alpha=0.5)
+    ax1.set_xticklabels(labels_a, fontsize=8.1)
+    ax1.tick_params(axis="y", labelsize=8.8)
+    ax1.legend(frameon=True, fontsize=7.5, loc="upper right", borderpad=0.35, labelspacing=0.25)
+    ax1.grid(axis="y", linestyle=":", alpha=0.55)
+    ax1.set_axisbelow(True)
 
     # --- Panel B ---
     xb = np.arange(len(labels_b))
     ax2.bar(xb - 1.5 * w, z19_b, w, label="L0: zstd -19", color="#8C9BB5")
-    ax2.bar(xb - 0.5 * w, np.nan_to_num(sig_b_list, nan=0.0), w, label="Specialized: Best of FLAC-12 / WavPack-3", color="#F59F00")
-    ax2.bar(xb + 0.5 * w, halt_b, w, label="L2: Lift + DSP ONLY (1B HALT)", color="#4F9CFF")
-    ax2.bar(xb + 1.5 * w, kol_b, w, label="L3: Full Kol (+KolVM Programs)", color="#E86452")
+    ax2.bar(xb - 0.5 * w, np.nan_to_num(sig_b_list, nan=0.0), w, label="Specialized: FLAC-12 / WavPack-3", color="#F59F00")
+    ax2.bar(xb + 0.5 * w, halt_b, w, label="L2: Lift + DSP (1B HALT)", color="#4F9CFF")
+    ax2.bar(xb + 1.5 * w, kol_b, w, label="L3: Full Kol (+KolVM)", color="#E86452")
     ax2.set_yscale("log")
-    ax2.set_ylim(0.8, 2200)
+    ax2.set_ylim(0.8, 2800)
 
     for i, g in enumerate(vm_gain_b):
-        txt = f"{g:.0f}x" if g >= 10 else f"{g:.2f}x"
-        ax2.text(xb[i] + 1.5 * w, kol_b[i] * 1.15, f"+{txt}", ha="center", va="bottom", fontsize=7.8, fontweight="bold", color="#B00020")
+        txt = f"{g:.0f}×" if g >= 10 else f"{g:.2f}×"
+        ax2.text(xb[i] + 1.2 * w, kol_b[i] * 1.18, txt, ha="center", va="bottom", fontsize=8.0, fontweight="bold", color="#B00020")
 
-    ax2.set_title("B. Algorithmic & Coupled Telemetry: KolVM Beats Lift+DSP by 1.26x-483x", fontsize=10.5, fontweight="bold")
-    ax2.set_ylabel("Compression Ratio (log scale, higher = better)", fontsize=9.5)
+    ax2.set_title("B. Algorithmic / Coupled: KolVM Wins 1.26×–483×", fontsize=10.2, fontweight="bold", pad=6)
+    ax2.set_ylabel("Compression Ratio (log, higher = better)", fontsize=9.2)
     ax2.set_xticks(xb)
-    ax2.set_xticklabels(labels_b, fontsize=8.2)
-    ax2.legend(frameon=True, fontsize=7.8, loc="upper right")
-    ax2.grid(axis="y", linestyle=":", alpha=0.5)
+    ax2.set_xticklabels(labels_b, fontsize=8.1)
+    ax2.tick_params(axis="y", labelsize=8.8)
+    ax2.legend(frameon=True, fontsize=7.5, loc="upper right", borderpad=0.35, labelspacing=0.25)
+    ax2.grid(axis="y", linestyle=":", alpha=0.55)
+    ax2.set_axisbelow(True)
 
     fig.suptitle(
-        "EXP-009 Component Attribution: Where Format Lifting + DSP Dominates vs. Where KolVM Program Synthesis Dominates",
-        fontsize=12.0,
+        "EXP-009 Component Attribution: Lift + DSP (L2) vs. KolVM Synthesis (L3)  [labels: VM share / gain vs. L2]",
+        fontsize=10.8,
         fontweight="bold",
-        y=0.99,
+        y=0.965,
     )
-    fig.tight_layout(rect=[0, 0, 1, 0.95])
+    fig.tight_layout(rect=[0, 0, 1, 0.93], w_pad=1.8)
     fig.savefig(OUT_PATH)
     plt.close(fig)
     print(f"Saved component attribution figure to {OUT_PATH}")

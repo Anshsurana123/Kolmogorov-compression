@@ -1,6 +1,6 @@
 # The Kolmogorov File Compressor: Unified `< 100 KiB` Sandboxed Executable Data (`KolVM-CL`, `KolVec` SIMD128, `BB-ANS`, and Stitch Grammars)
 
-**Author:** Ansh (Independent Research Project)  
+**Author:** Ansh Surana (Independent Research Project)  
 **Version:** `v2.0` (December 2026)  
 **Reproducibility & Artifacts:** Full Rust/Python/WebAssembly codebase, `.kol` v1–v5 specification, full clean-room v1–v5 independent decoder, live Wasm32 Structure Function Explorer, and immutable JSON logs (`evidence/runs/EXP-000`–`EXP-026`, `EXP-004e`, `EXP-005b`) included in workspace.
 
