@@ -4,6 +4,21 @@ Detailed technical progression of **The Kolmogorov File Compressor** across Phas
 
 ---
 
+## `v2.0.3`: Remaining Modularization & `EXP-027` Scale, Timing & Real-World Extension Audit
+
+* **Remaining Monolith Splits (zero behavior change, full API re-exports preserved):**
+  * `crates/kol-core/src/kolvec.rs` (1,833 lines) → `crates/kol-core/src/kolvec/` (`mod.rs`, `rans8.rs`, `bitpack.rs`, `exec.rs`, `encode.rs`, 281–520 lines each).
+  * `python/kol/solvers/classical.py` (1,404 lines) → `python/kol/solvers/classical/` (`__init__.py`, `common.py`, `poly_periodic.py`, `harmonics.py`, `causal.py`, `dispatch.py`, 29–575 lines).
+  * `python/kol/microscope.py` (1,244 lines) → `python/kol/microscope/` (`__init__.py`, `algebraic.py`, `spectral.py`, `info_theory.py`, `panel.py`, 39–410 lines).
+  * `python/kol/lifter.py` (1,237 lines) → `python/kol/lifter/` (`__init__.py`, `types.py`, `table.py`, `binary.py`, 41–556 lines).
+  * Fresh un-remapped Wasm32 rebuild (`+simd128`, `wasm-opt -Oz`) confirmed at `99,726 B` (`97.39 KiB < 100 KiB`) minimal / `177,434 B` (`173.28 KiB`) full (+357 B / +319 B strictly from longer submodule panic-location path strings); committed `web/*.wasm` remain at the `EXP-025b`/`EXP-026`-audited `--remap-path-prefix` builds (`99,369 B` / `177,115 B`).
+* **`EXP-027` Encoder Wall-Clock Cost, Multi-MB Scale & Real-World Extensions (`benchmarks/run_exp027_scale_and_timing.py`, `evidence/runs/EXP-027_scale_and_timing.json`):**
+  * **Blind timing:** `7/7` `EXP-017` blind files match frozen `f382352` byte counts (`Δ = 0 B`); scalar `KolVM-CL v3` encodes in `0.88–7.14 s` (`1.7–79.2 KB/s`) vs. `Pcodec` `0.39–5.72 ms` (`739×–13,009×` slower) and `zstd-19` `1.0–176.3 ms`.
+  * **Multi-MB real-world `f64` (`1.03–10.43 MiB`):** `KolVec v4` beats `Pcodec` (`1.07×–1.08×`) and `Parquet (zstd-19)` (`1.32×–1.87×`) on **`3/4`** (`era5_boston_26yr` `10.43 MiB → 904,507 B` in `0.71 s`; `pacific_marine_4yr` `39,434 B`; `tokyo_aq_3yr` `137,660 B`, with `v3` at `1.20×–1.21×` vs `Pcodec`) at `1.7×–8.0×` faster encode than `zstd-19`, `106.7–114.7 MB/s` pure Wasm32 SIMD128, and `0.59–2.59 ms` $O(1)$ slice; honest loss on `usgs_earthquakes_2025` (`2.44 MiB`, `0.50×` v4 / `0.65×` v3 vs `Pcodec`). Also verified `era5_boston_6yr_raw_csv` (`2.31 MiB → 202,379 B`, `2.58×` vs `zstd-19`, `44.4 s`) and `mitbih_record101/103.dat` (`1.95 MB` each, `1.08×`/`1.12×` vs unpacked `Pcodec`, `41.1`/`56.2 s`).
+  * **Real-world Archive v5 extensions:** Conditional Delta wins **`5/6`** vs `zstd --patch-from` (geomean `1.393×`, up to `1.96×`; `0.86×` on Kraken); `BB-ANS` achieves **`6/7`** positive net bit-back (`+556 B` net, `2/7` beat `zstd-19`, `0/7` beat standalone `Pcodec`); Stitch wins **`0/6`** vs `zstd-19` on real Loghub/FASTQ/NDJSON (`4/6` matched at `0.30×–0.97×`, `2/6` `NO MATCH`); frozen `EXP-018` router scores `61.3%` top-1 / `67.7%` top-3 zero-shot on 31 real channels (`0.0%` median, `210.4%` mean top-3 overhead, no gain over SFT base).
+
+---
+
 ## Phase 4 (`v2.0`): Archive v5, Executable-Data Extensions & v2.0 Verification Audit (`EXP-022`–`EXP-026`)
 
 Building on `v0.5` (`KolVM-CL`) and `v1.0` (`Track 3A` + `Track 3B`), **`v2.0` (Archive v5)** passed every gate of the automated **v2.0 Verification Audit** (`EXP-026`: `"all_gates_passed": true`) while **shrinking** `$C_{\text{wasm\_minimal}}$` by **`-2,039 B`** down to **`99,369 B` (`97.04 KiB < 100 KiB`)** (`$C_{\text{wasm\_full}} = 177,115\text{ B}$ / `172.96 KiB`):
@@ -36,7 +51,7 @@ Building on the `v0.5` closed-loop foundation (`EXP-016`, `EXP-017`), **`v1.0` (
   * **Compact 29.8K-Param Policy Router (`EXP-018`, `$0.00`):** CPU Rank-8 LoRA policy router routing across **12 `KolVM-CL` solver families** on **84 synthetic training / 36 validation episodes** (`1,160` unique Rust `kol-cli eval` runs; `W_base` SHA-256 frozen; val `top1: 75.0% -> 80.56%`, **`top3: 94.44% -> 97.22%`**, `rust_valid: 91.67% -> 100.0%`, mean verifiable MDL reward `0.0505 -> 0.0705` / `+0.0200` delta, `0.25 ms/ch`).
   * **Frozen Blind Held-Out Validation (`EXP-020`, `$0.00`):** **`6 / 7` L3 wins** (`+37.17%` to `+87.48%`), **Wilcoxon `p = 0.0156 < 0.05`**, `7 / 7` Wasm32 `SHA-256` exact; **§3.3 Modern Workloads** beat `Pcodec` (`1.120×`) on real 6-month 4-ch ERA5 `f64` grids (`12,374 B`, `real_third_party`) and beat `zstd-19`/`brotli-11`/`xz-9` on synthetic BF16 LLM weights (`175,607 B`, within `0.8%` of `DFloat11`/`ZipNN`, `synthetic_fixture`).
 * **Track 3B (`Thesis B` — High-Speed Self-Decoding Executable Storage, `EXP-019`):**
-  * **`KolVec` Archive v4 (`crates/kol-core/src/kolvec.rs`):** `#![no_std]` + `#![forbid(unsafe_code)]` 64-lane block-vector opcodes (`0x30..=0x3B`), 8-way interleaved rANS (`0x0B`), 64-element bitpacking (`0x0C`), and 64K State Checkpoints — inside `$C_{\text{wasm\_minimal}} = 99,369\text{ B}$` (`97.04 KiB < 100 KiB`).
+  * **`KolVec` Archive v4 (`crates/kol-core/src/kolvec/`):** `#![no_std]` + `#![forbid(unsafe_code)]` 64-lane block-vector opcodes (`0x30..=0x3B`), 8-way interleaved rANS (`0x0B`), 64-element bitpacking (`0x0C`), and 64K State Checkpoints — inside `$C_{\text{wasm\_minimal}} = 99,369\text{ B}$` (`97.04 KiB < 100 KiB`).
   * **Throughput (16 MiB streams):** **`752.5–1,422.4 MB/s`** pure native AVX2+parallel (`178.6–280.9 MB/s` e2e w/ software `SHA-256` on non-SHA-NI CPU) and **`192.0–370.3 MB/s`** Wasm32 SIMD128 (`100%` Native === Wasm32 `SHA-256` exact).
   * **Pareto & Lakehouse Integration (`python/kol/arrow_duckdb.py`):** Across 6 real multi-channel physical corpora, scalar **`KolVM-CL v3`** beats `Pcodec` on **`5 / 6`** (`1.002×–1.110×`), while SIMD **`KolVec v4`** directly beats `Pcodec` on **`1 / 6`** (`pacific_marine_waves`: **`3,936 B`** vs `Pcodec` `4,819 B`, `1.224×`) and trades ~3%–12% size on the other 5 for GB/s vectorized decode + 64K random access. On a 500K-row (12 MiB) Arrow/DuckDB table, `kol_v4` is **`5.31×` smaller** than Parquet (`zstd-19`) with **`4.66 ms`** `$O(1)$` 1K-row 2-col slicing (`2/8` checkpoints) and **`9.05 ms`** exact DuckDB SQL queries.
 

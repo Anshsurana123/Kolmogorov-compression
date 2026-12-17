@@ -40,7 +40,7 @@ Both $C_{\text{minimal}}$ and $C_{\text{full}}$ are held strictly **fixed** acro
 
 ## 3. Complete `KolVM` / `KolVM-CL` / `KolVec` Instruction Set Registry (63 General-Purpose Opcodes, v1–v5)
 
-All scalar registers `r0..r15` hold 64-bit signed two's-complement integers (`i64`). Vector registers `v0..v7` (`v4+`) hold 64 lanes of `i64`. Fixed-point operations interpret scalar registers as **`I32F32`** (scale $2^{32}$), implemented **100% in pure self-contained `#![no_std]` integer Rust** inside `crates/kol-core/src/vm.rs` and `crates/kol-core/src/kolvec.rs` (zero hardware FPU instructions, zero host `libm`, zero external math crates).
+All scalar registers `r0..r15` hold 64-bit signed two's-complement integers (`i64`). Vector registers `v0..v7` (`v4+`) hold 64 lanes of `i64`. Fixed-point operations interpret scalar registers as **`I32F32`** (scale $2^{32}$), implemented **100% in pure self-contained `#![no_std]` integer Rust** inside `crates/kol-core/src/vm.rs` and `crates/kol-core/src/kolvec/` (zero hardware FPU instructions, zero host `libm`, zero external math crates).
 
 ### 3.1 Core Scalar & Fixed-Point Opcodes (v0.1 `0x00..=0x1E` & v0.2 `0x1F..=0x28`, 41 Opcodes)
 
